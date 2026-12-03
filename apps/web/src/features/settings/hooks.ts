@@ -7,10 +7,12 @@ import { toast } from '../../lib/toast/toast-store';
 export function useUpdateProfile() {
   const setCurrentUser = useSessionStore((s) => s.setCurrentUser);
   const currentUser = useSessionStore((s) => s.currentUser);
+  const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { full_name?: string; avatar_url?: string }) => apiClient.me.update(data),
+    mutationFn: (data: { full_name?: string; avatar_url?: string | null }) => apiClient.me.update(data),
     onSuccess: (_result, vars) => {
-      if (currentUser) setCurrentUser({ ...currentUser, ...vars });
+      if (currentUser) setCurrentUser({ ...currentUser, ...(vars.avatar_url === null ? { ...vars, avatar_url: undefined } : vars) } as typeof currentUser);
+      qc.invalidateQueries({ queryKey: ['avatars'] });
       toast.success('Profile updated');
     },
   });
@@ -32,7 +34,10 @@ export function useSetActiveRole() {
       } catch {
         if (currentUser) setCurrentUser({ ...currentUser, active_role_id: result.active_role_id });
       }
-      qc.invalidateQueries({ queryKey: ['dashboards'] });
+      // Everything the new view may see or do has changed: drop every cached list and refetch what is on screen,
+      // so the switch takes effect immediately without reloading the page.
+      // reset, not just refresh: nothing fetched for the old role may stay on screen (counts, lists, people), so everything is cleared and loaded again
+      await qc.resetQueries();
     },
   });
 }
@@ -46,15 +51,16 @@ export function useNotificationPreferences() {
 export function useUpdateNotificationPreference() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (entry: NotificationPreference) => apiClient.me.updateNotificationPreferences([entry]),
+    mutationFn: (input: NotificationPreference | NotificationPreference[]) => apiClient.me.updateNotificationPreferences(Array.isArray(input) ? input : [input]),
     // Optimistic update: the checkbox is bound directly to query-cache data, so without this
     // it visually snaps back to its old state for the round-trip before the invalidated query
     // refetches — looks like the click didn't register even though it did.
-    onMutate: async (entry) => {
+    onMutate: async (input) => {
+      const entries = Array.isArray(input) ? input : [input];
       await qc.cancelQueries({ queryKey: PREFERENCES_KEY });
       const previous = qc.getQueryData<NotificationPreference[]>(PREFERENCES_KEY);
       qc.setQueryData<NotificationPreference[]>(PREFERENCES_KEY, (current) =>
-        (current ?? []).map((p) => (p.type === entry.type && p.channel === entry.channel ? entry : p)),
+        (current ?? []).map((p) => entries.find((e) => e.type === p.type && e.channel === p.channel) ?? p),
       );
       return { previous };
     },

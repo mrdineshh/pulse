@@ -1,0 +1,11 @@
+scorecard-*.md
+scorecard-*.csv
+
+# local settings and secrets: never uploaded, never built into an image (builds get their settings from the build and from Cloud Run)
+**/.env
+**/.env.*
+!**/.env.example
+# not needed to build: they made every upload hundreds of megabytes
+**/node_modules
+**/dist
+.git

@@ -20,6 +20,10 @@ export class CreateSLAPolicyDto {
   @IsUUID()
   department_id?: string | null;
 
+  @IsOptional()
+  @IsUUID()
+  priority_id?: string | null;
+
   @IsInt()
   @Min(1)
   response_time_minutes!: number;
@@ -40,6 +44,14 @@ export class UpdateSLAPolicyDto {
   @IsString()
   @MinLength(1)
   name?: string;
+
+  @IsOptional()
+  @IsUUID()
+  department_id?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  priority_id?: string | null;
 
   @IsOptional()
   @IsInt()

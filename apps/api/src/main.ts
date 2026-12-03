@@ -1,14 +1,70 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { randomUUID } from 'crypto';
 import type { Request, Response, NextFunction } from 'express';
+import { usingDefaultEncryptionKey } from './common/crypto/kms.util';
+import { RouteStatsService } from './system-health/route-stats.service';
+import { issueSink } from './system-health/issue-sink';
+
+/**
+ * Refuses to boot a production instance with unsafe configuration. A misconfigured deploy that
+ * silently falls back to dev behaviour (mock sign-in, guessable JWT secrets) is far worse than one
+ * that fails fast and loudly.
+ */
+function assertProductionConfig() {
+  if (process.env.NODE_ENV !== 'production') return;
+  const problems: string[] = [];
+  const access = process.env.JWT_ACCESS_SECRET ?? '';
+  const refresh = process.env.JWT_REFRESH_SECRET ?? '';
+  if (access.length < 32) problems.push('JWT_ACCESS_SECRET must be set (32+ characters)');
+  if (refresh.length < 32) problems.push('JWT_REFRESH_SECRET must be set (32+ characters)');
+  if (access && access === refresh) problems.push('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must differ');
+  if ((process.env.AUTH_PROVIDERS ?? 'google').split(',').map((p) => p.trim()).includes('dev')) {
+    problems.push('AUTH_PROVIDERS must not include the mock "dev" provider in production');
+  }
+  if (problems.length) {
+    // eslint-disable-next-line no-console
+    console.error(`[Pulse API] Refusing to start:\n - ${problems.join('\n - ')}`);
+    process.exit(1);
+  }
+  if (usingDefaultEncryptionKey()) {
+    // eslint-disable-next-line no-console
+    console.warn('[Pulse API] SECRETS_ENCRYPTION_KEY is not set — stored integration secrets (SMTP password) use the built-in development key. Set it from Secret Manager.');
+  }
+}
+
+/**
+ * Anything that escapes every other handler is written to the system health log. A forgotten promise failing no longer takes the whole server
+ * down (it is logged and reported instead); a truly uncaught error is reported first and then the process restarts, as before.
+ */
+function watchProcessErrors() {
+  process.on('unhandledRejection', (reason) => {
+    const e = reason instanceof Error ? reason : new Error(String(reason));
+    // eslint-disable-next-line no-console
+    console.error('[Pulse API] Unhandled promise rejection:', e);
+    issueSink.report({ source: 'server', message: `Unhandled promise rejection: ${e.message}`, stack: e.stack ?? null, route: 'background work' });
+  });
+  process.on('uncaughtException', (e) => {
+    // eslint-disable-next-line no-console
+    console.error('[Pulse API] Uncaught exception:', e);
+    issueSink.report({ source: 'server', message: `Uncaught exception: ${e.message}`, stack: e.stack ?? null, route: 'background work' });
+    setTimeout(() => process.exit(1), 1500).unref();
+  });
+}
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { cors: false });
+  assertProductionConfig();
+  watchProcessErrors();
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { cors: false });
+
+  // Cloud Run terminates TLS in front of the container: trust its X-Forwarded-For so req.ip is the
+  // real client (rate limiting, logs) instead of the shared Google front-end address.
+  app.set('trust proxy', true);
 
   // ── Graceful shutdown ─────────────────────────────────────────────────────
   // Allows Cloud Run SIGTERM to drain in-flight requests and stop background
@@ -35,10 +91,27 @@ async function bootstrap() {
   // Attaches x-instance-id using Cloud Run revision + hostname.
   const instanceId = `${process.env.K_REVISION ?? 'local'}/${process.env.HOSTNAME ?? 'dev'}`;
   app.use((req: Request, res: Response, next: NextFunction) => {
-    const requestId = (req.headers['x-request-id'] as string | undefined) ?? randomUUID();
+    const incoming = req.headers['x-request-id'];
+    // Only accept sane client-supplied ids (it is echoed back in a response header and logs).
+    const requestId = typeof incoming === 'string' && /^[w.-]{8,64}$/.test(incoming) ? incoming : randomUUID();
     req.headers['x-request-id'] = requestId;
     res.setHeader('x-request-id', requestId);
     res.setHeader('x-instance-id', instanceId);
+    next();
+  });
+
+  // ── Timing of every call (kept per route per hour, shown under Admin > System health) ──
+  app.use(app.get(RouteStatsService).middleware);
+
+  // ── Server clock reference ───────────────────────────────────────────────
+  // Lets clients measure their clock skew so live timers never start at a
+  // non-zero value when the device clock runs ahead/behind the server.
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    const originalWriteHead = res.writeHead.bind(res);
+    (res as any).writeHead = (...args: any[]) => {
+      if (!res.headersSent) res.setHeader('x-server-time', String(Date.now()));
+      return (originalWriteHead as any)(...args);
+    };
     next();
   });
 
@@ -58,11 +131,12 @@ async function bootstrap() {
         return callback(null, true);
       }
       if (allowedOrigins.includes(origin)) return callback(null, true);
-      return callback(new Error(`CORS: origin ${origin} not allowed`));
+      // Reject quietly (no CORS headers) rather than throwing, which would surface as a 500.
+      return callback(null, false);
     },
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Authorization', 'Content-Type', 'x-request-id'],
-    exposedHeaders: ['x-request-id', 'x-instance-id'],
+    exposedHeaders: ['x-request-id', 'x-instance-id', 'x-server-time'],
     credentials: true,
   });
 

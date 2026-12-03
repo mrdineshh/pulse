@@ -12,7 +12,6 @@ WORKDIR /repo
 # generic startup timeout. Installing it explicitly, as Prisma's own warning recommends.
 RUN apt-get update -y && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json turbo.json ./
-COPY patches/ patches/
 COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/shared-types/package.json packages/shared-types/package.json
@@ -51,4 +50,5 @@ EXPOSE 8080
 # Applies pending migrations before serving traffic. `prisma migrate deploy` takes its own
 # advisory lock, so this is safe under concurrent cold starts across multiple instances —
 # acceptable at this scale rather than standing up a separate one-off migration job/step.
-CMD ["sh", "-c", "npx prisma migrate deploy && node dist/src/main.js"]
+# The fixed outbound address (direct VPC egress) takes up to a minute to reach the database on a cold start, so wait for it instead of exiting.
+CMD ["sh", "-c", "i=0; until npx prisma migrate deploy; do i=$((i+1)); [ $i -ge 20 ] && exit 1; echo waiting for the database, try $i; sleep 4; done; node dist/src/main.js"]

@@ -1,14 +1,25 @@
 import { useState } from 'react';
-import { useCreateDepartment, useDepartmentsAdmin, useUpdateDepartment, useUsersAdmin } from '../../features/admin/hooks';
+import { useCreateDepartment, useDepartmentsAdmin, useRemoveDepartment, useUpdateDepartment, useUsersAdmin } from '../../features/admin/hooks';
+import { appConfirm } from '../../components/ConfirmHost';
 import { Toggle } from '../../components/Toggle';
 import { Spinner } from '../../components/Spinner';
 import { NeuSelect } from '../../components/NeuSelect';
+import { useTableSort, SortChips } from '../../components/SortableTable';
+import { ContentLoader } from '../../components/ui/ContentLoader';
+import { Building2 } from 'lucide-react';
 
 export function DepartmentsAdminPage() {
   const { data: departments, isLoading } = useDepartmentsAdmin();
   const { data: users } = useUsersAdmin();
+  const { sorted: sortedDepartments, sort } = useTableSort<any>(departments, {
+    name: (d) => d.name,
+    slug: (d) => d.slug,
+    head: (d) => (users as any[] | undefined)?.find((u) => u.id === d.head_user_id)?.full_name,
+    active: (d) => d.is_active,
+  });
   const createDept = useCreateDepartment();
   const updateDept = useUpdateDepartment();
+  const removeDept = useRemoveDepartment();
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [headToAssign, setHeadToAssign] = useState<Record<string, string>>({});
@@ -61,47 +72,40 @@ export function DepartmentsAdminPage() {
         </button>
       </form>
 
-      <div className="neu-card !p-0 overflow-hidden rounded-2xl shadow-sm">
-        <table className="w-full text-sm">
-          <thead
-            className="text-left text-xs font-semibold uppercase tracking-wider"
-            style={{ borderBottom: "1px solid var(--neu-dark)", color: "var(--text-faint)", background: "var(--neu-bg)" }}
-          >
-            <tr>
-              <th className="px-4 py-3">Name</th>
-              <th className="px-4 py-3" title="A URL-safe internal identifier derived from the name. Used internally by the API.">
-                Slug <span className="cursor-help" style={{ color: "var(--text-faint)" }}>ⓘ</span>
-              </th>
-              <th className="px-4 py-3">Head</th>
-              <th className="px-4 py-3">Active</th>
-              <th className="px-4 py-3"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {isLoading && (
+      <div className="min-w-0">
+        <SortChips always sort={sort} className="px-1 pb-2" />
+        {isLoading && <ContentLoader compact />}
+        {!isLoading && sortedDepartments.length > 0 && (
+        <div className="neu-card !p-0 overflow-x-auto">
+          <table className="neu-table admin-list w-full">
+            <thead>
               <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-sm" style={{ color: "var(--text-faint)" }}>
-                  Loading…
-                </td>
+                <th>Department</th>
+                <th>Head of department</th>
+                <th>Active</th>
+                <th aria-label="Actions" />
               </tr>
-            )}
-            {departments?.map((d) => {
-              const deptMembers = (users as any[])?.filter((u) => u.primary_department_id === d.id) ?? [];
+            </thead>
+            <tbody>
+            {sortedDepartments.map((d) => {
+              // anyone active can head a department (they are added to it); members are listed first
+              const isMember = (u: any) => u.primary_department_id === d.id || (u.department_ids ?? []).includes(d.id);
+              const deptMembers = [...((users as any[])?.filter((u) => u.is_active !== false) ?? [])].sort((a, b) => Number(isMember(b)) - Number(isMember(a)) || a.full_name.localeCompare(b.full_name));
               const isEditing = editingId === d.id;
               const currentVal = headToAssign[d.id] !== undefined ? headToAssign[d.id] : (d.head_user_id ?? '');
 
               const headOptions = [
-                { value: '', label: 'No Head assigned' },
-                ...deptMembers.map((u) => ({ value: u.id, label: u.full_name })),
+                { value: '', label: 'No Head of Department assigned' },
+                ...deptMembers.map((u) => ({ value: u.id, label: isMember(u) ? u.full_name : `${u.full_name} (adds to this department)` })),
               ];
 
               return (
-                <tr
-                  key={d.id}
-                  style={{ borderBottom: "1px solid var(--neu-dark)" }}
-                  className="hover:bg-[rgba(37,99,235,0.03)] transition-colors"
-                >
-                  <td className="px-4 py-3 font-medium break-words leading-snug" style={{ color: "var(--text-primary)" }}>
+                <tr key={d.id} style={{ opacity: d.is_active ? 1 : 0.65 }}>
+                  <td>
+                    <span className="flex items-center gap-3">
+                      <span className="tile tile-teal !w-9 !h-9 !rounded-xl shrink-0"><Building2 className="w-4 h-4" /></span>
+                      <span className="min-w-0">
+                        <span className="block font-extrabold" style={{ color: "var(--ink)" }}>
                     {isEditing ? (
                       <input
                         value={editName}
@@ -111,8 +115,8 @@ export function DepartmentsAdminPage() {
                     ) : (
                       d.name
                     )}
-                  </td>
-                  <td className="px-4 py-3 text-xs" style={{ color: "var(--text-muted)" }}>
+                        </span>
+                        <span className="block text-xs font-semibold" style={{ color: "var(--ink-3)" }}>
                     {isEditing ? (
                       <input
                         value={editSlug}
@@ -122,16 +126,19 @@ export function DepartmentsAdminPage() {
                     ) : (
                       d.slug
                     )}
+                        </span>
+                      </span>
+                    </span>
                   </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
+                  <td>
+                    <span className="flex min-w-[17rem] items-center gap-2">
                       <NeuSelect
                         value={currentVal}
                         onChange={(v) => setHeadToAssign((prev) => ({ ...prev, [d.id]: v }))}
                         options={headOptions}
-                        placeholder="No Head assigned"
+                        placeholder="No Head of Department assigned"
                         compact
-                        style={{ minWidth: '180px' }}
+                        style={{ flex: 1, minWidth: 0 }}
                       />
                       <button
                         type="button"
@@ -148,55 +155,67 @@ export function DepartmentsAdminPage() {
                             return next;
                           });
                         }}
-                        className="text-xs font-semibold px-2 py-1 rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                        style={{ color: "#2563EB" }}
+                        className="btn-primary !py-1 !px-3 !text-xs disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         Set
                       </button>
-                    </div>
+                    </span>
                   </td>
-                  <td className="px-4 py-3">
-                    <Toggle
+                  <td><span className="inline-flex"><Toggle
                       checked={d.is_active}
                       onChange={(checked) => updateDept.mutate({ id: d.id, data: { is_active: checked } })}
                       disabled={updateDept.isPending}
                       label={`${d.is_active ? 'Deactivate' : 'Activate'} ${d.name}`}
-                    />
-                  </td>
-                  <td className="px-4 py-3 text-right">
+                    /></span></td>
+                  <td className="text-right">
                     {isEditing ? (
-                      <div className="flex justify-end gap-2">
+                      <div className="inline-flex justify-end gap-2">
                         <button
                           onClick={() => saveEdit(d.id)}
                           disabled={updateDept.isPending}
-                          className="text-xs font-semibold hover:underline disabled:opacity-50"
-                          style={{ color: "#2563EB" }}
+                          className="btn-primary !py-1 !px-3 !text-xs disabled:opacity-50"
                         >
                           Save
                         </button>
                         <button
                           onClick={() => setEditingId(undefined)}
-                          className="text-xs hover:underline"
-                          style={{ color: "var(--text-faint)" }}
+                          className="btn-neu !py-1 !px-3 !text-xs"
                         >
                           Cancel
                         </button>
                       </div>
                     ) : (
-                      <button
-                        onClick={() => startEdit(d)}
-                        className="text-xs font-semibold hover:underline"
-                        style={{ color: "#2563EB" }}
-                      >
-                        Edit
-                      </button>
+                      <div className="inline-flex justify-end gap-2">
+                        <button
+                          onClick={() => startEdit(d)}
+                          className="btn-neu !py-1 !px-3 !text-xs"
+                        >
+                          Edit
+                        </button>
+                        {d.is_active && (
+                          <button
+                            type="button"
+                            disabled={removeDept.isPending}
+                            onClick={async () => {
+                              if (await appConfirm({ title: `Remove ${d.name}?`, message: 'It is switched off; its work and scores stay. It must have nobody in it and no open work.', confirmLabel: 'Remove', variant: 'danger' })) {
+                                removeDept.mutate(d.id);
+                              }
+                            }}
+                            className="btn-danger !py-1 !px-3 !text-xs disabled:opacity-50"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
                     )}
                   </td>
                 </tr>
               );
             })}
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+        </div>
+        )}
       </div>
     </div>
   );

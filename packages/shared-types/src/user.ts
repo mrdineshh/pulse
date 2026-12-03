@@ -46,6 +46,11 @@ export interface CurrentUser extends User {
   /** Which held role the UI is currently framed around (docs/10-OPEN-DECISIONS.md §G3) — a
    * presentation lens only, does not affect `permissions` above. */
   active_role_id: string | null;
+  /** What the person may do everywhere, and (separately) in each department: someone can manage one department and be an employee in another. */
+  org_permissions?: string[];
+  department_permissions?: Record<string, string[]>;
+  /** Scoped access grants: a feature for everyone, departments or people. */
+  access_grants?: Partial<Record<import('./accessGrants').AccessFeature, { org: boolean; department_ids: string[]; person_ids: string[] }>>;
 }
 
 export const inviteUserSchema = z.object({
@@ -72,6 +77,7 @@ export type UpdateUserInput = z.infer<typeof updateUserSchema>;
 
 export const updateOwnProfileSchema = z.object({
   full_name: z.string().min(1).max(200).optional(),
-  avatar_url: z.string().url().optional(),
+  // null removes the picture
+  avatar_url: z.string().url().nullable().optional(),
 });
 export type UpdateOwnProfileInput = z.infer<typeof updateOwnProfileSchema>;

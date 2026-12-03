@@ -2,6 +2,10 @@ import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@
 import { Reflector } from '@nestjs/core';
 import { PERMISSION_KEY } from '../decorators/require-permission.decorator';
 import type { AccessTokenPayload } from '../../auth/auth.service';
+import { hasGrant } from '../access-grants.util';
+
+/** A scoped access grant opens the endpoints of the permission it stands in for (the data itself is still limited to the grant's scope). */
+const GRANT_STANDS_IN_FOR: Record<string, 'monitor'> = { 'monitor.team': 'monitor' };
 
 /**
  * Checks the caller's JWT-embedded permission set against the endpoint's
@@ -26,7 +30,7 @@ export class PermissionGuard implements CanActivate {
     const user = request.user as AccessTokenPayload | undefined;
     if (!user) throw new ForbiddenException('Not authenticated');
 
-    if (!user.permissions.includes(required)) {
+    if (!user.permissions.includes(required) && !(GRANT_STANDS_IN_FOR[required] && hasGrant(user, GRANT_STANDS_IN_FOR[required]))) {
       throw new ForbiddenException(`Missing required permission: ${required}`);
     }
     return true;

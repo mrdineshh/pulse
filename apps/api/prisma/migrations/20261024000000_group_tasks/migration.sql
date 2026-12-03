@@ -1,0 +1,1 @@
+ALTER TABLE "tasks" ADD COLUMN "is_group" BOOLEAN NOT NULL DEFAULT false;

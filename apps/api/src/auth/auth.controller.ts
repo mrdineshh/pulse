@@ -1,5 +1,7 @@
+import { AccessService } from '../common/access.service';
 import { Body, Controller, ForbiddenException, Get, NotFoundException, Patch, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsIn, IsString, IsUUID, MinLength, ValidateNested } from 'class-validator';
 import {
@@ -58,6 +60,8 @@ export class AuthController {
     private readonly prisma: PrismaService,
   ) {}
 
+  // Sign-in endpoints get a much tighter budget than the rest of the API (brute-force / token stuffing).
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Public()
   @Post('google')
   google(@Body() dto: ExchangeTokenDto) {
@@ -65,12 +69,14 @@ export class AuthController {
   }
 
   /** Dev-only mock sign-in — see providers/dev-auth.provider.ts. Disabled unless AUTH_PROVIDERS includes "dev". */
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Public()
   @Post('dev')
   dev(@Body() dto: ExchangeTokenDto) {
     return this.auth.exchange('dev', dto.token);
   }
 
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Public()
   @Post('refresh')
   refresh(@Body() dto: RefreshTokenDto) {
@@ -93,21 +99,23 @@ export class MeController {
     private readonly prisma: PrismaService,
     private readonly auth: AuthService,
     private readonly rbac: RbacService,
+    private readonly access: AccessService,
   ) {}
 
   @Get()
   async me(@CurrentUser() user: AccessTokenPayload) {
     const record = await this.prisma.user.findUniqueOrThrow({
       where: { id: user.sub },
-      include: { roles: { include: { role: true } } },
+      include: { roles: { include: { role: true } }, departments: { select: { departmentId: true } } },
     });
-    const effective = await this.rbac.getEffectivePermissions(record.id);
+    const effective = (await this.rbac.getActingPermissions(record.id)) ?? (await this.rbac.getEffectivePermissions(record.id));
     return {
       id: record.id,
       email: record.email,
       full_name: record.fullName,
       avatar_url: record.avatarUrl,
       primary_department_id: record.primaryDepartmentId,
+      department_ids: record.departments.map((d) => d.departmentId),
       work_country: record.workCountry,
       work_state: record.workState,
       manager_id: record.managerId,
@@ -117,26 +125,32 @@ export class MeController {
       last_login_at: record.lastLoginAt,
       created_at: record.createdAt,
       updated_at: record.updatedAt,
-      roles: record.roles.map((r) => ({ id: r.role.id, name: r.role.name })),
+      /** False until the person has finished the first-sign-in set-up. */
+      onboarded: !!record.onboardedAt,
+      onboarding_kind: record.onboardingKind,
+      // one entry per role (a role held in several departments is still one role here)
+      roles: [...new Map(record.roles.map((r) => [r.role.id, { id: r.role.id, name: r.role.name }])).values()],
       permissions: effective.permissionKeys,
+      org_permissions: effective.orgPermissionKeys,
+      department_permissions: effective.departmentPermissions,
+      access_grants: effective.grants,
     };
   }
 
   /**
    * Role-toggle (docs/10-OPEN-DECISIONS.md §G3): switches which held role the UI is framed
-   * around. Deliberately does NOT touch authorization — the JWT's permission set already
-   * covers every role this user holds, unaffected by this. Rejects switching to a role the
+   * around. Switching to any role other than Admin narrows access to exactly that role (see RbacService.getActingPermissions);
+   * every other role keeps the user's full permission set. Rejects switching to a role the
    * user doesn't actually hold, since activeRoleId is otherwise an unchecked foreign key.
    */
   @Patch('active-role')
   async setActiveRole(@CurrentUser() user: AccessTokenPayload, @Body() dto: SetActiveRoleDto) {
-    const held = await this.prisma.userRole.findUnique({
-      where: { userId_roleId: { userId: user.sub, roleId: dto.role_id } },
-    });
+    const held = await this.prisma.userRole.findFirst({ where: { userId: user.sub, roleId: dto.role_id } });
     if (!held) {
       throw new ForbiddenException('You do not hold this role');
     }
     await this.prisma.user.update({ where: { id: user.sub }, data: { activeRoleId: dto.role_id } });
+    this.rbac.invalidateActing(user.sub);
     return { success: true, active_role_id: dto.role_id };
   }
 
@@ -167,7 +181,7 @@ export class MeController {
     const rows = await this.prisma.notificationPreference.findMany({ where: { userId: user.sub } });
     const overrides = new Map(rows.map((r) => [`${r.type}:${r.channel}`, r.enabled]));
     return notificationTypes.flatMap((type) =>
-      notificationChannels.map((channel) => ({
+      (['email', 'push'] as const).map((channel) => ({
         type,
         channel,
         enabled: overrides.get(`${type}:${channel}`) ?? true,
@@ -175,9 +189,18 @@ export class MeController {
     );
   }
 
+  /** The person finished the first-sign-in set-up (department, details, alerts): never ask again. */
+  @Post('onboarded')
+  async markOnboarded(@CurrentUser() user: AccessTokenPayload) {
+    await this.prisma.user.update({ where: { id: user.sub }, data: { onboardedAt: new Date() } });
+    return { success: true };
+  }
+
   @Put('notification-preferences')
   async updateNotificationPreferences(@CurrentUser() user: AccessTokenPayload, @Body() dto: UpdateNotificationPreferencesDto) {
     for (const p of dto.preferences) {
+      // In-app notifications are mandatory for everyone.
+      if (p.channel === 'in_app' || p.channel === 'slack') continue;
       await this.prisma.notificationPreference.upsert({
         where: { userId_type_channel: { userId: user.sub, type: p.type, channel: p.channel } },
         update: { enabled: p.enabled },
@@ -212,20 +235,16 @@ export class MeController {
     const dept = await this.prisma.department.findUnique({ where: { id: dto.department_id, isActive: true } });
     if (!dept) throw new NotFoundException('Department not found or inactive');
 
-    await this.prisma.user.update({
-      where: { id: user.sub },
-      data: { primaryDepartmentId: dto.department_id },
-    });
+    // Self-service department selection is for regular employees only. Anyone holding an elevated
+    // role (Admin/Management/Head/Manager) gets their scope from an Admin — otherwise a manager
+    // could grant themselves access to another department by picking it here.
+    const heldRoles = await this.prisma.userRole.findMany({ where: { userId: user.sub }, include: { role: true } });
+    if (heldRoles.some((r) => r.role.name !== 'Employee')) {
+      throw new ForbiddenException('Your department is managed by an Admin. Ask them to change it.');
+    }
 
-    // Replace all UserDepartment entries with just the chosen one.
-    await this.prisma.userDepartment.deleteMany({ where: { userId: user.sub } });
-    await this.prisma.userDepartment.create({ data: { userId: user.sub, departmentId: dto.department_id } });
-
-    // Align the role's departmentOverride so RBAC scoping works correctly for any department-scoped roles.
-    await this.prisma.userRole.updateMany({
-      where: { userId: user.sub, departmentOverride: { not: null } },
-      data: { departmentOverride: dto.department_id },
-    });
+    // Moves them: the department they picked becomes primary and the one they left is dropped.
+    await this.access.setPrimaryDepartment(user.sub, dto.department_id);
 
     // Issue refreshed token pair so new department is encoded in JWT immediately
     const tokens = await this.auth.issueTokenPair(user.sub, user.email);

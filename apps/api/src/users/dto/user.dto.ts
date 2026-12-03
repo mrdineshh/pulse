@@ -34,6 +34,12 @@ export class InviteUserDto {
   @IsArray()
   @IsUUID(undefined, { each: true })
   role_ids?: string[];
+
+  /** Additional departments the person works in, besides the primary one. */
+  @IsOptional()
+  @IsArray()
+  @IsUUID(undefined, { each: true })
+  department_ids?: string[];
 }
 
 export class UpdateUserDto {

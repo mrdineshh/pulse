@@ -1,8 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Building, CalendarDays, Loader2, PauseCircle, Trophy } from 'lucide-react';
 import { useOrganizationSettings, useUpdateOrganizationSettings } from '../../features/admin/hooks';
-import { Settings, Loader2 } from 'lucide-react';
+import { NeuSelect } from '../../components/NeuSelect';
+import { HolidayCalendarsAdminPage } from './HolidayCalendarsAdminPage';
+import { OnHoldReasonsAdminPage } from './OnHoldReasonsAdminPage';
+import { ScorecardWeightsAdminPage } from './ScorecardWeightsAdminPage';
+import { ContentLoader } from '../../components/ui/ContentLoader';
 
-export function OrgSettingsAdminPage() {
+function OrganizationBlock() {
   const { data, isLoading } = useOrganizationSettings();
   const update = useUpdateOrganizationSettings();
   const [name, setName] = useState('');
@@ -15,56 +21,95 @@ export function OrgSettingsAdminPage() {
     }
   }, [data]);
 
+  const timezones = useMemo(() => {
+    const all = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : ['Asia/Kolkata', 'UTC'];
+    return [...new Set(['Asia/Kolkata', ...all])].map((tz) => ({ value: tz, label: tz }));
+  }, []);
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     await update.mutateAsync({ name, timezone });
   }
 
   return (
-    <div className="max-w-md space-y-4">
-      <form onSubmit={handleSave} className="space-y-5 neu-card">
-        <div className="flex items-center gap-3 pb-4" style={{ borderBottom: "1px solid var(--neu-dark)" }}>
-          <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style={{ background: "linear-gradient(135deg, #2563EB22, #1d4ed822)", color: "#2563EB" }}>
-            <Settings className="h-5 w-5" />
+    <form onSubmit={handleSave} className="space-y-4 max-w-3xl">
+      {isLoading ? (
+        <ContentLoader compact />
+      ) : (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Organization name</label>
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="eConz Enterprise" className="neu-input w-full" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Timezone</label>
+              <NeuSelect value={timezone} onChange={setTimezone} options={timezones} placeholder="Asia/Kolkata" style={{ width: '100%' }} />
+            </div>
           </div>
-          <h2 className="text-base font-semibold" style={{ color: "var(--text-primary)" }}>Organization Settings</h2>
-        </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
+              Timers and reports use this timezone.
+            </p>
+            <button type="submit" disabled={update.isPending} className="btn-primary gap-1.5">
+              {update.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
+              Save changes
+            </button>
+          </div>
+        </>
+      )}
+    </form>
+  );
+}
 
-        {isLoading ? (
-          <div className="py-6 text-center text-sm text-slate-400">Loading settings...</div>
-        ) : (
-          <>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">Organization Name</label>
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="eConz Enterprise"
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm text-slate-900 dark:text-slate-100"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">Timezone (IANA)</label>
-              <input
-                value={timezone}
-                onChange={(e) => setTimezone(e.target.value)}
-                placeholder="Asia/Kolkata"
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm text-slate-900 dark:text-slate-100"
-              />
-            </div>
-            <div className="pt-2">
-              <button
-                type="submit"
-                disabled={update.isPending}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50 transition-colors"
-              >
-                {update.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                Save Changes
-              </button>
-            </div>
-          </>
-        )}
-      </form>
+const PARTS = [
+  { id: 'profile', label: 'Profile', hint: 'Name and timezone', icon: Building, tone: 'blue' },
+  { id: 'holidays', label: 'Holidays', hint: 'Public and company leaves', icon: CalendarDays, tone: 'rose' },
+  { id: 'on-hold', label: 'On-hold reasons', hint: 'Picked when pausing a task', icon: PauseCircle, tone: 'amber' },
+  { id: 'scorecard', label: 'Scorecard weights', hint: 'How scores are worked out', icon: Trophy, tone: 'green' },
+] as const;
+
+/**
+ * Organisation settings, one part at a time: pick a card at the top and only that part shows below,
+ * so the page stays short. Workflows and Priorities are their own admin areas.
+ */
+export function OrgSettingsAdminPage() {
+  const [params, setParams] = useSearchParams();
+  const partId = PARTS.some((p) => p.id === params.get('part')) ? (params.get('part') as string) : 'profile';
+  const part = PARTS.find((p) => p.id === partId)!;
+  return (
+    <div className="space-y-5">
+      <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
+        {PARTS.map((p) => {
+          const Icon = p.icon;
+          const on = p.id === partId;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setParams(p.id === 'profile' ? {} : { part: p.id }, { replace: true })}
+              aria-pressed={on}
+              className={`org-part tone-${p.tone} ${on ? 'is-on' : ''}`}
+            >
+              <span className="org-part-ico"><Icon className="h-4 w-4" /></span>
+              <span className="min-w-0 text-left">
+                <span className="block break-words text-sm font-extrabold">{p.label}</span>
+                <span className="block break-words text-[11px] font-semibold opacity-80">{p.hint}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <section className="neu-card" key={part.id}>
+        <div className="card-head">
+          <h2 className="flex items-center gap-2"><part.icon className="h-4 w-4" style={{ color: 'var(--brand)' }} /> {part.label}</h2>
+        </div>
+        {part.id === 'profile' && <OrganizationBlock />}
+        {part.id === 'holidays' && <HolidayCalendarsAdminPage />}
+        {part.id === 'on-hold' && <OnHoldReasonsAdminPage />}
+        {part.id === 'scorecard' && <ScorecardWeightsAdminPage />}
+      </section>
     </div>
   );
 }

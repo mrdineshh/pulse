@@ -41,6 +41,7 @@ export async function showDesktopNotification(
   options?: {
     body?: string;
     taskId?: string;
+    url?: string;
     tag?: string;
   }
 ): Promise<boolean> {
@@ -58,19 +59,25 @@ export async function showDesktopNotification(
   const icon = '/favicon.svg';
   const body = options?.body || 'You have a new update in Pulse.';
   const taskId = options?.taskId;
-  const tag = options?.tag || taskId || 'pulse-notif';
+  const url = options?.url ?? (taskId ? `/tasks/${taskId}` : '/');
+  // Every notification gets its own tag: a shared tag makes the browser replace the earlier alert silently.
+  const tag = options?.tag || `pulse-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
   // Strategy 1: Use Service Worker if registered and ready (reliable across modern Chromium on HTTPS)
   if ('serviceWorker' in navigator) {
     try {
-      const reg = await navigator.serviceWorker.getRegistration();
+      let reg = await navigator.serviceWorker.getRegistration('/');
+      if (!reg) reg = await navigator.serviceWorker.register('/pulse-sw.js', { scope: '/' }).catch(() => undefined);
+      if (reg && !reg.active) await navigator.serviceWorker.ready.catch(() => undefined);
       if (reg && reg.showNotification) {
         await reg.showNotification(title, {
           body,
           icon,
           badge: icon,
           tag,
-          data: { taskId, url: taskId ? `/tasks/${taskId}` : '/' },
+          // `renotify` is a real option but missing from the DOM typings.
+          ...({ renotify: false } as object),
+          data: { taskId, url },
         });
         return true;
       }
@@ -89,9 +96,7 @@ export async function showDesktopNotification(
 
     notif.onclick = () => {
       window.focus();
-      if (taskId) {
-        window.location.href = `/tasks/${taskId}`;
-      }
+      if (url && url !== '/') window.location.href = url;
       notif.close();
     };
     return true;

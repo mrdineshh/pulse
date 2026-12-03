@@ -31,12 +31,12 @@ export class OrganizationController {
     const existing = await this.prisma.organizationSettings.findFirst();
     if (!existing) {
       return this.prisma.organizationSettings.create({
-        data: { name: input.name ?? 'Organization', timezone: input.timezone ?? 'UTC', logoUrl: input.logo_url },
+        data: { name: input.name ?? 'Organization', timezone: input.timezone ?? 'UTC', logoUrl: input.logo_url, onHoldReminderDays: input.on_hold_reminder_days },
       });
     }
     return this.prisma.organizationSettings.update({
       where: { id: existing.id },
-      data: { name: input.name, timezone: input.timezone, logoUrl: input.logo_url },
+      data: { name: input.name, timezone: input.timezone, logoUrl: input.logo_url, onHoldReminderDays: input.on_hold_reminder_days },
     });
   }
 }

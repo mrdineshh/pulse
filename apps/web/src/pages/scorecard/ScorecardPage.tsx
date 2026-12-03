@@ -1,172 +1,90 @@
+import { useViewOnly } from "../../lib/permissions/useViewOnly";
+import { MarksSummary, ScoreBreakdown } from "./ScoreBreakdown";
+import { RecognitionCard } from "./RecognitionCard";
+import { BadgeGuide, AppreciateDialog } from "./BadgesAndThanks";
+import { LeadershipSection } from "./LeadershipSection";
+import { MonthStepper } from "./MonthStepper";
+import { usePersistedState } from "../../lib/utils/usePersisted";
 import { useState, useEffect } from "react";
-import { TrendingUp, Trophy, ChevronLeft, ChevronRight, BarChart2 } from "lucide-react";
+import { Navigate, useNavigate, useLocation, useParams } from "react-router-dom";
+import { usePermission } from "../../lib/permissions/usePermission";
+import { useUsers } from "../../features/tasks/hooks";
+import { Trophy, ChevronLeft, Medal, Moon, Heart } from "lucide-react";
 import { useDepartments, useLeaderboard, useMyScorecard, useUserScorecard } from "../../features/tasks/hooks";
 import { useSessionStore } from "../../lib/auth/session-store";
 import { DateRangePicker, resolvePreset, type DateRangeResult } from "../../components/DateRangePicker";
 import { NeuSelect } from "../../components/NeuSelect";
+import { Avatar } from "../../components/ui/Avatar";
+import { useUserPaths, useUserRef } from "../../features/tasks/useRefs";
+import { scorecardPath } from "../../lib/utils/refs";
+import { istRangeIso, localYmd } from "../../lib/utils/dates";
+import { ContentLoader } from '../../components/ui/ContentLoader';
+import { CountUp } from '../../components/ui/CountUp';
+import { FirstName } from '../../components/ui/FirstName';
+
 
 function defaultDateRange(): DateRangeResult {
   const { start, end } = resolvePreset("this_month");
-  return { preset: "this_month", start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+  return { preset: "this_month", start: localYmd(start), end: localYmd(end) };
 }
 
-const SUB_SCORE_LABELS: Record<string, string> = {
-  on_time_rate:      "On-time",
-  estimate_accuracy: "Estimate",
-  volume:            "Volume",
-  overdue:           "Overdue",
-  over_budget:       "Over Budget",
-  rework:            "Rework",
-};
 
-const SUB_SCORE_COLORS: Record<string, string> = {
-  on_time_rate:      "#2563EB",
-  estimate_accuracy: "#8b5cf6",
-  volume:            "#10b981",
-  overdue:           "#ef4444",
-  over_budget:       "#f59e0b",
-  rework:            "#f97316",
-};
 
-function subScoreDetail(key: string, raw: Record<string, number | null>): { label: string; value: string | number }[] {
-  switch (key) {
-    case "on_time_rate":      return [{ label: "Completed on time", value: raw.on_time_count ?? 0 }, { label: "Total (with due date)", value: raw.completed_count ?? 0 }];
-    case "estimate_accuracy": return [{ label: "Avg. estimate error", value: raw.avg_estimate_error_pct === null ? "n/a" : `${raw.avg_estimate_error_pct}%` }];
-    case "volume":            return [{ label: "Tasks completed", value: raw.completed_count ?? 0 }];
-    case "overdue":           return [{ label: "Overdue at completion (or now)", value: raw.overdue_count ?? 0 }];
-    case "over_budget":       return [{ label: "Went over time estimate", value: raw.over_budget_count ?? 0 }];
-    case "rework":            return [{ label: "Reopened after completion", value: raw.reworked_count ?? 0 }];
-    default:                  return [];
-  }
-}
+export function ScorecardSection({ userId, userName, onBack, showBreakdown = false, range, onRangeChange, hideHeading = false }: { userId?: string; userName?: string; onBack?: () => void; showBreakdown?: boolean; range?: DateRangeResult; hideHeading?: boolean; onRangeChange?: (r: DateRangeResult) => void }) {
+  const paths = useUserPaths();
+  // the chosen month stays when the person leaves the page and comes back
+  const [ownRange, setOwnRange] = usePersistedState<DateRangeResult>("scorecard.range", defaultDateRange());
+  // on the Scorecard page one period control above both sides sets the period; on a person's page the section has its own
+  const shared = !!range && !!onRangeChange;
+  const dateRange = range ?? ownRange;
+  const setDateRange = onRangeChange ?? setOwnRange;
+  const navigate = useNavigate();
+  const currentUserId = useSessionStore((st) => st.currentUser?.id);
 
-function ScoreRing({ score }: { score: number }) {
-  const pct  = Math.min(100, Math.max(0, score));
-  const r    = 36;
-  const circ = 2 * Math.PI * r;
-  const dash = (pct / 100) * circ;
-  const color = pct >= 75 ? "#10b981" : pct >= 50 ? "#2563EB" : pct >= 25 ? "#f59e0b" : "#ef4444";
-  return (
-    <div className="relative flex items-center justify-center w-28 h-28">
-      <svg className="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 90 90">
-        <circle cx="45" cy="45" r={r} fill="none" stroke="var(--neu-dark)" strokeWidth="7" />
-        <circle
-          cx="45" cy="45" r={r} fill="none"
-          stroke={color} strokeWidth="7"
-          strokeLinecap="round"
-          strokeDasharray={`${dash} ${circ}`}
-          style={{ transition: "stroke-dasharray 0.6s ease" }}
-        />
-      </svg>
-      <div className="text-center z-10">
-        <p className="text-2xl font-bold" style={{ color }}>{score}</p>
-        <p className="text-[10px] font-medium" style={{ color: "var(--text-faint)" }}>/ 100</p>
-      </div>
-    </div>
-  );
-}
-
-function ScorecardSection({ userId, userName, onBack }: { userId?: string; userName?: string; onBack?: () => void }) {
-  const [dateRange, setDateRange] = useState<DateRangeResult>(defaultDateRange());
-  const [expandedKey, setExpandedKey] = useState<string | undefined>(undefined);
-
-  const startIso = `${dateRange.start}T00:00:00.000Z`;
-  const endIso   = `${dateRange.end}T23:59:59.999Z`;
+  const { start: startIso, end: endIso } = istRangeIso(dateRange.start, dateRange.end);
   const mine     = useMyScorecard(startIso, endIso);
   const forUser  = useUserScorecard(userId, startIso, endIso);
   const { data, isLoading } = userId ? forUser : mine;
 
   return (
-    <div className="neu-card space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+    <section className="space-y-4">
+      {!hideHeading && <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
           {onBack && (
-            <button onClick={onBack} className="nav-icon-btn w-8 h-8">
+            <button onClick={onBack} className="nav-icon-btn w-8 h-8" aria-label="Back to my scorecard">
               <ChevronLeft className="w-4 h-4" />
             </button>
           )}
           <div>
-            <h2 className="text-base font-bold" style={{ color: "var(--text-primary)" }}>
-              {userName ? `${userName}'s Scorecard` : "My Scorecard"}
-            </h2>
-            <p className="text-xs" style={{ color: "var(--text-faint)" }}>Click a tile to expand details</p>
+            <h2 className="text-3xl font-extrabold leading-tight tracking-tight" style={{ color: 'var(--ink)' }}>{userName ? `${userName}'s scorecard` : 'My scorecard'}</h2>
+            <p className="text-sm" style={{ color: 'var(--text-muted)' }}>{userId ? 'How the score is worked out, step by step' : 'Your own score.'}</p>
           </div>
         </div>
-        <DateRangePicker value={dateRange} onChange={setDateRange} />
-      </div>
-
-      {isLoading && (
-        <div className="flex items-center justify-center py-10">
-          <div className="h-12 w-12 rounded-full skeleton" />
+        <div className="flex flex-wrap items-center gap-2.5">
+          {!shared && <MonthStepper value={dateRange} onChange={setDateRange} />}
+          {!shared && <div className="w-56"><DateRangePicker value={dateRange} onChange={setDateRange} /></div>}
         </div>
-      )}
+      </div>}
+
+      {isLoading && <ContentLoader />}
       {!isLoading && !data && (
-        <p className="text-sm text-center py-8" style={{ color: "var(--text-faint)" }}>No scorecard data for this range.</p>
+        <p className="text-sm rounded-2xl px-4 py-3" style={{ color: 'var(--ink-3)', background: 'var(--surface-2)' }}>{userId ? 'No scorecard for this range.' : 'You are scored as a leader: see the leadership scorecard below.'}</p>
       )}
-      {data && (
-        <div className="space-y-4">
-          {/* Overall score ring */}
-          <div className="flex items-center gap-6">
-            <ScoreRing score={data.overall_score ?? 0} />
-            <div>
-              <p className="font-bold text-lg" style={{ color: "var(--text-primary)" }}>Overall Score</p>
-              <p className="text-sm" style={{ color: "var(--text-muted)" }}>Composite performance index</p>
-            </div>
-          </div>
-
-          {/* Sub-score tiles */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            {Object.entries(data.sub_scores ?? {}).map(([key, value]) => {
-              const expanded = expandedKey === key;
-              const color    = SUB_SCORE_COLORS[key] ?? "#2563EB";
-              return (
-                <button
-                  key={key}
-                  onClick={() => setExpandedKey(expanded ? undefined : key)}
-                  className="rounded-2xl p-4 text-left transition-all bg-white dark:bg-slate-900 shadow-2xs"
-                  style={expanded
-                    ? { border: `2px solid ${color}`, boxShadow: `0 4px 14px ${color}25` }
-                    : { border: "2px solid #e2e8f0" }}
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                      {SUB_SCORE_LABELS[key] ?? key}
-                    </p>
-                  </div>
-                  <p className="mt-1.5 text-2xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums">{Number(value ?? 0)}</p>
-                  {expanded && <ChevronRight className="w-3.5 h-3.5 mt-1 rotate-90" style={{ color }} />}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Expanded detail */}
-          {expandedKey && data.raw && (
-            <div
-              className="rounded-xl px-4 py-3 animate-fade-in bg-white dark:bg-slate-900 shadow-2xs"
-              style={{ border: `2px solid ${SUB_SCORE_COLORS[expandedKey] ?? "#2563EB"}` }}
-            >
-              {subScoreDetail(expandedKey, (data.raw ?? {}) as unknown as Record<string, number | null>).map((row) => (
-                <div key={row.label} className="flex items-center justify-between py-1.5">
-                  <span className="text-sm font-medium text-slate-700 dark:text-slate-300">{row.label}</span>
-                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100">{row.value}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+      {data && showBreakdown && <ScoreBreakdown data={data} />}
+      {data && !showBreakdown && <MarksSummary data={data} />}
+      {data && (userId ?? currentUserId) && <RecognitionCard userId={(userId ?? currentUserId)!} data={data} viewingOther={!!userId && userId !== currentUserId} range={{ start: startIso, end: endIso }} />}
+    </section>
   );
 }
 
 export function ScorecardPage() {
+  const paths = useUserPaths();
   const currentUser = useSessionStore((s) => s.currentUser);
   const { data: departments } = useDepartments();
-  const [departmentId, setDepartmentId]     = useState(currentUser?.primary_department_id ?? "");
-  const [viewing, setViewing]               = useState<{ id: string; name: string } | undefined>(undefined);
-  const [leaderboardRange, setLeaderboardRange] = useState<DateRangeResult>(defaultDateRange());
+  const [departmentId, setDepartmentId]     = usePersistedState("scorecard.department", currentUser?.primary_department_id ?? "");
+  const navigate = useNavigate();
+  // one period for the whole page: it sets both my scorecard and the leaderboard
+  const [leaderboardRange, setLeaderboardRange] = usePersistedState<DateRangeResult>("scorecard.range", defaultDateRange());
 
   useEffect(() => {
     if (!departmentId && departments && departments.length > 0) {
@@ -175,99 +93,151 @@ export function ScorecardPage() {
     }
   }, [departments, currentUser?.primary_department_id, departmentId]);
 
-  const startIso = `${leaderboardRange.start}T00:00:00.000Z`;
-  const endIso   = `${leaderboardRange.end}T23:59:59.999Z`;
+  const { start: startIso, end: endIso } = istRangeIso(leaderboardRange.start, leaderboardRange.end);
+  const canViewOthers = usePermission('report.view');
   const { data: leaderboard, isLoading: leaderboardLoading } = useLeaderboard(departmentId || undefined, startIso, endIso);
+  const [thanking, setThanking] = useState<string | null>(null);
+  const viewOnly = useViewOnly();
+
+  const ranked = (leaderboard ?? []).filter((e) => (e.assessed_count ?? 0) > 0);
+  // the podium groups people by medal, so a tie stands together on the same step and the next medals still show
+  const byTier = (k: string) => ranked.filter((e) => e.reward_tier?.key === k);
+  const steps = [
+    { place: 2, key: 'silver', people: byTier('silver') },
+    { place: 1, key: 'gold', people: byTier('gold') },
+    { place: 3, key: 'bronze', people: byTier('bronze') },
+  ].filter((st) => st.people.length > 0);
+  const placeOf = (e: (typeof ranked)[number]) => (e.reward_tier?.key === 'gold' ? 1 : e.reward_tier?.key === 'silver' ? 2 : e.reward_tier?.key === 'bronze' ? 3 : e.rank);
+  const medalTone: Record<string, string> = { gold: 'amber', silver: 'sky', bronze: 'rose' };
+  const fmtScore = (v: number | null | undefined) => (typeof v !== 'number' || !Number.isFinite(v) ? '0' : Number.isInteger(v) ? String(v) : v.toFixed(1));
 
   return (
-    <div className="space-y-6 animate-fade-in">
-      <div className="flex items-center gap-3">
-        <div className="icon-box-brand">
-          <TrendingUp className="w-5 h-5" />
-        </div>
+    <div className="space-y-5 animate-fade-in">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl">Scorecard</h1>
-          <p className="text-sm" style={{ color: "var(--text-muted)" }}>Performance metrics & department leaderboard</p>
+          <h2 className="text-3xl font-extrabold leading-tight tracking-tight" style={{ color: 'var(--ink)' }}>{viewOnly ? 'Scorecards' : 'My scorecard'}</h2>
+          <p className="text-sm" style={{ color: 'var(--text-muted)' }}>{viewOnly ? 'Every department. Open a name to see how the score was worked out.' : 'Your score out of 100 and your department.'}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <MonthStepper value={leaderboardRange} onChange={setLeaderboardRange} />
+          <div className="w-56"><DateRangePicker value={leaderboardRange} onChange={setLeaderboardRange} /></div>
         </div>
       </div>
 
-      <ScorecardSection userId={viewing?.id} userName={viewing?.name} onBack={viewing ? () => setViewing(undefined) : undefined} />
-
-      {/* Leaderboard */}
-      <div className="neu-card !p-0 overflow-hidden rounded-2xl shadow-sm">
-        <div
-          className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
-          style={{ borderBottom: "1px solid rgba(0,0,0,0.05)" }}
-        >
-          <div className="flex items-center gap-2">
-            <Trophy className="w-4 h-4 text-amber-400" />
-            <h2 className="font-bold" style={{ color: "var(--text-primary)" }}>Department Leaderboard</h2>
-          </div>
-          <div className="flex items-center gap-3">
-            <DateRangePicker value={leaderboardRange} onChange={setLeaderboardRange} />
-            <NeuSelect
-              value={departmentId}
-              onChange={setDepartmentId}
-              options={(departments ?? []).map((dept) => ({ value: dept.id, label: dept.name }))}
-              compact
-              style={{ minWidth: "10rem" }}
-            />
-          </div>
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_28rem] items-stretch">
+        {/* left: my score and, for leaders, the leadership score */}
+        <div className="space-y-5 min-w-0">
+          {!viewOnly && <ScorecardSection range={leaderboardRange} onRangeChange={setLeaderboardRange} hideHeading />}
+          <LeadershipSection />
         </div>
 
-        {leaderboardLoading && (
-          <div className="space-y-2 p-4">
-            {[...Array(5)].map((_, i) => <div key={i} className="h-12 rounded-xl skeleton" />)}
-          </div>
-        )}
+        {/* right: the department, as a podium and a ranked list */}
+        <aside className="space-y-4 min-w-0 flex flex-col">
+          <section className="neu-card flex-1">
+            <div className="card-head">
+              <h2 className="flex items-center gap-2"><Trophy className="w-4 h-4" style={{ color: 'var(--amber)' }} /> Leaderboard</h2>
+              {!viewOnly && <button type="button" onClick={() => setThanking('')} className="btn-neu !min-h-[2rem] !text-xs"><Heart className="h-3.5 w-3.5" /> Appreciate</button>}
+            </div>
+            <div className="space-y-2">
+              <NeuSelect value={departmentId} onChange={setDepartmentId} options={(departments ?? []).map((dept) => ({ value: dept.id, label: dept.name }))} compact style={{ width: '100%' }} />
+            </div>
 
-        <ol className="divide-y" style={{ "--tw-divide-opacity": 1 } as any}>
-          {leaderboard?.map((entry) => {
-            const isMe   = entry.user_id === currentUser?.id;
-            const isTop3 = entry.rank <= 3;
-            const rankColors = ["#f59e0b", "#94a3b8", "#cd7c3a"];
-            return (
-              <li key={entry.user_id} style={{ borderColor: "rgba(0,0,0,0.05)" }}>
-                <button
-                  onClick={() => setViewing({ id: entry.user_id, name: entry.full_name })}
-                  className="flex w-full items-center gap-4 px-5 py-3.5 text-left transition-all hover:bg-[rgba(37,99,235,0.03)]"
-                  style={isMe ? { background: "rgba(37,99,235,0.04)" } : undefined}
-                >
-                  <span
-                    className="w-8 h-8 flex items-center justify-center rounded-xl text-sm font-bold shrink-0 bg-white dark:bg-slate-900 shadow-2xs"
-                    style={isTop3
-                      ? { border: `2px solid ${rankColors[entry.rank - 1]}`, color: rankColors[entry.rank - 1] }
-                      : { border: "2px solid #cbd5e1", color: "var(--text-faint)", fontWeight: 600 }}
-                  >
-                    {isTop3 ? <Trophy className="w-3.5 h-3.5" /> : `#${entry.rank}`}
-                  </span>
-                  <span className="flex-1 font-semibold text-sm" style={{ color: isMe ? "#2563EB" : "var(--text-primary)" }}>
-                    {entry.full_name}
-                    {isMe && <span className="ml-2 text-[10px] font-bold uppercase tracking-widest opacity-60">(you)</span>}
-                  </span>
-                  <div className="flex items-center gap-3">
-                    <div className="hidden sm:flex items-center gap-2 w-32">
-                      <div className="flex-1 neu-progress-track h-1.5">
-                        <div
-                          className="neu-progress-fill"
-                          style={{ width: `${entry.overall_score}%`, background: isTop3 ? `linear-gradient(90deg, ${rankColors[entry.rank - 1]}, ${rankColors[entry.rank - 1]}aa)` : "linear-gradient(90deg, #2563EB, #7367f0)" }}
-                        />
+            {leaderboardLoading && <ContentLoader compact />}
+
+            {/* the top three on a podium */}
+            {steps.length > 0 && (
+              <div className="mt-5 grid items-end gap-3" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
+                {steps.map((st) => {
+                  const tone = medalTone[st.key] ?? 'blue';
+                  const h = st.place === 1 ? '5.4rem' : st.place === 2 ? '4.4rem' : '3.6rem';
+                  return (
+                    <div key={st.key} className="flex flex-col items-center gap-1.5 min-w-0">
+                      <div className="flex items-end justify-center -space-x-2">
+                        {st.people.slice(0, 3).map((e) => (
+                          <button key={e.user_id} type="button" title={e.full_name} onClick={() => navigate(paths.scorecardOf(e.user_id), { state: { name: e.full_name } })} disabled={e.user_id !== currentUser?.id && !canViewOthers} className="rounded-full disabled:cursor-default" style={{ boxShadow: '0 0 0 3px var(--surface)' }}>
+                            <Avatar name={e.full_name} size={st.place === 1 ? 46 : 38} />
+                          </button>
+                        ))}
                       </div>
+                      <span className="max-w-full break-words text-xs font-bold text-center" style={{ color: 'var(--ink)' }}>{st.people.map((e, i) => <span key={e.user_id}>{i > 0 ? ' & ' : ''}<FirstName name={e.full_name} /></span>)}</span>
+                      <span className={`w-full rounded-t-2xl tone-${tone} flex flex-col items-center justify-start pt-2.5`} style={{ height: h, background: 'var(--tone-soft)' }}>
+                        <span className="text-lg font-extrabold leading-none">{st.place}</span>
+                        <span className="text-[11px] font-bold mt-1 opacity-80">{fmtScore(st.people[0].overall_score)}</span>
+                      </span>
                     </div>
-                    <span className="font-bold tabular-nums" style={{ color: "#2563EB", minWidth: "2.5rem", textAlign: "right" }}>
-                      {entry.overall_score}
-                    </span>
-                    <BarChart2 className="w-4 h-4 opacity-0 group-hover:opacity-100" style={{ color: "var(--text-faint)" }} />
-                  </div>
-                </button>
-              </li>
-            );
-          })}
-          {leaderboard?.length === 0 && (
-            <li className="px-5 py-8 text-center text-sm" style={{ color: "var(--text-faint)" }}>No data for this range.</li>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* everyone, ranked */}
+            <ol className="mt-4 space-y-1.5">
+              {leaderboard?.map((entry) => {
+                const isMe = entry.user_id === currentUser?.id;
+                const noData = (entry.assessed_count ?? 0) === 0;
+                const tone = entry.reward_tier ? medalTone[entry.reward_tier.key] ?? 'blue' : '';
+                return (
+                  <li key={entry.user_id} className="relative">
+                    <div
+                      className="list-row w-full text-left !py-2.5 !px-3"
+                      style={isMe ? { background: 'var(--brand-soft)', boxShadow: 'inset 0 0 0 1px var(--brand-line)' } : undefined}
+                    >
+                      <span className={`tile !w-8 !h-8 text-xs font-extrabold ${tone ? `tile-${tone}` : ''}`} style={tone ? undefined : { background: 'var(--surface-3)', color: 'var(--ink-3)' }}>{noData ? '—' : placeOf(entry)}</span>
+                      <Avatar name={entry.full_name} size={30} />
+                      <span className="flex-1 min-w-0">
+                        <span className="block break-words text-sm font-bold" style={{ color: 'var(--ink)' }}>
+                          {isMe || canViewOthers ? (
+                            <button type="button" className="text-left font-bold hover:underline" onClick={() => navigate(paths.scorecardOf(entry.user_id), { state: { name: entry.full_name } })}><FirstName name={entry.full_name} /></button>
+                          ) : <FirstName name={entry.full_name} />}
+                          {isMe && <span className="ml-1.5 text-[10px] font-extrabold uppercase" style={{ color: 'var(--brand)' }}>you</span>}
+                        </span>
+                        <span className="flex flex-wrap items-center gap-1 mt-0.5">
+                          {entry.reward_tier && <span className={`chip chip-${tone} !text-[10px] !py-0`}>{entry.reward_tier.label}</span>}
+                          {entry.deactivated && <span className="chip !text-[10px] !py-0" title="No longer active; the marks they earned stay">Deactivated</span>}
+                          {entry.badges?.map((b) => (
+                            <span key={b.key} title={b.detail} className={`chip !text-[10px] !py-0 ${b.key === 'overtime' ? 'chip-violet' : 'chip-green'}`}>{b.key === 'overtime' ? <Moon className="h-3 w-3" /> : <Medal className="h-3 w-3" />} {b.label}</span>
+                          ))}
+                          {(entry.appreciation ?? 0) > 0 && <span className="chip chip-rose !text-[10px] !py-0"><Heart className="h-3 w-3" /> {entry.appreciation}</span>}
+                          {noData && <span className="text-[11px]" style={{ color: 'var(--ink-3)' }}>Nothing recorded yet</span>}
+                        </span>
+                      </span>
+                      <span className="text-base font-extrabold tabular-nums" style={{ color: 'var(--ink)' }}>{noData ? '—' : <CountUp value={fmtScore(entry.overall_score)} />}</span>
+                    </div>
+                  </li>
+                );
+              })}
+              {leaderboard?.length === 0 && <li className="text-center text-sm py-4" style={{ color: 'var(--ink-3)' }}>Nobody in this department is scored in this period. Pick another department above.</li>}
+            </ol>
+            <div className="mt-3"><BadgeGuide /></div>
+          </section>
+          {thanking !== null && (
+            <AppreciateDialog
+              presetId={thanking || undefined}
+              people={(leaderboard ?? []).filter((e) => e.user_id !== currentUser?.id && !e.deactivated).map((e) => ({ id: e.user_id, name: e.full_name }))}
+              onClose={() => setThanking(null)}
+            />
           )}
-        </ol>
+        </aside>
       </div>
+    </div>
+  );
+}
+
+/** One person's full scorecard, opened from the leaderboard: every measure and how the number was worked out. */
+export function ScorecardUserPage() {
+  const { userId: ref } = useParams();
+  const { id: userId, loading: resolving } = useUserRef(ref, scorecardPath);
+  const canViewOthers = usePermission('report.view');
+  const me = useSessionStore((st) => st.currentUser?.id);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { data: people } = useUsers(undefined, true);
+  const name = (location.state as { name?: string } | null)?.name ?? (people as any[] | undefined)?.find((p) => p.id === userId)?.full_name ?? 'Scorecard';
+  if (resolving) return <ContentLoader />;
+  if (userId && userId !== me && !canViewOthers) return <Navigate to="/scorecard" replace />;
+  return (
+    <div className="space-y-6 animate-fade-in">
+      <ScorecardSection userId={userId} userName={name} onBack={() => navigate('/scorecard')} showBreakdown />
     </div>
   );
 }

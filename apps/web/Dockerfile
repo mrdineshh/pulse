@@ -6,7 +6,6 @@
 FROM node:20-slim AS deps
 WORKDIR /repo
 COPY package.json package-lock.json turbo.json ./
-COPY patches/ patches/
 COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/shared-types/package.json packages/shared-types/package.json
@@ -39,9 +38,10 @@ RUN npx turbo run build --filter=@taskapp/web
 
 FROM node:20-slim AS runtime
 WORKDIR /app
-RUN npm install -g serve
+RUN npm install --no-save --omit=dev serve-handler@6.1.6 compression@1.8.1
 COPY --from=build /repo/apps/web/dist ./dist
+COPY apps/web/server.mjs ./server.mjs
 EXPOSE 8080
-# -s: SPA fallback (serves index.html for unmatched routes, needed for React Router's
-# client-side routing). $PORT is Cloud Run's injected port; defaults to 8080 for local runs.
-CMD ["sh", "-c", "serve -s dist -l ${PORT:-8080}"]
+# server.mjs serves the built app (SPA fallback, headers from dist/serve.json) and passes Firebase's sign-in pages (/__/auth, /__/firebase)
+# through our own address. $PORT is Cloud Run's injected port; defaults to 8080 for local runs.
+CMD ["node", "server.mjs"]

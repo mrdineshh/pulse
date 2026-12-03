@@ -10,15 +10,16 @@ import {
   SEED_PRIORITIES,
   permissionKeys,
   SYSTEM_ROLE_NAMES,
+  VIEWER_PERMISSIONS,
 } from '@taskapp/shared-types';
 
 const prisma = new PrismaClient();
 
 const DEPARTMENT_LABELS: Record<(typeof SEED_DEPARTMENT_SLUGS)[number], string> = {
-  development: 'Development',
+  development: 'GCP-Tech',
   'hr-admin': 'HR & Admin',
   sales: 'Sales',
-  'pre-sales': 'Pre-sales',
+  'pre-sales': 'GCP-Pre-sales',
   'customer-support': 'Customer Support',
   'finance-revenue': 'Finance & Revenue',
   management: 'Management',
@@ -27,10 +28,13 @@ const DEPARTMENT_LABELS: Record<(typeof SEED_DEPARTMENT_SLUGS)[number], string> 
   marketing: 'Marketing',
 };
 
+// Must stay identical to MANAGER_PERMISSIONS in src/rbac/rbac.service.ts (which seeds roles on API
+// boot). task.delete is what separates managers from employees across the whole task service.
 const MANAGER_PERMISSIONS = [
   'task.create',
   'task.view',
   'task.edit',
+  'task.delete',
   'task.assign',
   'task.comment',
   'task.moderate',
@@ -39,8 +43,12 @@ const MANAGER_PERMISSIONS = [
   'custom_field.view',
   'workflow.view',
   'priority.view',
+  'sla.view',
   'report.view',
   'report.create',
+  'report.export',
+  'holiday_calendar.view',
+  'on_hold_reason.view',
 ] as const;
 
 // Permission bundles for the seeded system roles (docs/03-RBAC-AUTH.md §2.2,
@@ -62,6 +70,7 @@ const ROLE_PERMISSIONS: Record<(typeof SYSTEM_ROLE_NAMES)[number], readonly stri
     'holiday_calendar.view',
     'on_hold_reason.view',
   ],
+  Viewer: VIEWER_PERMISSIONS,
   Head: MANAGER_PERMISSIONS,
   Manager: MANAGER_PERMISSIONS,
   Employee: [
@@ -123,7 +132,7 @@ async function main() {
     const permissions = await prisma.permission.findMany({
       where: { key: { in: [...ROLE_PERMISSIONS[name]] } },
     });
-    await prisma.rolePermission.deleteMany({ where: { roleId: role.id } });
+    // Additive only: permissions an admin has since granted to this role are never removed.
     await prisma.rolePermission.createMany({
       data: permissions.map((p) => ({ roleId: role.id, permissionId: p.id })),
       skipDuplicates: true,
@@ -161,6 +170,7 @@ async function main() {
         color: s.color,
         requiresHoldReason: s.requires_hold_reason,
         requiresEstimateBeforeEntry: s.requires_estimate_before_entry,
+        isReviewStatus: s.is_review_status,
       },
     });
     statusIds.set(s.key, status.id);
@@ -242,48 +252,19 @@ async function main() {
   // Single demo region for now — matches OrganizationSettings' Asia/Kolkata timezone above.
   // Admin-configurable per docs/10-OPEN-DECISIONS.md §G2; this is just a starting calendar.
   const calendar = await prisma.holidayCalendar.upsert({
-    where: { country_state: { country: 'India', state: 'Tamil Nadu' } },
+    where: { country_state: { country: 'India', state: 'Karnataka' } },
     update: {},
-    create: { country: 'India', state: 'Tamil Nadu' },
+    create: { country: 'India', state: 'Karnataka' },
   });
-  const demoHolidays = [
-    { date: '2026-10-20', name: 'Diwali' },
-    { date: '2026-01-14', name: 'Pongal' },
-    { date: '2026-01-26', name: 'Republic Day' },
-  ] as const;
-  for (const h of demoHolidays) {
-    await prisma.holiday.upsert({
-      where: { calendarId_date: { calendarId: calendar.id, date: new Date(h.date) } },
-      update: { name: h.name },
-      create: { calendarId: calendar.id, date: new Date(h.date), name: h.name },
-    });
-  }
+  // Holidays are filled by the Indian-calendar sync (HolidaySyncService), not hardcoded here.
+  void calendar;
 
-  console.log('Cleaning obsolete mock users & sample tasks if present...');
-  const fakeEmails = [
-    'admin@econz.net',
-    'management@econz.net',
-    'head.dev@econz.net',
-    'manager.dev@econz.net',
-    'employee.dev@econz.net',
-    'employee.sales@econz.net',
-  ];
-  await prisma.task.deleteMany({});
-  await prisma.savedReport.deleteMany({
-    where: { createdBy: { email: { not: 'sujeeth.k@econz.net' } } },
-  });
-  await prisma.userRole.deleteMany({
-    where: { user: { email: { not: 'sujeeth.k@econz.net' } } },
-  });
-  await prisma.userDepartment.deleteMany({
-    where: { user: { email: { not: 'sujeeth.k@econz.net' } } },
-  });
-  await prisma.user.deleteMany({
-    where: { email: { not: 'sujeeth.k@econz.net' } },
-  });
+  // NOTE: this seed is additive and idempotent — it never deletes users, tasks or reports.
+  // (An earlier version wiped every non-admin user and all tasks here; that made re-running the
+  // seed against a live database catastrophic.)
 
   console.log('Seeding initial Admin user (sujeeth.k@econz.net)...');
-  const REGION = { workCountry: 'India', workState: 'Tamil Nadu' };
+  const REGION = { workCountry: 'India', workState: 'Karnataka' };
   const adminUser = await prisma.user.upsert({
     where: { email: 'sujeeth.k@econz.net' },
     update: {
@@ -302,11 +283,10 @@ async function main() {
     },
   });
 
-  await prisma.userRole.upsert({
-    where: { userId_roleId: { userId: adminUser.id, roleId: roleIds.get('Admin')! } },
-    update: { departmentOverride: null },
-    create: { userId: adminUser.id, roleId: roleIds.get('Admin')!, departmentOverride: null },
-  });
+  const adminRoleId = roleIds.get('Admin')!;
+  if (!(await prisma.userRole.findFirst({ where: { userId: adminUser.id, roleId: adminRoleId, departmentOverride: null } }))) {
+    await prisma.userRole.create({ data: { userId: adminUser.id, roleId: adminRoleId, departmentOverride: null } });
+  }
 
   console.log('Seeding starter report templates...');
   const starterTemplates = [

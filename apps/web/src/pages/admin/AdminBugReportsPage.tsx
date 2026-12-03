@@ -1,7 +1,9 @@
+import { Avatar } from '../../components/ui/Avatar';
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Bug, Calendar, Globe, User, ChevronDown, ChevronUp, Activity, ExternalLink, Image as ImageIcon } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Bug, Calendar, CheckCircle2, RotateCcw, Globe, ChevronDown, ChevronUp, ExternalLink, Image as ImageIcon } from 'lucide-react';
 import { apiClient } from '../../lib/api-client/client';
+import { ContentLoader } from '../../components/ui/ContentLoader';
 
 function timeAgo(iso?: string | null): string {
   if (!iso) return 'recently';
@@ -25,6 +27,8 @@ interface BugReportEntry {
   screenshot_base64?: string | null;
   createdAt?: string;
   created_at?: string;
+  is_resolved?: boolean;
+  resolved_at?: string | null;
   reporter?: {
     id?: string;
     fullName?: string;
@@ -35,27 +39,18 @@ interface BugReportEntry {
   } | null;
 }
 
-function getInitials(name?: string | null): string {
-  if (!name || typeof name !== 'string') return 'U';
-  const trimmed = name.trim();
-  if (!trimmed) return 'U';
-  const parts = trimmed.split(/\s+/);
-  return parts.slice(0, 2).map((p) => p[0]?.toUpperCase() ?? '').join('') || 'U';
-}
-
 function ReporterAvatar({ name, url }: { name?: string | null; url?: string | null }) {
-  if (url) {
-    return <img src={url} alt={name ?? 'User'} className="h-8 w-8 rounded-full object-cover ring-1 ring-slate-200 dark:ring-slate-700" />;
-  }
-  return (
-    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-100 dark:bg-brand-900/60 text-xs font-bold text-brand-700 dark:text-brand-300 ring-1 ring-brand-200 dark:ring-brand-800/40">
-      {getInitials(name)}
-    </span>
-  );
+  return <Avatar name={name} src={url} size={32} />;
 }
 
 function BugReportCard({ report }: { report: BugReportEntry }) {
   const [expanded, setExpanded] = useState(false);
+  const qc = useQueryClient();
+  const resolve = useMutation({
+    mutationFn: (resolved: boolean) => apiClient.bugReports.resolve(report.id, resolved),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'bug-reports'] }),
+  });
+  const isFixed = Boolean(report.is_resolved);
 
   const reporterName = report.reporter?.fullName ?? report.reporter?.full_name ?? 'Anonymous User';
   const reporterEmail = report.reporter?.email ?? '—';
@@ -73,19 +68,24 @@ function BugReportCard({ report }: { report: BugReportEntry }) {
           <ReporterAvatar name={reporterName} url={reporterAvatar} />
           <div className="flex-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2 mb-1">
-              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{reporterName}</span>
-              <span className="text-xs text-slate-400 dark:text-slate-500">{reporterEmail}</span>
+              <span className="text-sm font-semibold text-[color:var(--ink)]">{reporterName}</span>
+              <span className="text-xs text-[color:var(--ink-3)]">{reporterEmail}</span>
+              {isFixed && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface)] border-2 border-emerald-600 px-2 py-0.5 text-[10px] font-bold text-[color:var(--ink)] ">
+                  <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Fixed
+                </span>
+              )}
               {hasScreenshot && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-white dark:bg-slate-900 border-2 border-purple-600 px-2 py-0.5 text-[10px] font-bold text-slate-900 dark:text-slate-100 shadow-2xs">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface)] border-2 border-purple-600 px-2 py-0.5 text-[10px] font-bold text-[color:var(--ink)] ">
                   <ImageIcon className="w-3 h-3 text-purple-600" /> Screenshot
                 </span>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 dark:text-slate-500">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-[color:var(--ink-3)]">
               <span className="flex items-center gap-1">
                 <Calendar className="w-3 h-3" />
                 {createdAt ? new Date(createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
-                <span className="text-slate-300 dark:text-slate-600">·</span>
+                <span className="text-slate-300">·</span>
                 {timeAgo(createdAt)}
               </span>
               {pageUrl && (
@@ -93,7 +93,7 @@ function BugReportCard({ report }: { report: BugReportEntry }) {
                   href={pageUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center gap-1 text-brand-600 dark:text-brand-400 hover:underline truncate max-w-xs"
+                  className="flex items-center gap-1 text-brand-600 dark:text-brand-400 hover:underline break-words max-w-xs"
                   title={pageUrl}
                 >
                   <Globe className="w-3 h-3 shrink-0" />
@@ -103,12 +103,20 @@ function BugReportCard({ report }: { report: BugReportEntry }) {
               )}
             </div>
           </div>
+          <button
+            type="button"
+            disabled={resolve.isPending}
+            onClick={() => resolve.mutate(!isFixed)}
+            className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg border-2 bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[color:var(--ink)]  disabled:opacity-50 ${isFixed ? 'border-slate-400 hover:bg-slate-50' : 'border-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'}`}
+          >
+            {isFixed ? <><RotateCcw className="w-3.5 h-3.5" /> Reopen</> : <><CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Mark as fixed</>}
+          </button>
         </div>
 
         <div className="mt-3.5">
           <p
-            className={`text-sm text-slate-700 dark:text-slate-300 whitespace-pre-wrap leading-relaxed ${
-              !expanded && description.length > 220 ? 'line-clamp-3' : ''
+            className={`text-sm text-[color:var(--ink-2)] whitespace-pre-wrap leading-relaxed ${
+              ''
             }`}
           >
             {description || 'No description provided.'}
@@ -131,15 +139,15 @@ function BugReportCard({ report }: { report: BugReportEntry }) {
 
       {/* Screenshot attached */}
       {hasScreenshot && screenshotBase64 && (
-        <div className="border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4">
-          <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
+        <div className="border-t border-[color:var(--line)] bg-slate-50/70 p-4">
+          <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--ink-3)] flex items-center gap-1.5">
             <ImageIcon className="w-3 h-3 text-brand-600 dark:text-brand-400" />
             Attached Screenshot (Click to open full view)
           </p>
           <img
             src={`data:image/jpeg;base64,${screenshotBase64}`}
             alt="Bug report screenshot"
-            className="rounded-lg border border-slate-200 dark:border-slate-700 max-h-72 w-auto max-w-full object-contain cursor-pointer hover:shadow-lg transition-all hover:scale-[1.01]"
+            className="rounded-lg border border-[color:var(--line)] max-h-72 w-auto max-w-full object-contain cursor-pointer hover:shadow-lg transition-all hover:scale-[1.01]"
             onClick={() => {
               const win = window.open();
               if (win) {
@@ -183,54 +191,42 @@ export function AdminBugReportsPage() {
     refetchInterval: 60_000,
   });
 
-  const reports = (data ?? []) as BugReportEntry[];
+  const [tab, setTab] = useState<'open' | 'fixed'>('open');
+  const all = (data ?? []) as BugReportEntry[];
+  const openCount = all.filter((r) => !r.is_resolved).length;
+  const fixedCount = all.length - openCount;
+  const reports = all.filter((r) => (tab === 'fixed' ? r.is_resolved : !r.is_resolved));
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border-2 border-blue-600 bg-white dark:bg-slate-900 text-blue-600 shadow-neu-sm">
-            <Activity className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-2xl flex items-center gap-2">
-              <Bug className="w-5 h-5 text-red-500" />
-              Bug Reports
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Review and inspect issues submitted by users across the application.
-            </p>
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="pill-tabs">
+          {(['open', 'fixed'] as const).map((t) => (
+            <button key={t} type="button" onClick={() => setTab(t)} className={`pill !py-1.5 !px-4 !text-xs ${tab === t ? 'active' : ''}`}>
+              {t === 'open' ? `Not fixed yet (${openCount})` : `Fixed (${fixedCount})`}
+            </button>
+          ))}
         </div>
-
-        {!isLoading && (
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-slate-900 border-2 border-red-600 px-3 py-1 text-xs font-bold text-slate-900 dark:text-slate-100 shadow-2xs">
-              <Bug className="w-3 h-3 text-red-600" />
-              {reports.length} {reports.length === 1 ? 'report' : 'reports'}
-            </span>
-          </div>
-        )}
       </div>
 
       {isLoading ? (
         <div className="flex h-64 items-center justify-center">
-          <p className="text-sm text-slate-400 dark:text-slate-500 animate-pulse">Loading bug reports…</p>
+          <ContentLoader />
         </div>
       ) : error ? (
-        <div className="rounded-xl border-2 border-red-600 bg-white dark:bg-slate-900 p-6 text-center shadow-2xs">
+        <div className="rounded-xl border-2 border-red-600 bg-[var(--surface)] p-6 text-center ">
           <Bug className="w-8 h-8 text-red-600 mx-auto mb-2" />
-          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Failed to load bug reports</p>
+          <p className="text-sm font-semibold text-[color:var(--ink)]">Failed to load bug reports</p>
           <p className="text-xs text-red-600 dark:text-red-400 mt-1">
             {error instanceof Error ? error.message : 'An unexpected error occurred'}
           </p>
         </div>
       ) : reports.length === 0 ? (
-        <div className="flex h-64 flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-200 dark:border-slate-800 text-center p-6">
-          <Bug className="w-10 h-10 text-slate-300 dark:text-slate-600 mb-3" />
-          <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">No bug reports submitted yet</p>
-          <p className="text-xs text-slate-400 dark:text-slate-500 mt-1 max-w-sm">
-            When users submit issues using the "Report Bug" modal, their feedback and screenshots will appear here.
+        <div className="neu-card flex h-64 flex-col items-center justify-center text-center p-6">
+          <span className="tile tile-green !w-14 !h-14 !rounded-2xl mb-3"><Bug className="w-7 h-7" /></span>
+          <p className="text-sm font-bold" style={{ color: 'var(--ink)' }}>{tab === 'open' ? 'Nothing waiting to be fixed' : 'No fixed reports yet'}</p>
+          <p className="text-xs mt-1 max-w-sm" style={{ color: 'var(--ink-3)' }}>
+            When someone uses "Report a bug", their note and screenshot appear here.
           </p>
         </div>
       ) : (

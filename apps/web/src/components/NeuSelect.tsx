@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, Search } from 'lucide-react';
 
 export interface NeuSelectOption {
   value: string;
@@ -21,7 +21,8 @@ interface NeuSelectProps {
 
 /**
  * Custom neumorphic dropdown — replaces native <select> so the options popup
- * also matches the app's visual language. Keyboard-navigable (arrow keys, Enter, Esc).
+ * also matches the app's visual language. Keyboard-navigable (arrow keys, Enter, Esc) and
+ * every list has a search box that filters the options as you type.
  * Renders options via createPortal to document.body to avoid stacking context & overflow issues.
  */
 export function NeuSelect({
@@ -36,6 +37,8 @@ export function NeuSelect({
 }: NeuSelectProps) {
   const [open, setOpen] = useState(false);
   const [cursor, setCursor] = useState(-1);
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -50,12 +53,14 @@ export function NeuSelect({
   }>({
     left: 0,
     width: 0,
-    minWidth: 140,
+    minWidth: 176,
     maxHeight: 224,
     openUpwards: false,
   });
 
   const selectedLabel = options.find((o) => o.value === value)?.label;
+  const q = query.trim().toLowerCase();
+  const visible = q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
 
   const updatePosition = useCallback(() => {
     if (!containerRef.current) return;
@@ -63,7 +68,7 @@ export function NeuSelect({
     if (rect.width === 0 && rect.height === 0) return;
 
     const width = rect.width;
-    const minWidth = Math.max(width, 140);
+    const minWidth = Math.max(width, 176);
     let left = rect.left;
     if (left + minWidth > window.innerWidth - 12) {
       left = Math.max(12, window.innerWidth - minWidth - 12);
@@ -71,12 +76,12 @@ export function NeuSelect({
 
     const spaceBelow = window.innerHeight - rect.bottom;
     const spaceAbove = rect.top;
-    const estimatedHeight = Math.min(224, Math.max(60, options.length * 36 + 12));
+    const estimatedHeight = Math.min(264, Math.max(100, options.length * 36 + 56));
     const openUpwards = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
 
     const maxHeight = openUpwards
-      ? Math.min(224, Math.max(80, spaceAbove - 16))
-      : Math.min(224, Math.max(80, spaceBelow - 16));
+      ? Math.min(264, Math.max(120, spaceAbove - 16))
+      : Math.min(264, Math.max(120, spaceBelow - 16));
 
     setCoords({
       top: openUpwards ? undefined : Math.round(rect.bottom + 4),
@@ -93,11 +98,18 @@ export function NeuSelect({
     if (disabled) return;
     if (!open) {
       updatePosition();
+      setQuery('');
+      setCursor(-1);
       setOpen(true);
     } else {
       setOpen(false);
     }
   }
+
+  // Focus the search box as soon as the list opens.
+  useEffect(() => {
+    if (open) searchRef.current?.focus();
+  }, [open]);
 
   // Close on outside click or reposition on scroll/resize
   useEffect(() => {
@@ -140,7 +152,7 @@ export function NeuSelect({
   // Keep cursor scrolled into view
   useEffect(() => {
     if (open && cursor >= 0 && listRef.current) {
-      const activeEl = listRef.current.children[cursor] as HTMLElement | undefined;
+      const activeEl = listRef.current.querySelectorAll('[role="option"]')[cursor] as HTMLElement | undefined;
       activeEl?.scrollIntoView({ block: 'nearest' });
     }
   }, [cursor, open]);
@@ -148,12 +160,16 @@ export function NeuSelect({
   // Keyboard navigation
   function handleKeyDown(e: React.KeyboardEvent) {
     if (disabled) return;
-    if (e.key === 'Enter' || e.key === ' ') {
+    const typing = e.target instanceof HTMLInputElement; // the search box: let the space bar through
+    if (e.key === 'Enter' || (e.key === ' ' && !typing)) {
       e.preventDefault();
-      if (open && cursor >= 0 && options[cursor]) {
-        onChange(options[cursor].value);
+      if (open && cursor >= 0 && visible[cursor]) {
+        onChange(visible[cursor].value);
         setOpen(false);
-      } else {
+      } else if (open && typing && visible.length === 1) {
+        onChange(visible[0].value);
+        setOpen(false);
+      } else if (!typing || !open) {
         toggleOpen();
       }
     } else if (e.key === 'Escape') {
@@ -161,16 +177,12 @@ export function NeuSelect({
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (!open) toggleOpen();
-      setCursor((c) => Math.min(c + 1, options.length - 1));
+      setCursor((c) => Math.min(c + 1, visible.length - 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setCursor((c) => Math.max(c - 1, 0));
     }
   }
-
-  const py = compact ? '0.375rem' : '0.625rem';
-  const px = compact ? '0.75rem' : '1rem';
-  const fs = compact ? '0.75rem' : '0.875rem';
 
   return (
     <div
@@ -189,29 +201,11 @@ export function NeuSelect({
         type="button"
         disabled={disabled}
         onClick={toggleOpen}
-        className="flex items-center justify-between gap-2 w-full text-left transition-all border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 shadow-2xs"
-        style={{
-          padding: `${py} ${px}`,
-          fontSize: fs,
-          borderRadius: '0.625rem',
-          color: selectedLabel ? 'var(--text-primary)' : 'var(--text-faint)',
-          boxShadow: open ? '0 0 0 3px rgba(37,99,235,0.15)' : undefined,
-          outline: 'none',
-          cursor: disabled ? 'not-allowed' : 'pointer',
-          opacity: disabled ? 0.5 : 1,
-          fontFamily: '"Inter", ui-sans-serif, system-ui, sans-serif',
-        }}
+        aria-expanded={open}
+        className={`pk-trigger ${compact ? 'compact' : ''}`}
       >
-        <span className="truncate">{selectedLabel ?? placeholder}</span>
-        <ChevronDown
-          className="shrink-0 transition-transform duration-200"
-          style={{
-            width: '0.875rem',
-            height: '0.875rem',
-            color: 'var(--text-faint)',
-            transform: open ? 'rotate(180deg)' : 'rotate(0deg)',
-          }}
-        />
+        <span className={`min-w-0 break-words ${selectedLabel ? '' : 'pk-ph'}`}>{selectedLabel ?? placeholder}</span>
+        <ChevronDown className="pk-chev shrink-0" style={{ transform: open ? 'rotate(180deg)' : 'rotate(0deg)' }} />
       </button>
 
       {/* Dropdown list rendered via portal directly to document.body */}
@@ -220,56 +214,52 @@ export function NeuSelect({
           <div
             ref={listRef}
             role="listbox"
-            className="py-1 overflow-y-auto animate-pop-in border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl"
+            className="pk-pop animate-pop-in"
             style={{
-              position: 'fixed',
               left: `${coords.left}px`,
               top: coords.top !== undefined ? `${coords.top}px` : undefined,
               bottom: coords.bottom !== undefined ? `${coords.bottom}px` : undefined,
               width: `${coords.width}px`,
               minWidth: `${coords.minWidth}px`,
               maxHeight: `${coords.maxHeight}px`,
-              borderRadius: '0.875rem',
-              zIndex: 999999,
             }}
           >
-            {options.map((opt, i) => {
-              const isSelected = opt.value === value;
-              const isCursor = i === cursor;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onChange(opt.value);
-                    setOpen(false);
-                    setCursor(-1);
-                  }}
-                  onMouseEnter={() => setCursor(i)}
-                  className="flex items-center gap-2 w-full text-left px-4 transition-colors"
-                  style={{
-                    padding: compact ? '0.375rem 0.875rem' : '0.5rem 1rem',
-                    fontSize: fs,
-                    fontFamily: '"Inter", ui-sans-serif, system-ui, sans-serif',
-                    color: isSelected ? '#2563EB' : 'var(--text-muted)',
-                    background: isCursor || isSelected ? 'rgba(37,99,235,0.08)' : 'transparent',
-                    fontWeight: isSelected ? 600 : 400,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {isSelected && (
-                    <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" style={{ flexShrink: 0 }}>
-                      <path d="M13.78 4.22a.75.75 0 010 1.06l-7.25 7.25a.75.75 0 01-1.06 0L2.22 9.28a.75.75 0 011.06-1.06L6 10.94l6.72-6.72a.75.75 0 011.06 0z" />
-                    </svg>
-                  )}
-                  {!isSelected && <span style={{ width: 12, flexShrink: 0 }} />}
-                  {opt.label}
-                </button>
-              );
-            })}
+            <div className="dd-search mb-1" onMouseDown={(e) => e.stopPropagation()}>
+              <Search style={{ width: '0.85rem', height: '0.85rem', flexShrink: 0 }} />
+              <input
+                ref={searchRef}
+                value={query}
+                onChange={(e) => { setQuery(e.target.value); setCursor(0); }}
+                placeholder="Search…"
+                aria-label="Search options"
+                className="nsel-search w-full"
+              />
+            </div>
+            <div className="pk-list" style={{ maxHeight: `${Math.max(80, coords.maxHeight - 64)}px` }}>
+              {visible.length === 0 && <div className="pk-empty">No matches</div>}
+              {visible.map((opt, i) => {
+                const isSelected = opt.value === value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onChange(opt.value);
+                      setOpen(false);
+                      setCursor(-1);
+                    }}
+                    onMouseEnter={() => setCursor(i)}
+                    className={`pk-opt ${isSelected ? 'on' : ''} ${i === cursor ? 'cursor' : ''}`}
+                  >
+                    <span className="min-w-0 break-words">{opt.label}</span>
+                    {isSelected && <Check className="pk-tick" />}
+                  </button>
+                );
+              })}
+            </div>
           </div>,
           document.body
         )}

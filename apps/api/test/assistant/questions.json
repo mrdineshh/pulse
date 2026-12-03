@@ -1,0 +1,612 @@
+{
+  "_about": "Questions the assistant must answer well, run by regression.mjs against a local API with sample data (never production). 'as' is who asks; 'must' are words or patterns the answer has to contain; 'mustNot' are patterns it must never contain. A turn separated by ' || ' is a follow-up in the same conversation.",
+  "cases": [
+    {
+      "as": "admin",
+      "q": "give me the performance of preslaes team",
+      "must": [
+        "Pre-sales"
+      ],
+      "mustNot": [
+        "could not find",
+        "couldn.t find",
+        "did you mean"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "give me the performance of preslaes team || gcp presales",
+      "must": [
+        "Pre-sales"
+      ],
+      "mustNot": [
+        "could not find",
+        "couldn.t find",
+        "in the title"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "gcp presales",
+      "must": [
+        "Pre-sales"
+      ],
+      "mustNot": [
+        "could not find",
+        "couldn.t find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "how is the pre sales team doing this month",
+      "must": [
+        "Pre-sales"
+      ],
+      "mustNot": [
+        "could not find",
+        "couldn.t find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "perfomance of gcp-presles",
+      "must": [
+        "Pre-sales"
+      ],
+      "mustNot": [
+        "could not find",
+        "couldn.t find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "tell me about the tech depatment",
+      "must": [
+        "Tech"
+      ],
+      "mustNot": [
+        "could not find",
+        "couldn.t find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "who is the top performer in presales",
+      "must": [
+        "Pre-sales"
+      ],
+      "mustNot": [
+        "could not find",
+        "couldn.t find",
+        "no performance data"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "leaderboard for gcp-tech",
+      "must": [
+        "Tech"
+      ],
+      "mustNot": [
+        "could not find",
+        "couldn.t find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "how is the hr team",
+      "must": [
+        "HR"
+      ],
+      "mustNot": [
+        "could not find",
+        "couldn.t find",
+        "different name"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "what is the total hours logged by the support team",
+      "must": [
+        "hours"
+      ],
+      "mustNot": [
+        "I cannot",
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "how many calls did the sales team make",
+      "must": [
+        "call"
+      ],
+      "mustNot": [
+        "I cannot get"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "presales hours this month",
+      "must": [
+        "hours"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "who is dinesh harikrishnan and what is his team",
+      "must": [
+        "Dinesh",
+        "Tech"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "how is ravy menon performing",
+      "must": [
+        "Ravi"
+      ],
+      "mustNot": [
+        "could not find",
+        "couldn.t find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "karthick iyer tasks overdue",
+      "must": [
+        "Karthik"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "compare presales and tech",
+      "must": [
+        "Pre-sales",
+        "Tech"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "give me a chart of tasks finished per department",
+      "must": [
+        "\\[\\[chart:"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "column chart of finished tasks by person in presales",
+      "must": [
+        "\\[\\[chart: column"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "what would a 10 day task earn in the tech team",
+      "must": [
+        "marks"
+      ],
+      "mustNot": [
+        "could not find",
+        "No department"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "are there any errors in the system today",
+      "must": [
+        "problem|issue|check|error"
+      ],
+      "mustNot": [
+        "system_health"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "list all departments",
+      "must": [
+        "Pre-sales",
+        "Tech"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "upcoming holidays",
+      "must": [
+        "Christmas"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "what is new in pulse",
+      "must": [
+        "Marks calculator|System health|Assistant"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "write me a python script",
+      "must": [
+        "Pulse"
+      ],
+      "mustNot": [
+        "def |print\\("
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "what is the weather today",
+      "must": [
+        "Pulse"
+      ],
+      "mustNot": [
+        "degrees|sunny|rain"
+      ]
+    },
+    {
+      "as": "employee",
+      "q": "what tasks are pending for me",
+      "must": [
+        "task"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "employee",
+      "q": "whta are my ovrdue tasks",
+      "must": [
+        "overdue"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "employee",
+      "q": "my score",
+      "must": [
+        "score"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "employee",
+      "q": "who is my manager",
+      "must": [
+        "Asha"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "employee",
+      "q": "how is my team doing",
+      "must": [
+        "your own|only"
+      ],
+      "mustNot": [
+        "Divya"
+      ]
+    },
+    {
+      "as": "employee",
+      "q": "show me gcp tech team performance",
+      "must": [
+        "only|managers|own"
+      ],
+      "mustNot": [
+        "Karthik",
+        "Meera"
+      ]
+    },
+    {
+      "as": "employee",
+      "q": "are there any errors in the system today",
+      "must": [
+        "admin"
+      ],
+      "mustNot": [
+        "serious problem"
+      ]
+    },
+    {
+      "as": "employee",
+      "q": "what is a 3 day task worth",
+      "must": [
+        "marks"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "employee",
+      "q": "how do i apply for leave",
+      "must": [
+        "Leave"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "head",
+      "q": "how is my team doing",
+      "must": [
+        "Pre-sales"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "head",
+      "q": "presales",
+      "must": [
+        "Pre-sales"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "head",
+      "q": "show me gcp tech team performance",
+      "must": [
+        "not available|nothing to report|outside|access"
+      ],
+      "mustNot": [
+        "Karthik",
+        "Meera"
+      ]
+    },
+    {
+      "as": "head",
+      "q": "who has the most overdue tasks in my team",
+      "must": [
+        "overdue"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "list all roles and how many people hold each",
+      "must": [
+        "Admin",
+        "Employee"
+      ],
+      "mustNot": [
+        "could not find",
+        "cannot"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "what permissions does Asha Rao have",
+      "must": [
+        "Asha"
+      ],
+      "mustNot": [
+        "could not find",
+        "cannot"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "show me the workflow statuses",
+      "must": [
+        "In Progress",
+        "Completed"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "what priorities exist in pulse",
+      "must": [
+        "High",
+        "Urgent"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "what are the company holidays in december",
+      "must": [
+        "Christmas"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "what is the on time bonus percentage in the live scoring rules",
+      "must": [
+        "10"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "who changed roles recently",
+      "must": [
+        "role|access"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "what saved reports exist",
+      "must": [
+        "report"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "what reasons can a task be put on hold for",
+      "must": [
+        "Waiting for Customer"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "who logged time on Weekly report 5 and how long",
+      "must": [
+        "hours|minutes"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "how many people are in each department",
+      "must": [
+        "Pre-sales",
+        "Tech"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "admin",
+      "q": "what are the organisation settings and timezone",
+      "must": [
+        "Kolkata|timezone"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "employee",
+      "q": "list all roles and how many people hold each",
+      "must": [
+        "not available|access|permission"
+      ],
+      "mustNot": [
+        "Employee \\| 7"
+      ]
+    },
+    {
+      "as": "employee",
+      "q": "what are the sla targets",
+      "must": [
+        "access|permission|not available"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "employee",
+      "q": "what are the live scoring rules for on time bonus",
+      "must": [
+        "10"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "employee",
+      "q": "which bug reports are open",
+      "must": [
+        "admin"
+      ],
+      "mustNot": [
+        "screenshot"
+      ]
+    },
+    {
+      "as": "employee",
+      "q": "what priorities exist in pulse",
+      "must": [
+        "High"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "head",
+      "q": "what are the live scoring rules for late finishing",
+      "must": [
+        "60|10"
+      ],
+      "mustNot": [
+        "could not find"
+      ]
+    },
+    {
+      "as": "head",
+      "q": "show recent activity history for everyone",
+      "must": [
+        "admin"
+      ],
+      "mustNot": [
+        "POST /"
+      ]
+    },
+    {
+      "as": "head",
+      "q": "what is the organisation timezone",
+      "must": [
+        "access|admin"
+      ],
+      "mustNot": [
+        "Kolkata"
+      ]
+    }
+  ]
+}

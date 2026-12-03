@@ -1,23 +1,26 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Storage } from '@google-cloud/storage';
+import type { Readable } from 'stream';
+import { MAX_ATTACHMENT_SIZE_BYTES } from '@taskapp/shared-types';
 
 /**
- * Real GCS-backed storage service (docs/01-ARCHITECTURE.md §2.4 / P5-04).
- * Implements the two-step signed-URL upload contract from 04-API-SPEC.md §9:
- *   1. POST /tasks/:id/attachments → initUpload() → signed PUT URL (10 min)
- *   2. Client PUTs directly to GCS
- *   3. POST /tasks/:id/attachments/complete → verifyAndRecord()
+ * GCS-backed file storage for task and review attachments.
+ *
+ * Files are streamed through the API in both directions rather than handed out as signed URLs:
+ * every download is authorised against the owning task's department scope at request time, and
+ * the Cloud Run service account only needs object read/write on the bucket — no
+ * iam.serviceAccounts.signBlob permission, which signed URLs require.
  *
  * Cloud Run service account needs: roles/storage.objectAdmin on the bucket.
- * Bucket name from env GCS_ATTACHMENTS_BUCKET (set in Cloud Run env vars).
+ * Bucket name from env GCS_ATTACHMENTS_BUCKET.
  */
 @Injectable()
 export class StorageService {
   private readonly storage: Storage;
   private readonly bucket: string;
 
-  private static readonly ALLOWED_MIME_TYPES = new Set([
+  static readonly ALLOWED_MIME_TYPES = new Set([
     'image/jpeg',
     'image/png',
     'image/gif',
@@ -27,81 +30,55 @@ export class StorageService {
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     'application/vnd.ms-excel',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'application/zip',
+    'application/json',
     'text/plain',
     'text/csv',
   ]);
 
-  private static readonly MAX_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+  static readonly MAX_SIZE_BYTES = MAX_ATTACHMENT_SIZE_BYTES;
 
   constructor(private readonly config: ConfigService) {
     this.storage = new Storage();
     this.bucket = this.config.get<string>('GCS_ATTACHMENTS_BUCKET') ?? 'taskapp-attachments-testing-sujeeth';
   }
 
-  /**
-   * Validates the file metadata and returns a V4 signed URL for the client
-   * to PUT the file directly to GCS. The storagePath is deterministic so
-   * verifyAndRecord() can look it up without a separate DB row.
-   */
-  async initUpload(opts: {
-    storagePath: string;
-    contentType: string;
-    sizeBytes: number;
-  }): Promise<{ uploadUrl: string; storagePath: string }> {
-    if (!StorageService.ALLOWED_MIME_TYPES.has(opts.contentType)) {
-      throw new BadRequestException(`File type "${opts.contentType}" is not allowed`);
+  /** Throws a 400 when the file's declared type or size isn't acceptable. */
+  assertAcceptable(contentType: string, sizeBytes: number): void {
+    if (!StorageService.ALLOWED_MIME_TYPES.has(contentType)) {
+      throw new BadRequestException(`File type "${contentType}" is not allowed`);
     }
-    if (opts.sizeBytes > StorageService.MAX_SIZE_BYTES) {
-      throw new BadRequestException(`File exceeds the 10 MB size limit`);
+    if (sizeBytes <= 0) {
+      throw new BadRequestException('File is empty');
     }
-
-    const [uploadUrl] = await this.storage
-      .bucket(this.bucket)
-      .file(opts.storagePath)
-      .generateSignedPostPolicyV4({
-        expires: Date.now() + 10 * 60 * 1000, // 10 minutes
-        conditions: [
-          ['content-length-range', 1, StorageService.MAX_SIZE_BYTES],
-          ['eq', '$Content-Type', opts.contentType],
-        ],
-        fields: { 'Content-Type': opts.contentType },
-      })
-      .then(([policy]) => [policy.url]);
-
-    return { uploadUrl, storagePath: opts.storagePath };
+    if (sizeBytes > StorageService.MAX_SIZE_BYTES) {
+      throw new BadRequestException(`File exceeds the ${Math.round(StorageService.MAX_SIZE_BYTES / (1024 * 1024))} MB size limit`);
+    }
   }
 
-  /**
-   * After the client PUTs to GCS, verify the object actually landed (size,
-   * type) before recording it in the DB. Returns the signed download URL.
-   */
-  async verifyUpload(storagePath: string): Promise<{ exists: boolean; size?: number; contentType?: string }> {
-    const file = this.storage.bucket(this.bucket).file(storagePath);
-    const [exists] = await file.exists();
-    if (!exists) return { exists: false };
-    const [metadata] = await file.getMetadata();
-    return {
-      exists: true,
-      size: Number(metadata.size),
-      contentType: metadata.contentType as string,
-    };
+  /** Writes a file to the bucket. */
+  async putObject(storagePath: string, data: Buffer, contentType: string): Promise<void> {
+    this.assertAcceptable(contentType, data.length);
+    await this.storage.bucket(this.bucket).file(storagePath).save(data, {
+      contentType,
+      resumable: false,
+      metadata: { cacheControl: 'private, max-age=0' },
+    });
   }
 
-  /**
-   * Returns a short-lived signed GET URL for secure, authorised downloads.
-   * Never expose the raw GCS path to clients — always go through this.
-   */
-  async getDownloadUrl(storagePath: string, expiresInSeconds = 900): Promise<string> {
+  /** Opens a read stream for an object, or throws 404 if it isn't in the bucket. */
+  async openReadStream(storagePath: string): Promise<Readable> {
     const file = this.storage.bucket(this.bucket).file(storagePath);
     const [exists] = await file.exists();
     if (!exists) throw new NotFoundException('Attachment not found in storage');
+    return file.createReadStream();
+  }
 
-    const [url] = await file.getSignedUrl({
-      action: 'read',
-      expires: Date.now() + expiresInSeconds * 1000,
-      responseDisposition: 'attachment',
-    });
-    return url;
+  async exists(storagePath: string): Promise<boolean> {
+    const [exists] = await this.storage.bucket(this.bucket).file(storagePath).exists();
+    return exists;
   }
 
   /** Soft-delete: move object to a quarantine prefix rather than hard-delete. */

@@ -14,13 +14,15 @@ datasource db {
 // ---------------------------------------------------------------------------
 
 model OrganizationSettings {
-  id        String   @id @default(uuid())
-  name      String
-  timezone  String   @default("UTC")
-  logoUrl   String?  @map("logo_url")
-  ssoConfig Json?    @map("sso_config")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id                 String   @id @default(uuid())
+  name               String
+  timezone           String   @default("UTC")
+  /// Days a task may sit On Hold before the assignee and assigner are reminded.
+  onHoldReminderDays Int      @default(3) @map("on_hold_reminder_days")
+  logoUrl            String?  @map("logo_url")
+  ssoConfig          Json?    @map("sso_config")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
 
   @@map("organization_settings")
 }
@@ -33,6 +35,7 @@ model OrganizationSettings {
 model ScorecardConfig {
   id        String   @id @default(uuid())
   weights   Json
+  settings  Json?
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("scorecard_config")
@@ -63,7 +66,7 @@ model Department {
   /// Exactly one Head per department (docs/10-OPEN-DECISIONS.md §G1) — enforced by this being
   /// a single scalar FK (not a join table) plus @unique, so a user can head at most one
   /// department. Nullable: a department can exist with no Head assigned yet.
-  headUserId  String?  @unique @map("head_user_id")
+  headUserId  String?  @map("head_user_id")
   head        User?    @relation("DepartmentHead", fields: [headUserId], references: [id])
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
@@ -72,6 +75,7 @@ model Department {
   userDepartments  UserDepartment[]
   roles            Role[]
   tasks            Task[]
+  customerCalls    CustomerCall[]
   workflows        WorkflowDefinition[]
   priorities       PriorityDefinition[]
   customFieldDefs  CustomFieldDefinition[]
@@ -90,6 +94,8 @@ model User {
   id                  String           @id @default(uuid())
   email               String           @unique
   fullName            String           @map("full_name")
+  /// The id of the last "What's new" entry this person has seen.
+  whatsNewSeen        String?          @map("whats_new_seen")
   avatarUrl           String?          @map("avatar_url")
   primaryDepartmentId String           @map("primary_department_id")
   primaryDepartment   Department       @relation("PrimaryDepartment", fields: [primaryDepartmentId], references: [id])
@@ -102,6 +108,12 @@ model User {
   /// in on multiple devices only receives push on whichever registered most recently. A
   /// per-device join table is the natural upgrade if that turns out to matter.
   pushToken           String?          @map("push_token")
+  /// Set when the first-sign-in set-up is finished. People who already used Pulse were marked done when this was added.
+  onboardedAt         DateTime?        @map("onboarded_at")
+  /// "full" for someone brand new, "existing" for people who already used Pulse (they skip the department question).
+  onboardingKind      String           @default("full") @map("onboarding_kind")
+  /// Tokens issued before this moment are rejected: signs the person out everywhere.
+  sessionsValidAfter  DateTime?        @map("sessions_valid_after")
   /// Work location (docs/10-OPEN-DECISIONS.md §G2) — drives which HolidayCalendar governs this
   /// user's business-day/SLA math. Required at creation, not optional metadata: overdue
   /// calculations have no sane fallback without it.
@@ -112,6 +124,8 @@ model User {
   /// assignment. Self-relation, so a Manager is just another User with reports pointing at them.
   managerId           String?          @map("manager_id")
   manager             User?            @relation("ManagerReports", fields: [managerId], references: [id])
+  /// true when the manager was filled in automatically from the department; false for one an admin picked.
+  managerIsAuto       Boolean          @default(false) @map("manager_is_auto")
   /// Which of this user's held roles the UI is currently framed around (the role-toggle, §G3).
   /// Purely a presentation lens — authorization still checks the full set of roles actually
   /// held, so switching to "Employee" view never reduces what a Head/Manager is permitted to do.
@@ -120,26 +134,42 @@ model User {
   createdAt           DateTime         @default(now()) @map("created_at")
   updatedAt           DateTime         @updatedAt @map("updated_at")
 
-  departments         UserDepartment[]
-  roles               UserRole[]
-  createdTasks        Task[]               @relation("TaskCreatedBy")
-  assignedTasks       Task[]               @relation("TaskAssignee")
-  estimateSubmittedTasks Task[]            @relation("TaskEstimateSubmittedBy")
-  comments            TaskComment[]
-  attachments         TaskAttachment[]
-  activityLogEntries  ActivityLogEntry[]
-  notifications       Notification[]
-  updatedIntegrations IntegrationSetting[]
-  timeLogs            TimeLog[]
-  approvalSteps       ApprovalStep[]
-  savedReports        SavedReport[]
+  departments             UserDepartment[]
+  roles                   UserRole[]
+  createdTasks            Task[]                   @relation("TaskCreatedBy")
+  assignedTasks           Task[]                   @relation("TaskAssignee")
+  estimateSubmittedTasks  Task[]                   @relation("TaskEstimateSubmittedBy")
+  comments                TaskComment[]
+  attachments             TaskAttachment[]
+  activityLogEntries      ActivityLogEntry[]
+  notifications           Notification[]
+  updatedIntegrations     IntegrationSetting[]
+  timeLogs                TimeLog[]
+  approvalSteps           ApprovalStep[]
+  savedReports            SavedReport[]
   notificationPreferences NotificationPreference[]
-  directReports       User[]           @relation("ManagerReports")
-  headOfDepartment    Department?      @relation("DepartmentHead")
-  actionRequestsCreated  TaskActionRequest[] @relation("ActionRequestsCreated")
-  actionRequestsReviewed TaskActionRequest[] @relation("ActionRequestsReviewed")
-  reviewsGiven           TaskReview[]        @relation("ReviewsGiven")
-  bugReports             BugReport[]
+  directReports           User[]                   @relation("ManagerReports")
+  headedDepartments       Department[]             @relation("DepartmentHead")
+  permissionOverrides     UserPermissionOverride[]
+  accessGrants            UserAccessGrant[]        @relation("GrantsHeld")
+  /// Access switched off without deactivating the account; ends at accessSuspendedUntil when set.
+  accessSuspendedAt       DateTime?                @map("access_suspended_at")
+  accessSuspendedUntil    DateTime?                @map("access_suspended_until")
+  accessSuspendedReason   String?                  @map("access_suspended_reason")
+  actionRequestsCreated   TaskActionRequest[]      @relation("ActionRequestsCreated")
+  callsOwned              CustomerCall[]           @relation("CallsOwned")
+  callsCreated            CustomerCall[]           @relation("CallsCreated")
+  callChangesRequested    CallChangeRequest[]      @relation("CallChangesRequested")
+  callChangesReviewed     CallChangeRequest[]      @relation("CallChangesReviewed")
+  backdateRequested       BackdateRequest[]        @relation("BackdateRequested")
+  collaborations          TaskCollaborator[]       @relation("CollaboratorUser")
+  collaboratorInvites     TaskCollaborator[]       @relation("CollaboratorInviter")
+  backdateReviewed        BackdateRequest[]        @relation("BackdateReviewed")
+  actionRequestsReviewed  TaskActionRequest[]      @relation("ActionRequestsReviewed")
+  timeRequestsCreated     TaskTimeRequest[]        @relation("TimeRequestsCreated")
+  timeRequestsReviewed    TaskTimeRequest[]        @relation("TimeRequestsReviewed")
+  reviewsGiven            TaskReview[]             @relation("ReviewsGiven")
+  bugReports              BugReport[]
 
   @@unique([authProvider, authProviderId])
   @@map("users")
@@ -181,6 +211,8 @@ model Holiday {
   calendar   HolidayCalendar @relation(fields: [calendarId], references: [id], onDelete: Cascade)
   date       DateTime        @db.Date
   name       String
+  /// auto = synced from the public Indian holiday calendar, custom = added by an admin, removed = an auto holiday an admin switched off (kept so the next sync does not re-add it).
+  source     String          @default("custom")
 
   @@unique([calendarId, date])
   @@map("holidays")
@@ -200,9 +232,9 @@ model Role {
   createdAt    DateTime    @default(now()) @map("created_at")
   updatedAt    DateTime    @updatedAt @map("updated_at")
 
-  permissions RolePermission[]
-  userRoles   UserRole[]
-  activeForUsers User[] @relation("ActiveRole")
+  permissions    RolePermission[]
+  userRoles      UserRole[]
+  activeForUsers User[]           @relation("ActiveRole")
 
   @@map("roles")
 }
@@ -238,7 +270,8 @@ model UserRole {
   departmentOverride String?  @map("department_override")
   createdAt          DateTime @default(now()) @map("created_at")
 
-  @@unique([userId, roleId])
+  /// One assignment per role per department (null department = org-wide), so the same role can be held in several departments.
+  @@unique([userId, roleId, departmentOverride])
   @@map("user_roles")
 }
 
@@ -269,31 +302,31 @@ enum WorkflowStatusCategory {
 }
 
 model WorkflowStatus {
-  id           String                 @id @default(uuid())
-  workflowId   String                 @map("workflow_id")
-  workflow     WorkflowDefinition     @relation(fields: [workflowId], references: [id], onDelete: Cascade)
-  key          String
-  label        String
-  category     WorkflowStatusCategory
-  displayOrder Int                    @default(0) @map("display_order")
-  color        String?
+  id                          String                 @id @default(uuid())
+  workflowId                  String                 @map("workflow_id")
+  workflow                    WorkflowDefinition     @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  key                         String
+  label                       String
+  category                    WorkflowStatusCategory
+  displayOrder                Int                    @default(0) @map("display_order")
+  color                       String?
   /// Admin-configurable per status, not hardcoded to one status key (docs/10-OPEN-DECISIONS.md
   /// §H1) — since workflows themselves are admin-configurable per department, hardcoding
   /// "on_hold" as a magic status key would break for any custom workflow. Any status an Admin
   /// flags this way requires picking an OnHoldReason to transition into it.
-  requiresHoldReason Boolean @default(false) @map("requires_hold_reason")
+  requiresHoldReason          Boolean                @default(false) @map("requires_hold_reason")
   /// Admin-configurable, same reasoning as requiresHoldReason above — the "mandatory estimate
   /// before starting work" rule (§H2) means entering the ONE status that represents genuinely
   /// starting active work, not every status sharing WorkflowStatusCategory.in_progress (which
   /// also covers On Hold, Blocked, and In Review — none of which should demand a fresh
   /// estimate). Caught live: the category-based check incorrectly blocked entering On Hold on
   /// a task that hadn't started yet.
-  requiresEstimateBeforeEntry Boolean @default(false) @map("requires_estimate_before_entry")
+  requiresEstimateBeforeEntry Boolean                @default(false) @map("requires_estimate_before_entry")
   /// Marks this status as a "review gate" — moving into it stops the work-session timer,
   /// auto-creates a TimeLog entry for the session, and notifies the assignee's manager.
   /// Distinct from WorkflowStatusCategory so it can apply to any custom status name without
   /// locking the meaning into the enum (avoids a breaking migration if the name ever changes).
-  isReviewStatus Boolean @default(false) @map("is_review_status")
+  isReviewStatus              Boolean                @default(false) @map("is_review_status")
 
   tasksAsCurrentStatus Task[]               @relation("TaskStatus")
   transitionsFrom      WorkflowTransition[] @relation("TransitionFrom")
@@ -335,7 +368,8 @@ model PriorityDefinition {
   isDefault    Boolean     @default(false) @map("is_default")
   isActive     Boolean     @default(true) @map("is_active")
 
-  tasks Task[]
+  tasks       Task[]
+  slaPolicies SLAPolicy[]
 
   @@unique([departmentId, key])
   @@map("priority_definitions")
@@ -412,56 +446,114 @@ enum EffortUnit {
 }
 
 model Task {
-  id             String             @id @default(uuid())
-  title          String
-  description    String?
-  departmentId   String             @map("department_id")
-  department     Department         @relation(fields: [departmentId], references: [id])
-  workflowId     String             @map("workflow_id")
-  workflow       WorkflowDefinition @relation(fields: [workflowId], references: [id])
-  statusId       String             @map("status_id")
-  status         WorkflowStatus     @relation("TaskStatus", fields: [statusId], references: [id])
-  priorityId     String             @map("priority_id")
-  priority       PriorityDefinition @relation(fields: [priorityId], references: [id])
-  assigneeId     String?            @map("assignee_id")
-  assignee       User?              @relation("TaskAssignee", fields: [assigneeId], references: [id])
-  createdById    String             @map("created_by_id")
-  createdBy      User               @relation("TaskCreatedBy", fields: [createdById], references: [id])
-  parentTaskId   String?            @map("parent_task_id")
-  parentTask     Task?              @relation("Subtasks", fields: [parentTaskId], references: [id])
-  subtasks       Task[]             @relation("Subtasks")
-  dueDate        DateTime?          @map("due_date")
-  startDate      DateTime?          @map("start_date")
-  completedAt    DateTime?          @map("completed_at")
-  isRecurring    Boolean            @default(false) @map("is_recurring") // v1.1
-  recurrenceRule String?            @map("recurrence_rule") // v1.1, iCal RRULE
-  recurrenceIndex Int               @default(1) @map("recurrence_index")
-  recurrenceParentId String?        @map("recurrence_parent_id")
-  slaPolicyId    String?            @map("sla_policy_id") // v1.1
-  slaPolicy      SLAPolicy?         @relation(fields: [slaPolicyId], references: [id])
+  id                    String             @id @default(uuid())
+  /// Short human-friendly number used in page URLs (/tasks/<title-slug>-<number>); the uuid stays the real key.
+  taskNumber            Int                @unique @default(autoincrement()) @map("task_number")
+  title                 String
+  description           String?
+  departmentId          String             @map("department_id")
+  department            Department         @relation(fields: [departmentId], references: [id])
+  workflowId            String             @map("workflow_id")
+  workflow              WorkflowDefinition @relation(fields: [workflowId], references: [id])
+  statusId              String             @map("status_id")
+  status                WorkflowStatus     @relation("TaskStatus", fields: [statusId], references: [id])
+  priorityId            String             @map("priority_id")
+  priority              PriorityDefinition @relation(fields: [priorityId], references: [id])
+  assigneeId            String?            @map("assignee_id")
+  assignee              User?              @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  createdById           String             @map("created_by_id")
+  createdBy             User               @relation("TaskCreatedBy", fields: [createdById], references: [id])
+  parentTaskId          String?            @map("parent_task_id")
+  parentTask            Task?              @relation("Subtasks", fields: [parentTaskId], references: [id])
+  subtasks              Task[]             @relation("Subtasks")
+  /// True once other people have been invited to share the work (see TaskCollaborator).
+  collaborated          Boolean            @default(false)
+  /// How several people share the task: "group" (a group project: everyone works on it together, one status) or "relay" (collaborators, one after
+  /// another, each with their own days). Null: one person, or a task shared in turns before 1 Dec 2026.
+  workMode              String?            @map("work_mode")
+  collaborators         TaskCollaborator[]
+  dateNotes             TaskDateNote[]
+  subtaskChangeRequests SubtaskChangeRequest[]
+  dueDate               DateTime?          @map("due_date")
+  startDate             DateTime?          @map("start_date")
+  completedAt           DateTime?          @map("completed_at")
+  /// Set while the task is On Hold: when it went on hold, who/what it is waiting on, and when the last reminder went out.
+  /// A group task: one umbrella task with a linked sub-task per person, so each person tracks their own time and status.
+  isGroup               Boolean            @default(false) @map("is_group")
+  onHoldSince           DateTime?          @map("on_hold_since")
+  onHoldWaitingOn       String?            @map("on_hold_waiting_on")
+  onHoldRemindedAt      DateTime?          @map("on_hold_reminded_at")
+  /// Working minutes the SLA clock has been paused by earlier holds.
+  slaHoldMinutes        Int                @default(0) @map("sla_hold_minutes")
+  /// Entered after its own end date (dates already in the past): someone above the assignee has to approve it before it can be Completed.
+  requiresApprovalToFinish Boolean          @default(false) @map("requires_approval_to_finish")
+  /// Created after its start date had already passed (within the two-week window): a past entry, recorded without a request.
+  enteredForPastDates      Boolean          @default(false) @map("entered_for_past_dates")
+  /// A past entry whose dates were all over when it was created is never overdue, unless a manager marks it overdue.
+  overdueWaived            Boolean          @default(false) @map("overdue_waived")
+  /// Marks approval. null = marks follow the normal rules. 'pending' = no marks yet, a manager must decide (the task was finished with no
+  /// real work recorded, or it was entered for past dates). 'approved' = marks count (marksAwarded, when set, is the exact amount the manager gave).
+  /// 'rejected' = no marks.
+  /// Working days this task has spent On Hold: its end date is counted this many working days later, so waiting is never held against anybody.
+  /// Given to the person by a manager or higher (not taken or created by themselves): its priority then changes the marks (a bonus, and a bigger deduction when late).
+  assignedByHigher         Boolean          @default(false) @map("assigned_by_higher")
+  heldDays                 Int              @default(0) @map("held_days")
+  /// The exact time on hold in half days (two make a day). Empty on tasks held before half days were counted: then it is twice heldDays.
+  heldHalves Int? @map("held_halves")
+  /// The exact working time spent On Hold, In Review or on leave, in minutes (an 8 hour day is 480). Empty on tasks counted before hours were: then it is heldHalves x 240.
+  heldMinutes Int? @map("held_minutes")
+  /// A half-day task: null = a normal task, 'half' = half a day, 'morning' or 'afternoon' = half a day in that part of the day.
+  dayPortion String? @map("day_portion")
+  /// A subtask only: the most of its bonus (0 to 1) it may earn, set when a manager approved a longer date range WITHOUT the extra marks. Null = no limit.
+  subtaskBonusCap          Float?           @map("subtask_bonus_cap")
+  /// Working days of grace after the end date: 1 once, 0 after the end date has been reset by a reopening.
+  graceDays                Int              @default(1) @map("grace_days")
+  /// When the task was last sent for review: lateness is judged on that day, not on the day somebody above approved it.
+  lastReviewSubmittedAt    DateTime?        @map("last_review_submitted_at")
+  marksStatus              String?          @map("marks_status")
+  marksPendingReason       String?          @map("marks_pending_reason")
+  marksRequestedAt         DateTime?        @map("marks_requested_at")
+  marksAwarded             Float?           @map("marks_awarded")
+  /// The day an exact amount of marks lands on, so it counts in the right month.
+  marksCreditDate          DateTime?        @map("marks_credit_date") @db.Date
+  marksDecidedById         String?          @map("marks_decided_by_id")
+  marksDecidedAt           DateTime?        @map("marks_decided_at")
+  marksDecisionNote        String?          @map("marks_decision_note")
+  overdueMarkedById        String?          @map("overdue_marked_by_id")
+  overdueMarkedAt          DateTime?        @map("overdue_marked_at")
+  /// When work first started (first move out of To Do) — stops the SLA response clock.
+  slaResponseAt         DateTime?          @map("sla_response_at")
+  isRecurring           Boolean            @default(false) @map("is_recurring") // v1.1
+  recurrenceRule        String?            @map("recurrence_rule") // v1.1, iCal RRULE
+  recurrenceIndex       Int                @default(1) @map("recurrence_index")
+  recurrenceParentId    String?            @map("recurrence_parent_id")
+  slaPolicyId           String?            @map("sla_policy_id") // v1.1
+  slaPolicy             SLAPolicy?         @relation(fields: [slaPolicyId], references: [id])
   /// Set when transitioning into a WorkflowStatus with requiresHoldReason=true; cleared moving
   /// to any status that doesn't require one (docs/10-OPEN-DECISIONS.md §H1).
-  onHoldReasonId String?       @map("on_hold_reason_id")
-  onHoldReason   OnHoldReason? @relation(fields: [onHoldReasonId], references: [id])
+  onHoldReasonId        String?            @map("on_hold_reason_id")
+  onHoldReason          OnHoldReason?      @relation(fields: [onHoldReasonId], references: [id])
   /// Effort estimate (§H2) — set by the assignee, not the creator, and mandatory before a task
   /// can move into an in_progress-category status. Self-service editable for 30 minutes after
   /// estimateSubmittedAt; past that, only task.override_locked_edits (Admin) can change it.
-  estimateValue         Float?      @map("estimate_value")
-  estimateUnit          EffortUnit? @map("estimate_unit")
-  estimateSubmittedAt   DateTime?   @map("estimate_submitted_at")
-  estimateSubmittedById String?     @map("estimate_submitted_by_id")
-  estimateSubmittedBy   User?       @relation("TaskEstimateSubmittedBy", fields: [estimateSubmittedById], references: [id])
+  estimateValue         Float?             @map("estimate_value")
+  estimateUnit          EffortUnit?        @map("estimate_unit")
+  estimateSubmittedAt   DateTime?          @map("estimate_submitted_at")
+  estimateSubmittedById String?            @map("estimate_submitted_by_id")
+  estimateSubmittedBy   User?              @relation("TaskEstimateSubmittedBy", fields: [estimateSubmittedById], references: [id])
   /// Set to the current timestamp when the task moves into an in_progress-category status;
   /// cleared (set to null) when it moves into an isReviewStatus or done/cancelled status.
   /// The frontend computes live elapsed = (now - timerStartedAt) + totalLoggedMinutes.
-  timerStartedAt        DateTime?   @map("timer_started_at")
+  timerStartedAt        DateTime?          @map("timer_started_at")
   /// Running total of all completed work sessions in minutes. Each time the timer stops
   /// (moving to review or pausing), the session duration is appended here and a TimeLog
   /// entry is created. The frontend adds (now - timerStartedAt) for the live in-progress slice.
-  totalLoggedMinutes    Int         @default(0) @map("total_logged_minutes")
-  createdAt      DateTime           @default(now()) @map("created_at")
-  updatedAt      DateTime           @updatedAt @map("updated_at")
-  deletedAt      DateTime?          @map("deleted_at")
+  totalLoggedMinutes    Int                @default(0) @map("total_logged_minutes")
+  createdAt             DateTime           @default(now()) @map("created_at")
+  updatedAt             DateTime           @updatedAt @map("updated_at")
+  deletedAt             DateTime?          @map("deleted_at")
+  /// Set when a higher role deleted the task and chose to keep the marks for the work that was done: it still counts on the scorecard.
+  deletedKeepsMarks     Boolean            @default(false) @map("deleted_keeps_marks")
 
   comments          TaskComment[]
   attachments       TaskAttachment[]
@@ -470,6 +562,7 @@ model Task {
   timeLogs          TimeLog[]
   approvalSteps     ApprovalStep[]
   actionRequests    TaskActionRequest[]
+  timeRequests      TaskTimeRequest[]
   reviews           TaskReview[]
   dependenciesFrom  TaskDependency[]       @relation("DependencyFromTask") // this task depends on others
   dependenciesTo    TaskDependency[]       @relation("DependencyToTask") // other tasks depend on this one
@@ -480,7 +573,11 @@ model Task {
   @@index([dueDate])
   @@index([parentTaskId])
   @@index([slaPolicyId])
+  @@index([deletedAt])
+  @@index([createdById])
+  @@index([timerStartedAt])
   @@map("tasks")
+  overtimeRequests OvertimeRequest[]
 }
 
 // ---------------------------------------------------------------------------
@@ -488,22 +585,24 @@ model Task {
 // ---------------------------------------------------------------------------
 
 model TimeLog {
-  id       String   @id @default(uuid())
-  taskId   String   @map("task_id")
-  task     Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  userId   String   @map("user_id")
-  user     User     @relation(fields: [userId], references: [id])
-  minutes  Int
-  note     String?
+  id        String   @id @default(uuid())
+  taskId    String   @map("task_id")
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id])
+  minutes   Int
+  note      String?
   /// Which date the logged work happened on — independent of createdAt below, since an entry
   /// can be backdated (e.g. logging yesterday's hours today).
-  loggedAt DateTime @default(now()) @map("logged_at")
+  loggedAt  DateTime @default(now()) @map("logged_at")
   /// When this entry was actually created — drives the 30-minute self-edit window
   /// (docs/10-OPEN-DECISIONS.md §H3), distinct from loggedAt above.
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([taskId])
+  @@index([taskId, loggedAt])
+  @@index([userId])
   @@map("time_logs")
 }
 
@@ -564,6 +663,9 @@ model ApprovalStep {
 enum TaskActionType {
   archive
   delete
+  convert_to_call
+  /// A person asks that a late finish be counted on the date the work really ended (the reason holds finished_on=YYYY-MM-DD).
+  finish_date
 }
 
 enum TaskActionRequestStatus {
@@ -583,6 +685,8 @@ model TaskActionRequest {
   reviewer     User?                   @relation("ActionRequestsReviewed", fields: [reviewerId], references: [id])
   status       TaskActionRequestStatus @default(pending)
   reason       String?
+  /// Archive or delete: the requester asks for the marks for the work already done to stay (the person who decides can change it).
+  keepMarks    Boolean                 @default(false) @map("keep_marks")
   reviewerNote String?                 @map("reviewer_note")
   createdAt    DateTime                @default(now()) @map("created_at")
   decidedAt    DateTime?               @map("decided_at")
@@ -591,6 +695,69 @@ model TaskActionRequest {
   @@index([requesterId])
   @@index([status])
   @@map("task_action_requests")
+}
+
+// ---------------------------------------------------------------------------
+// Time requests: employees can't edit their own time log — they ask the reviewer (assigner /
+// manager / head / admin) to add the hours, who approves (creating the TimeLog) or rejects.
+// ---------------------------------------------------------------------------
+
+model TaskTimeRequest {
+  id           String                  @id @default(uuid())
+  taskId       String                  @map("task_id")
+  task         Task                    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  requesterId  String                  @map("requester_id")
+  requester    User                    @relation("TimeRequestsCreated", fields: [requesterId], references: [id])
+  minutes      Int
+  note         String
+  /// The day the work happened on.
+  loggedAt     DateTime                @map("logged_at")
+  status       TaskActionRequestStatus @default(pending)
+  reviewerId   String?                 @map("reviewer_id")
+  reviewer     User?                   @relation("TimeRequestsReviewed", fields: [reviewerId], references: [id])
+  reviewerNote String?                 @map("reviewer_note")
+  createdAt    DateTime                @default(now()) @map("created_at")
+  decidedAt    DateTime?               @map("decided_at")
+
+  @@index([taskId])
+  @@index([requesterId])
+  @@index([status])
+  @@map("task_time_requests")
+}
+
+/// "I worked overtime": a person tells the manager they worked on a task outside working hours (a weekend, a holiday, early or late) on one day,
+/// with a description and proof. Only an approved request earns the outside-hours bonus (besides a subtask created and started in those hours).
+model OvertimeRequest {
+  id           String                  @id @default(uuid())
+  taskId       String                  @map("task_id")
+  task         Task                    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId       String                  @map("user_id")
+  /// The calendar day (organisation time) the work was done, as YYYY-MM-DD.
+  day          String                  @db.VarChar(10)
+  /// The last day, when the claim covers more than one day (empty means just `day`).
+  endDay       String?                 @map("end_day") @db.VarChar(10)
+  minutes      Int
+  /// weekend_or_holiday | early_or_late
+  kind         String
+  /// What was done.
+  note         String
+  /// The proof: a link, a ticket, a commit, a message ... (optional, may be empty).
+  proof        String
+  /// An optional file kept as proof.
+  proofFileName    String? @map("proof_file_name")
+  proofStoragePath String? @map("proof_storage_path")
+  proofMimeType    String? @map("proof_mime_type")
+  proofSizeBytes   BigInt? @map("proof_size_bytes")
+  status       TaskActionRequestStatus @default(pending)
+  reviewerId   String?                 @map("reviewer_id")
+  reviewerNote String?                 @map("reviewer_note")
+  createdAt    DateTime                @default(now()) @map("created_at")
+  decidedAt    DateTime?               @map("decided_at")
+
+  @@index([taskId, status])
+  @@index([userId, day])
+  @@index([status])
+  @@map("overtime_requests")
 }
 
 // ---------------------------------------------------------------------------
@@ -608,16 +775,16 @@ enum TaskReviewStatus {
 }
 
 model TaskReview {
-  id          String             @id @default(uuid())
-  taskId      String             @map("task_id")
-  task        Task               @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  reviewerId  String             @map("reviewer_id")
-  reviewer    User               @relation("ReviewsGiven", fields: [reviewerId], references: [id])
-  decision    TaskReviewDecision
-  feedback    String
-  status      TaskReviewStatus   @default(active)
-  createdAt   DateTime           @default(now()) @map("created_at")
-  resolvedAt  DateTime?          @map("resolved_at")
+  id         String             @id @default(uuid())
+  taskId     String             @map("task_id")
+  task       Task               @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  reviewerId String             @map("reviewer_id")
+  reviewer   User               @relation("ReviewsGiven", fields: [reviewerId], references: [id])
+  decision   TaskReviewDecision
+  feedback   String
+  status     TaskReviewStatus   @default(active)
+  createdAt  DateTime           @default(now()) @map("created_at")
+  resolvedAt DateTime?          @map("resolved_at")
 
   attachments TaskReviewAttachment[]
 
@@ -640,23 +807,25 @@ model TaskReviewAttachment {
   @@map("task_review_attachments")
 }
 
-
 // ---------------------------------------------------------------------------
 // v1.1 — SLA & escalation (docs/02-DATA-MODEL.md §5, 05-FEATURES.md §2.2)
 // ---------------------------------------------------------------------------
 
 model SLAPolicy {
-  id                    String      @id @default(uuid())
+  id                    String              @id @default(uuid())
   name                  String
-  departmentId          String?     @map("department_id")
-  department            Department? @relation(fields: [departmentId], references: [id])
-  responseTimeMinutes   Int         @map("response_time_minutes")
-  resolutionTimeMinutes Int         @map("resolution_time_minutes")
+  departmentId          String?             @map("department_id")
+  department            Department?         @relation(fields: [departmentId], references: [id])
+  /// null = applies to every priority; a specific priority wins over a generic policy.
+  priorityId            String?             @map("priority_id")
+  priority              PriorityDefinition? @relation(fields: [priorityId], references: [id], onDelete: SetNull)
+  responseTimeMinutes   Int                 @map("response_time_minutes")
+  resolutionTimeMinutes Int                 @map("resolution_time_minutes")
   /// Escalation thresholds/targets, e.g. [{ "percent_elapsed": 80, "notify": "assignee" }, { "percent_elapsed": 100, "notify": "assignee_manager" }]
-  escalationRules       Json        @default("[]") @map("escalation_rules")
-  isActive              Boolean     @default(true) @map("is_active")
-  createdAt             DateTime    @default(now()) @map("created_at")
-  updatedAt             DateTime    @updatedAt @map("updated_at")
+  escalationRules       Json                @default("[]") @map("escalation_rules")
+  isActive              Boolean             @default(true) @map("is_active")
+  createdAt             DateTime            @default(now()) @map("created_at")
+  updatedAt             DateTime            @updatedAt @map("updated_at")
 
   tasks Task[]
 
@@ -674,6 +843,7 @@ model TaskComment {
   updatedAt DateTime  @updatedAt @map("updated_at")
   deletedAt DateTime? @map("deleted_at")
 
+  @@index([taskId])
   @@map("task_comments")
 }
 
@@ -689,6 +859,7 @@ model TaskAttachment {
   sizeBytes    BigInt   @map("size_bytes")
   createdAt    DateTime @default(now()) @map("created_at")
 
+  @@index([taskId])
   @@map("task_attachments")
 }
 
@@ -704,6 +875,8 @@ model ActivityLogEntry {
   createdAt DateTime @default(now()) @map("created_at")
 
   @@index([taskId])
+  @@index([taskId, createdAt])
+  @@index([action])
   @@map("activity_log_entries")
 }
 
@@ -727,9 +900,15 @@ model Notification {
   channel   NotificationChannel
   isRead    Boolean             @default(false) @map("is_read")
   sentAt    DateTime?           @map("sent_at")
+  /// An email that came up outside 8:00 AM to 8:00 PM waits here until the window opens.
+  scheduledFor DateTime?        @map("scheduled_for")
+  /// The person cleared it from their list. It is hidden, never deleted, so reminders still know it was sent.
+  clearedAt DateTime?           @map("cleared_at")
   createdAt DateTime            @default(now()) @map("created_at")
 
   @@index([userId])
+  @@index([userId, channel, createdAt])
+  @@index([channel, scheduledFor])
   @@map("notifications")
 }
 
@@ -834,14 +1013,566 @@ model ReportAggregateCache {
 /// User-submitted bug reports — stored for admin review, no display in app UI.
 /// Any authenticated user can submit. No permission required beyond being logged in.
 model BugReport {
-  id                 String   @id @default(uuid())
-  reporterId         String   @map("reporter_id")
-  reporter           User     @relation(fields: [reporterId], references: [id])
-  description        String
-  pageUrl            String?  @map("page_url")
-  screenshotBase64   String?  @map("screenshot_base64")
-  createdAt          DateTime @default(now()) @map("created_at")
+  id               String    @id @default(uuid())
+  reporterId       String    @map("reporter_id")
+  reporter         User      @relation(fields: [reporterId], references: [id])
+  description      String
+  pageUrl          String?   @map("page_url")
+  screenshotBase64 String?   @map("screenshot_base64")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  /// Set when an admin marks the bug as fixed; null while it is still open.
+  resolvedAt       DateTime? @map("resolved_at")
+  resolvedById     String?   @map("resolved_by_id")
 
   @@index([reporterId])
   @@map("bug_reports")
+}
+
+/// Per-person tweak on top of their roles: grant a permission their roles lack, or block one they have.
+/// "May use <feature> for <everyone | a department | a person>", on top of the roles. Optional end date.
+model UserAccessGrant {
+  id          String    @id @default(uuid())
+  userId      String    @map("user_id")
+  user        User      @relation("GrantsHeld", fields: [userId], references: [id], onDelete: Cascade)
+  feature     String    @db.VarChar(40)
+  /// 'org', 'department' or 'person'
+  scopeType   String    @map("scope_type") @db.VarChar(12)
+  scopeId     String?   @map("scope_id")
+  note        String?   @db.VarChar(300)
+  expiresAt   DateTime? @map("expires_at")
+  createdById String?   @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("user_access_grants")
+}
+
+model UserPermissionOverride {
+  id            String   @id @default(uuid())
+  userId        String   @map("user_id")
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permissionKey String   @map("permission_key")
+  /// 'grant' or 'deny'
+  effect        String
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, permissionKey])
+  @@map("user_permission_overrides")
+}
+
+// ---------------------------------------------------------------------------
+// Customer calls: a log of calls with customers (date, how long, what happened). Deliberately not
+// a task — no workflow, timer or schedule. Employees log their own calls; once saved a call is
+// locked, and any change goes through a request to a higher role. Calls converted from tasks start
+// with details pending: only the owner fills those in.
+// ---------------------------------------------------------------------------
+
+enum CallChangeRequestStatus {
+  pending
+  approved
+  rejected
+}
+
+model CustomerCall {
+  id                     String     @id @default(uuid())
+  customerName           String     @map("customer_name")
+  callDate               DateTime   @map("call_date") @db.Date
+  durationMinutes        Int        @default(0) @map("duration_minutes")
+  description            String?
+  departmentId           String     @map("department_id")
+  department             Department @relation(fields: [departmentId], references: [id])
+  ownerId                String     @map("owner_id")
+  owner                  User       @relation("CallsOwned", fields: [ownerId], references: [id])
+  createdById            String     @map("created_by_id")
+  createdBy              User       @relation("CallsCreated", fields: [createdById], references: [id])
+  /// True for calls converted from tasks until the owner has filled in what happened.
+  detailsPending         Boolean    @default(false) @map("details_pending")
+  convertedFromTaskId    String?    @map("converted_from_task_id")
+  convertedFromTaskTitle String?    @map("converted_from_task_title")
+  convertedAt            DateTime?  @map("converted_at")
+  deletedAt              DateTime?  @map("deleted_at")
+  createdAt              DateTime   @default(now()) @map("created_at")
+  updatedAt              DateTime   @updatedAt @map("updated_at")
+
+  changeRequests CallChangeRequest[]
+  overtimeRequests CallOvertimeRequest[]
+
+  @@index([ownerId, callDate])
+  @@index([departmentId, callDate])
+  @@index([detailsPending])
+  @@map("customer_calls")
+}
+
+/// "I attended this call outside working hours": the person asks a manager to count it. Approved: the call earns the flat outside-hours tenth.
+model CallOvertimeRequest {
+  id           String                  @id @default(uuid())
+  callId       String                  @map("call_id")
+  call         CustomerCall            @relation(fields: [callId], references: [id], onDelete: Cascade)
+  userId       String                  @map("user_id")
+  note         String
+  /// Optional: a link, a message, or who can confirm it.
+  proof        String                  @default("")
+  status       TaskActionRequestStatus @default(pending)
+  reviewerId   String?                 @map("reviewer_id")
+  reviewerNote String?                 @map("reviewer_note")
+  createdAt    DateTime                @default(now()) @map("created_at")
+  decidedAt    DateTime?               @map("decided_at")
+
+  @@index([callId, status])
+  @@index([userId])
+  @@index([status])
+  @@map("call_overtime_requests")
+}
+
+model CallChangeRequest {
+  id           String                  @id @default(uuid())
+  callId       String                  @map("call_id")
+  call         CustomerCall            @relation(fields: [callId], references: [id], onDelete: Cascade)
+  requesterId  String                  @map("requester_id")
+  requester    User                    @relation("CallChangesRequested", fields: [requesterId], references: [id])
+  reviewerId   String?                 @map("reviewer_id")
+  reviewer     User?                   @relation("CallChangesReviewed", fields: [reviewerId], references: [id])
+  status       CallChangeRequestStatus @default(pending)
+  /// The fields the requester wants changed: { customer_name?, call_date?, duration_minutes?, description? }
+  proposed     Json
+  reason       String?
+  reviewerNote String?                 @map("reviewer_note")
+  createdAt    DateTime                @default(now()) @map("created_at")
+  decidedAt    DateTime?               @map("decided_at")
+
+  @@index([callId])
+  @@index([status])
+  @@map("call_change_requests")
+}
+
+// ---------------------------------------------------------------------------
+// Back-dating: anyone can create a task or log a call up to two weeks in the past. Further back than that,
+// they send a request instead; a manager of the department (or an Admin) approves it, which creates the
+// task / call on the requester's behalf.
+// ---------------------------------------------------------------------------
+
+model BackdateRequest {
+  id              String    @id @default(uuid())
+  /// 'task' | 'call'
+  kind            String
+  requesterId     String    @map("requester_id")
+  requester       User      @relation("BackdateRequested", fields: [requesterId], references: [id])
+  departmentId    String    @map("department_id")
+  /// The task or call exactly as the requester filled it in (snake_case, same shape as the create forms).
+  payload         Json
+  /// The earliest date in the request, for sorting and display.
+  oldestDate      DateTime  @map("oldest_date") @db.Date
+  reason          String?
+  /// 'pending' | 'approved' | 'rejected'
+  status          String    @default("pending")
+  reviewerId      String?   @map("reviewer_id")
+  reviewer        User?     @relation("BackdateReviewed", fields: [reviewerId], references: [id])
+  reviewerNote    String?   @map("reviewer_note")
+  createdEntityId String?   @map("created_entity_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  decidedAt       DateTime? @map("decided_at")
+
+  @@index([status])
+  @@index([requesterId])
+  @@map("backdate_requests")
+}
+
+// ---------------------------------------------------------------------------
+// Collaborators: several people share one task and work on it in turns. Each person has a "part" with a short
+// description of what they will do. The task owner is part 1; invited people join once they accept. When a part
+// is finished the task passes to the next accepted person, and the last one to finish completes the task.
+// ---------------------------------------------------------------------------
+
+enum CollaboratorStatus {
+  invited
+  accepted
+  declined
+  /// Taken off a group project: they keep the marks for the days they were on it.
+  left
+}
+
+enum CollaboratorPart {
+  waiting
+  active
+  done
+}
+
+model TaskCollaborator {
+  id              String             @id @default(uuid())
+  taskId          String             @map("task_id")
+  task            Task               @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId          String             @map("user_id")
+  user            User               @relation("CollaboratorUser", fields: [userId], references: [id])
+  invitedById     String             @map("invited_by_id")
+  invitedBy       User               @relation("CollaboratorInviter", fields: [invitedById], references: [id])
+  /// Order of turns, starting at 1 (the owner).
+  position        Int
+  status          CollaboratorStatus @default(invited)
+  part            CollaboratorPart   @default(waiting)
+  isOwner         Boolean            @default(false) @map("is_owner")
+  /// What this person will do on the task.
+  partDescription String?            @map("part_description")
+  /// Optional planned working window for this part.
+  plannedStart    DateTime?          @map("planned_start") @db.Date
+  plannedEnd      DateTime?          @map("planned_end") @db.Date
+  /// When their turn actually began / ended, and the time they logged during it.
+  startedAt       DateTime?          @map("started_at")
+  finishedAt      DateTime?          @map("finished_at")
+  minutesLogged   Int                @default(0) @map("minutes_logged")
+  /// What the task was measured in (days or hours per day) while this person had it, saved when they hand over, so their marks never change when the next person changes it.
+  estimateUnit    String?            @map("estimate_unit")
+  estimateValue   Float?             @map("estimate_value")
+  /// Group project: the days this person has been on it (from joinedOn up to leftOn, which is not counted). pastSpans keeps earlier stays of someone added again.
+  joinedOn        DateTime?          @map("joined_on") @db.Date
+  leftOn          DateTime?          @map("left_on") @db.Date
+  pastSpans       Json?              @map("past_spans")
+  /// Group project planned in hours a day: each person's own clock.
+  timerStartedAt  DateTime?          @map("timer_started_at")
+  /// Collaborators: this person's own plan, in days (a days task) or hours a day (an hours task), over plannedStart to plannedEnd.
+  partEstimate    Float?             @map("part_estimate")
+  respondedAt     DateTime?          @map("responded_at")
+  createdAt       DateTime           @default(now()) @map("created_at")
+
+  @@unique([taskId, userId])
+  @@index([userId, status])
+  @@index([taskId, position])
+  @@index([timerStartedAt])
+  @@map("task_collaborators")
+}
+
+// Who changed whose roles, departments, manager or active state, and when. Names are copied in so the
+// history stays readable after a person is deleted.
+/// Remembers which mandatory reminder went to whom, so the same thing is not sent over and over.
+model ReminderLog {
+  id         String   @id @default(uuid())
+  kind       String
+  subjectKey String   @map("subject_key")
+  userId     String   @map("user_id")
+  sentAt     DateTime @default(now()) @map("sent_at")
+
+  @@index([kind, subjectKey, userId])
+  @@index([sentAt])
+  @@map("reminder_log")
+}
+
+/// One browser that agreed to receive push alerts (Web Push). A person may have several.
+model WebPushSubscription {
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  endpoint   String    @unique
+  p256dh     String
+  auth       String
+  userAgent  String?   @map("user_agent")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  lastUsedAt DateTime? @map("last_used_at")
+
+  @@index([userId])
+  @@map("web_push_subscriptions")
+}
+
+/// The app's VAPID key pair for Web Push (a single row). The private half is encrypted.
+model WebPushKey {
+  id            String   @id
+  publicKey     String   @map("public_key")
+  privateKeyEnc Bytes    @map("private_key_enc")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@map("web_push_keys")
+}
+
+model AccessChangeLog {
+  id         String   @id @default(uuid())
+  actorId    String?  @map("actor_id")
+  actorName  String?  @map("actor_name")
+  targetId   String   @map("target_id")
+  targetName String?  @map("target_name")
+  action     String
+  detail     String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([targetId])
+  @@index([createdAt])
+  @@map("access_change_log")
+}
+
+/// Every time someone presses "Remind" on a request that is waiting for a decision (one reminder per request per 24 hours).
+model RequestReminder {
+  id        String   @id @default(uuid())
+  /// 'task_action' | 'time' | 'backdate' | 'call_change' | 'review' | 'marks'
+  kind      String
+  targetId  String   @map("target_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([kind, targetId, createdAt])
+  @@map("request_reminders")
+}
+
+/// A request to change a subtask's (or past-dated task's) dates or owner. A manager approves it (the change is then made) or declines it.
+model SubtaskChangeRequest {
+  id                 String    @id @default(uuid())
+  taskId             String    @map("task_id")
+  task               Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  requesterId        String    @map("requester_id")
+  note               String
+  proposedStartDate  DateTime? @map("proposed_start_date") @db.Date
+  proposedDueDate    DateTime? @map("proposed_due_date") @db.Date
+  proposedAssigneeId String?   @map("proposed_assignee_id")
+  /// 'days' | 'hours': the person asks to measure the rest of the task in days, or in hours per day (proposedHours).
+  proposedUnit       String?   @map("proposed_unit")
+  proposedHours      Float?    @map("proposed_hours")
+  /// When the new dates raise the subtask's bonus: 'with' = the approver gave the extra marks, 'without' = dates changed but the bonus stays as it was.
+  bonusDecision      String?   @map("bonus_decision") @db.VarChar(10)
+  /// 'pending' | 'approved' | 'rejected'
+  status             String    @default("pending")
+  reviewerId         String?   @map("reviewer_id")
+  reviewerNote       String?   @map("reviewer_note")
+  decidedAt          DateTime? @map("decided_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  @@index([status, createdAt])
+  @@index([taskId])
+  @@map("subtask_change_requests")
+}
+
+/// Every change to a task's end date and why: waiting On Hold, an approved extension, a reopening, a hand-over to a new owner.
+model TaskDateNote {
+  id          String    @id @default(uuid())
+  taskId      String    @map("task_id")
+  task        Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  /// 'hold' | 'extension' | 'reopened' | 'sent_back' | 'reassigned' | 'edited'
+  kind        String
+  fromDate    DateTime? @map("from_date") @db.Date
+  toDate      DateTime? @map("to_date") @db.Date
+  /// For 'hold': how many working days the end date moved.
+  days        Int       @default(0)
+  reason      String
+  actorId     String?   @map("actor_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([taskId, createdAt])
+  @@map("task_date_notes")
+}
+
+/// Thanks from one person to another (not marks): shown in the person's recognition on the scorecard.
+model Kudos {
+  id        String   @id @default(uuid())
+  fromId    String   @map("from_id")
+  toId      String   @map("to_id")
+  taskId    String?  @map("task_id")
+  message   String
+  /// True when it came from a manager, head or administrator of that person: shown as appreciation from leadership.
+  byManager Boolean  @default(false) @map("by_manager")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([toId, createdAt])
+  @@index([fromId, createdAt])
+  @@map("kudos")
+}
+
+/// Everything people do in Pulse, with the exact time: clicks, pages opened, every change sent to the server, and sign-ins.
+/// Typed text and values are never stored, only what was clicked and where.
+model UserActivity {
+  id         String   @id @default(uuid())
+  /// When it happened in the person's browser (or on the server for api and auth rows).
+  occurredAt DateTime @map("occurred_at")
+  /// When the server stored it.
+  createdAt  DateTime @default(now()) @map("created_at")
+  userId     String?  @map("user_id")
+  userName   String?  @map("user_name")
+  /// click | page | api | auth
+  kind       String
+  /// What was done: the button's label, the page, "POST /tasks/:id/transition", "login" ...
+  action     String
+  /// The page the person was on.
+  path       String?
+  /// What was clicked (button, link, menu item ...) or the thing acted on.
+  target     String?
+  method     String?
+  status     Int?
+  durationMs Int?      @map("duration_ms")
+  detail     Json?
+  ip         String?
+  userAgent  String?   @map("user_agent")
+  sessionId  String?   @map("session_id")
+
+  @@index([occurredAt])
+  @@index([userId, occurredAt])
+  @@index([kind, occurredAt])
+  @@map("user_activity")
+}
+
+/// Days a person told their team they will be on leave. No permission is needed: it is only telling people. Scoring is paused for those days.
+model UserLeave {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  fromDate  DateTime @map("from_date") @db.Date
+  toDate    DateTime @map("to_date") @db.Date
+  note      String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId, fromDate])
+  @@map("user_leaves")
+}
+
+// ---------------------------------------------------------------------------
+// System health: errors nobody reported, checked and explained for admins
+// ---------------------------------------------------------------------------
+
+/// One problem, however many times it happened: the same error is grouped under one fingerprint so admins see a short list, not a flood.
+model SystemIssue {
+  id              String             @id @default(uuid())
+  /// Short code of the error's kind, place and top line, so identical errors land in the same issue.
+  fingerprint     String             @unique
+  /// server | browser | request | job | assistant | slow | check
+  source          String
+  title           String
+  /// The page or the API route where it happens.
+  route           String?
+  /// critical | high | medium | low
+  severity        String             @default("medium")
+  /// new | investigating | fixed | ignored
+  status          String             @default("new")
+  occurrences     Int                @default(1)
+  usersAffected   Int                @default(0)
+  firstSeenAt     DateTime           @default(now()) @map("first_seen_at")
+  lastSeenAt      DateTime           @default(now()) @map("last_seen_at")
+  release         String?
+  sampleStack     String?            @map("sample_stack")
+  sampleContext   Json?              @map("sample_context")
+  /// True when it came back after it was marked fixed.
+  regressed       Boolean            @default(false)
+  statusNote      String?            @map("status_note")
+  statusById      String?            @map("status_by_id")
+  statusAt        DateTime?          @map("status_at")
+  alertedAt       DateTime?          @map("alerted_at")
+  aiSummary       String?            @map("ai_summary")
+  aiCause         String?            @map("ai_cause")
+  aiSuggestion    String?            @map("ai_suggestion")
+  aiImpact        String?            @map("ai_impact")
+  aiFiles         Json?              @map("ai_files")
+  aiSeverity      String?            @map("ai_severity")
+  aiConfidence    String?            @map("ai_confidence")
+  aiAnalyzedAt    DateTime?          @map("ai_analyzed_at")
+  /// How many times it had happened when it was last analysed: it is analysed again when it has grown a lot.
+  aiAnalyzedCount Int                @default(0) @map("ai_analyzed_count")
+  aiError         String?            @map("ai_error")
+  events          SystemIssueEvent[]
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+
+  @@index([status, lastSeenAt])
+  @@index([source])
+  @@map("system_issues")
+}
+
+/// One time an issue happened (kept for 60 days, never with passwords, tokens or typed content).
+model SystemIssueEvent {
+  id         String      @id @default(uuid())
+  issueId    String      @map("issue_id")
+  issue      SystemIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  occurredAt DateTime    @default(now()) @map("occurred_at")
+  userId     String?     @map("user_id")
+  roleName   String?     @map("role_name")
+  page       String?
+  release    String?
+  requestId  String?     @map("request_id")
+  statusCode Int?        @map("status_code")
+  durationMs Int?        @map("duration_ms")
+  message    String
+  stack      String?
+  context    Json?
+
+  @@index([issueId, occurredAt])
+  @@index([occurredAt])
+  @@map("system_issue_events")
+}
+
+/// One run of the self-checks (database, migrations, scheduled jobs, assistant, email, error rate and more).
+model SystemCheckRun {
+  id         String   @id @default(uuid())
+  /// schedule | manual | startup
+  trigger    String
+  startedAt  DateTime @default(now()) @map("started_at")
+  durationMs Int      @map("duration_ms")
+  ok         Boolean
+  release    String?
+  /// [{ key, label, ok, ms, detail }]
+  results    Json
+
+  @@index([startedAt])
+  @@map("system_check_runs")
+}
+
+/// How each API route behaved in each hour: how many calls, how many failed, how many were slow, and how long they took.
+model SystemRouteStat {
+  id      String   @id @default(uuid())
+  hour    DateTime
+  route   String
+  calls   Int      @default(0)
+  errors  Int      @default(0)
+  slow    Int      @default(0)
+  totalMs BigInt   @default(0) @map("total_ms")
+  maxMs   Int      @default(0) @map("max_ms")
+
+  @@unique([hour, route])
+  @@index([hour])
+  @@map("system_route_stats")
+}
+
+/// Every question put to the assistant, how it went and why. Declined or failed answers carry a reason, and the ones that could be fixed are
+/// flagged for an admin (teach a name, add coverage) or marked "left as it is" when the answer was right (no access, not Pulse business).
+model AssistantInteraction {
+  id           String    @id @default(uuid())
+  userId       String?   @map("user_id")
+  roleName     String?   @map("role_name")
+  question     String
+  answer       String
+  /// answered | declined_access | declined_action | off_topic | not_found | declined_gap | clarify | error | slow
+  outcome      String
+  /// Plain words: why a "no" was given, or what went wrong.
+  reason       String?
+  /// True when the outcome is one an admin could improve (not found, declined without a reason, clarify, error, slow).
+  flagged      Boolean   @default(false)
+  /// none | open | taught | left | fixed
+  review       String    @default("none")
+  reviewNote   String?   @map("review_note")
+  reviewById   String?   @map("review_by_id")
+  reviewAt     DateTime? @map("review_at")
+  /// [{ name, ok, status?, note? }] for every lookup made while answering.
+  trace        Json?
+  steps        Int       @default(0)
+  turns        Int       @default(1)
+  durationMs   Int?      @map("duration_ms")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@index([flagged, review, createdAt])
+  @@index([outcome, createdAt])
+  @@map("assistant_interactions")
+}
+
+/// A name people use that the assistant should read as a department or a person ("ps" for GCP-Pre-sales).
+model EntityAlias {
+  id          String   @id @default(uuid())
+  /// department | person
+  kind        String
+  /// Lower case letters and digits only, single spaces.
+  alias       String
+  targetId    String   @map("target_id")
+  targetLabel String   @map("target_label")
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([kind, alias])
+  @@map("entity_aliases")
+}
+
+/// Small bookkeeping for the monitoring jobs (when the digest last went out, how many analyses were used today).
+model SystemHealthState {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("system_health_state")
 }

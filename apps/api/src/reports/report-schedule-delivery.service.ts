@@ -1,8 +1,11 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { effectiveSendMinutes, isMailTime } from '../common/mail-window';
 import type { ReportSchedule } from '@prisma/client';
 import { reportConfigSchema } from '@taskapp/shared-types';
 import { PrismaService } from '../prisma/prisma.service';
+import { JobLockService } from '../common/job-lock.service';
+import { getOrgTimezone, zonedDayStart } from '../common/time.util';
 import { RbacService } from '../rbac/rbac.service';
 import { MailService } from '../notifications/mail/mail.service';
 import type { AccessTokenPayload } from '../auth/auth.service';
@@ -21,18 +24,24 @@ export class ReportScheduleDeliveryService implements OnModuleInit, OnModuleDest
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly locks: JobLockService,
     private readonly rbac: RbacService,
     private readonly mail: MailService,
     private readonly reports: ReportsService,
     private readonly config: ConfigService,
   ) {}
 
+  private readonly LOCK_KEY = 4_200_117_322;
+
   onModuleInit() {
+    if (this.config.get<string>('RUN_INLINE_JOBS') === 'false') {
+      this.logger.log('Inline jobs disabled. Report delivery runs via /internal/jobs/tick.');
+      return;
+    }
     const intervalMs = Number(this.config.get<string>('REPORT_SCHEDULE_CHECK_MS') ?? 5 * 60_000);
     this.timer = setInterval(() => {
       this.checkAndDeliver().catch((err) => this.logger.error(`Schedule check failed: ${err.message}`, err.stack));
     }, intervalMs);
-    this.checkAndDeliver().catch((err) => this.logger.error(`Initial schedule check failed: ${err.message}`, err.stack));
   }
 
   onModuleDestroy() {
@@ -40,36 +49,59 @@ export class ReportScheduleDeliveryService implements OnModuleInit, OnModuleDest
   }
 
   async checkAndDeliver() {
+    return this.locks.runExclusive(this.LOCK_KEY, () => this.runDue(), 'report-delivery');
+  }
+
+  private async runDue() {
     const now = new Date();
+    const tz = await getOrgTimezone(this.prisma);
     const schedules = await this.prisma.reportSchedule.findMany({
       where: { isActive: true },
       include: { savedReport: true },
     });
 
     let delivered = 0;
+    // reports are mails too: nothing is delivered outside 8:00 AM to 8:00 PM (a report set for 6 AM goes at 8 AM)
+    if (!isMailTime(now, tz)) return { delivered: 0 };
     for (const schedule of schedules) {
-      if (!this.isDue(schedule, now)) continue;
+      if (!this.isDue(schedule, now, tz)) continue;
+      // Claim today's run before sending so a slow send (or an overlapping tick) can't deliver twice.
+      const previousRunAt = schedule.lastRunAt;
+      const dayStart = zonedDayStart(now, tz);
+      const claimed = await this.prisma.reportSchedule.updateMany({
+        where: { id: schedule.id, OR: [{ lastRunAt: null }, { lastRunAt: { lt: dayStart } }] },
+        data: { lastRunAt: now },
+      });
+      if (claimed.count === 0) continue;
       try {
         await this.deliver(schedule);
         delivered++;
       } catch (err) {
+        // Release the claim so the next tick retries.
+        await this.prisma.reportSchedule.update({ where: { id: schedule.id }, data: { lastRunAt: previousRunAt } }).catch(() => undefined);
         this.logger.error(`Delivery failed for schedule ${schedule.id}: ${(err as Error).message}`, (err as Error).stack);
       }
     }
     if (delivered > 0) this.logger.log(`Delivered ${delivered} scheduled report(s)`);
+    return { delivered };
   }
 
-  private isDue(schedule: ReportSchedule, now: Date): boolean {
-    const [hh, mm] = schedule.sendAt.split(':').map(Number);
-    const scheduledToday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hh, mm));
-    if (now < scheduledToday) return false;
-    if (schedule.frequency === 'weekly' && schedule.dayOfWeek !== null && now.getUTCDay() !== schedule.dayOfWeek) return false;
-    if (schedule.frequency === 'monthly' && schedule.dayOfMonth !== null && now.getUTCDate() !== schedule.dayOfMonth) {
-      return false;
-    }
-    // Daily/weekly/monthly all reduce to "at most once per matching UTC day" — the day-of-week/
-    // day-of-month checks above already gate which days count as a match for those frequencies.
-    if (schedule.lastRunAt && isSameUTCDate(schedule.lastRunAt, now)) return false;
+  /** Schedule times are expressed in the organization's timezone (Schedule.sendAt = "HH:MM"). */
+  private isDue(schedule: ReportSchedule, now: Date, timeZone: string): boolean {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      weekday: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(now);
+    const part = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+    const localMinutes = Number(part('hour')) * 60 + Number(part('minute'));
+    if (localMinutes < effectiveSendMinutes(schedule.sendAt)) return false;
+    const localDow = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(part('weekday'));
+    if (schedule.frequency === 'weekly' && schedule.dayOfWeek !== null && localDow !== schedule.dayOfWeek) return false;
+    if (schedule.frequency === 'monthly' && schedule.dayOfMonth !== null && Number(part('day')) !== schedule.dayOfMonth) return false;
     return true;
   }
 
@@ -84,16 +116,22 @@ export class ReportScheduleDeliveryService implements OnModuleInit, OnModuleDest
     );
 
     const recipients = await this.resolveRecipientEmails(schedule);
+    let sent = 0;
     for (const email of recipients) {
-      await this.mail.send(
+      const ok = await this.mail.send(
         email,
         `Scheduled report: ${schedule.savedReport.name}`,
         `Your scheduled report "${schedule.savedReport.name}" is attached.`,
         [{ filename: `report.${extension}`, content: buffer, contentType }],
       );
+      if (ok) sent++;
     }
+    // MailService swallows send errors, so without this a report whose mail never went out
+    // (SMTP down or unconfigured) would still count as delivered and not be retried today.
+    // If only some recipients failed, keep the claim — retrying would email the rest twice.
+    if (recipients.length > 0 && sent === 0) throw new Error(`no recipient could be emailed (0 of ${recipients.length})`);
+    if (sent < recipients.length) this.logger.warn(`Schedule ${schedule.id}: emailed ${sent} of ${recipients.length} recipients`);
 
-    await this.prisma.reportSchedule.update({ where: { id: schedule.id }, data: { lastRunAt: new Date() } });
   }
 
   private async resolveRecipientEmails(schedule: ReportSchedule): Promise<string[]> {
@@ -124,8 +162,4 @@ export class ReportScheduleDeliveryService implements OnModuleInit, OnModuleDest
       hasOrgWideRole: effective.hasOrgWideRole,
     };
   }
-}
-
-function isSameUTCDate(a: Date, b: Date): boolean {
-  return a.getUTCFullYear() === b.getUTCFullYear() && a.getUTCMonth() === b.getUTCMonth() && a.getUTCDate() === b.getUTCDate();
 }

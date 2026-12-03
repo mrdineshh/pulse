@@ -1,77 +1,109 @@
+import { useViewOnly } from '../../lib/permissions/useViewOnly';
+import { earliestPastDate, lastExtensionDay } from '../../features/tasks/backdate';
+import { RemindFromMine } from '../../components/ui/RemindFromMine';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { HoldDialog } from '../../components/HoldDialog';
+import { isExplainedInDialog } from '../../lib/toast/one-task-notice';
+import { isOverdueDate, isTaskOverdue } from '../../lib/utils/overdue';
+import { countPlannedDays, countWorkingDays, getOrgHolidays } from '@taskapp/shared-types';
+import { useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '../../lib/api-client/client';
+import { Avatar } from '../../components/ui/Avatar';
+import { SubtaskMiniList } from '../../features/tasks/SubtaskMiniList';
+import { SubtaskForm } from '../../features/tasks/SubtaskForm';
+import { SubtaskChange } from '../../features/tasks/SubtaskChange';
+import { AskMoreTime } from '../../features/tasks/AskMoreTime';
+import { actionPhrase, actionTitle } from '../../features/tasks/actionRequest';
+import { OutcomeAdjuster } from '../../features/tasks/OutcomeAdjuster';
+import { CompleteTaskDialog } from '../../features/tasks/CompleteTaskDialog';
+import { CollaboratorsWidget } from '../../features/tasks/CollaboratorsWidget';
+import { useCollaboration } from '../../features/tasks/collaboration';
+import { useConvertTasksToCalls } from '../../features/calls/hooks';
+import { FinishDateAsk, finishedLate } from '../../features/tasks/FinishDateAsk';
+import { requestReasonText } from '../../features/tasks/actionRequest';
+import { appConfirm } from '../../components/ConfirmHost';
 import { toast } from '../../lib/toast/toast-store';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import {
-  useTask,
-  useTaskActivity,
-  useTaskComments,
-  useAddComment,
-  useDeleteComment,
-  useTransitionTask,
-  useWorkflowStatuses,
-  useWorkflowTransitions,
-  useOnHoldReasons,
-  useCreateTask,
-  useTasks,
-  useAssignTask,
-  useUsers,
-  useReviewAction,
-  useClockOut,
-  useClockIn,
-  useArchiveTask,
-  usePermanentDeleteTask,
-  useCreateTaskActionRequest,
-  useTaskActionRequest,
-  useDecideTaskActionRequest,
-  useUpdateComment,
-  useSubmitEstimate,
-  useUpdateTask,
-} from '../../features/tasks/hooks';
+import { MarksDecisionBar } from '../../features/tasks/MarksDecisionBar';
+import { askRemoveTask } from '../../lib/askKeepMarks';
+import { Link, useNavigate } from 'react-router-dom';
+import { TaskPageTools } from '../../features/tasks/TaskPageTools';
+import { TaskRoute } from '../../features/tasks/TaskRoute';
+import { taskPath, taskState } from '../../lib/utils/taskPath';
+import { useTask, useTaskActivity, useTaskComments, useAddComment, useDeleteComment, useTransitionTask, useWorkflowStatuses, useWorkflowTransitions, useOnHoldReasons, useTasks, useAssignTask, useMarkOverdue, useUsers, useReviewAction, useClockOut, useClockIn, useArchiveTask, usePermanentDeleteTask, useCreateTaskActionRequest, useTaskActionRequest, useDecideTaskActionRequest, useUpdateComment, useUpdateTask, usePriorities } from '../../features/tasks/hooks';
+import { AttachmentsWidget } from '../../features/tasks/AttachmentsWidget';
+import { describeActivity } from '../../features/tasks/activityText';
+import { sanitizeHtml } from '../../lib/utils/sanitize';
 import { Badge } from '../../components/Badge';
 import { NeuSelect } from '../../components/NeuSelect';
 import { NeuDatePicker } from '../../components/NeuDatePicker';
-import { ShieldAlert, Clock, CheckCircle, CheckCircle2, RotateCcw, LogOut, Play, Archive, Trash2, Pencil, AlertTriangle, X, Paperclip, FileText, ChevronLeft, Activity, ChevronRight, Calendar, CheckSquare, MessageSquare, Send, Plus, Repeat, Pause, History } from 'lucide-react';
-import { DependenciesWidget } from '../../features/tasks/DependenciesWidget';
+import { ListTree, Phone, ShieldAlert, ClipboardCheck, Plus, Moon, Users, Clock, CheckCircle, CheckCircle2, RotateCcw, Play, Archive, Trash2, Pencil, AlertTriangle, X, Paperclip, FileText, Activity, ChevronRight, Calendar, MessageSquare, Send, Pause, History, Hourglass, MessageSquarePlus } from 'lucide-react';
 import { ApprovalBanner } from '../../features/tasks/ApprovalBanner';
+import { Popup, AttentionChip } from '../../components/ui/Popup';
+import { UpdatedEnd } from '../../features/tasks/UpdatedEnd';
+import { TaskChangeRequests } from '../../features/tasks/ChangeRequests';
 import { RichTextEditor } from '../../components/RichTextEditor';
-import { RecurrenceWidget } from '../../features/tasks/RecurrenceWidget';
-import { WorkSessionTimer } from '../../features/tasks/WorkSessionTimer';
+import { AdminMoveTask } from '../../features/tasks/AdminMoveTask';
+import { RemindReviewer } from '../../features/tasks/RemindReviewer';
+import { TaskRequestsPanel, useTaskRequests } from '../../features/tasks/TaskRequestsPanel';
 import { ReviewFeedbackCard } from '../../features/tasks/ReviewFeedbackCard';
 import { CustomFieldsWidget } from '../../features/tasks/CustomFieldsWidget';
 import { EstimateWidget } from '../../features/tasks/EstimateWidget';
-import { TimeLogWidget } from '../../features/tasks/TimeLogWidget';
-import { usePermission } from '../../lib/permissions/usePermission';
+import { SlaChip } from '../../components/SlaChip';
+import { RequestTimeModal, TimeLogWidget } from '../../features/tasks/TimeLogWidget';
+import { useDepartmentPermission, usePermission } from '../../lib/permissions/usePermission';
 import { useSessionStore } from '../../lib/auth/session-store';
-import { fmtDate } from '../../lib/utils/dates';
+import { fmtDate, fmtDateTime, todayLocalISO, toDateInputValue } from '../../lib/utils/dates';
+import { useEndDatePrompt } from '../../components/NewEndDateDialog';
+import { OvertimeCard } from '../../features/tasks/OvertimeCard';
+import { ContentLoader } from '../../components/ui/ContentLoader';
+import { Portal } from '../../components/ui/Portal';
+import { CountUp } from '../../components/ui/CountUp';
+import { FirstName } from '../../components/ui/FirstName';
+import { useShortName } from '../../lib/names';
 
 export function TaskDetailPage() {
-  const { id } = useParams<{ id: string }>();
+  return <TaskRoute>{(id) => <TaskDetailView key={id} id={id} />}</TaskRoute>;
+}
+
+function TaskDetailView({ id }: { id: string }) {
+  const [timeRequestOpen, setTimeRequestOpen] = useState(false);
+  const [completeDialog, setCompleteDialog] = useState<{ toStatusId: string; late: boolean; noTime: boolean; offDay: boolean } | null>(null);
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   // Permission checks — cosmetic gates only; the API enforces the same rules server-side.
   // These must be computed BEFORE useUsers so we can pass fetchAll correctly.
-  const canAssign = usePermission('task.assign');
-  const canDeleteTask = usePermission('task.delete');
-  const canManageUsers = usePermission('user.manage');
   const currentUser = useSessionStore((s) => s.currentUser);
-  const hasManagerRole = Boolean(
-    currentUser?.roles?.some((r: any) =>
-      ['Admin', 'Manager', 'Head', 'Management'].includes(typeof r === 'string' ? r : r?.name)
-    )
-  );
-  const isManagerOrAdmin = canDeleteTask || canManageUsers || hasManagerRole;
+  // "Manager or above" is exactly "holds task.delete" (Admin, Head, Manager) — the same line the API
+  // draws. Management is org-wide read-only, so it deliberately does not count.
+  const isAdminUser = usePermission('role.manage');
+  const convertToCall = useConvertTasksToCalls();
+  // Management is org-wide and read-only: it may open any task, but edit controls stay off.
+  // (a Viewer is shown no control at all that adds, changes or deletes)
+  const viewOnly = useViewOnly();
+  const isReadOnlyViewer = viewOnly || Boolean(currentUser?.roles?.some((r: any) => (typeof r === 'string' ? r : r?.name) === 'Management'));
   const [activityOpen, setActivityOpen] = useState(false);
+  // the one pop-up behind the Request button (and the small Reviews button): which part of it is showing
+  const [panel, setPanel] = useState<null | 'menu' | 'estimate' | 'time' | 'overtime' | 'reviews' | 'people' | 'adjust' | 'files' | 'requests' | 'moretime'>(null);
 
-  const { data: task, isLoading } = useTask(id);
+  const { data: task, isLoading, error: taskError } = useTask(id);
+  // manager rights are per department: someone who manages one department may be only an employee in another
+  const canDeleteTask = useDepartmentPermission('task.delete', task?.department_id);
+  const isManagerOrAdmin = canDeleteTask;
   const { data: activity } = useTaskActivity(id);
   const { data: comments } = useTaskComments(id);
   const { data: statuses } = useWorkflowStatuses(task?.workflow_id);
   const { data: transitions } = useWorkflowTransitions(task?.workflow_id);
   const { data: onHoldReasons } = useOnHoldReasons();
   const { data: subtasks } = useTasks(id ? { parent_task_id: id } : undefined);
+  const taskRequests = useTaskRequests([id!, ...((subtasks?.items ?? []).map((x: any) => x.id as string))]);
   const { data: parentTask } = useTask(task?.parent_task_id ?? undefined);
-  const createTask = useCreateTask();
+  // A subtask only says "I am working on this part": no estimate, dependencies, subtasks, sharing, custom fields or review flow of its own.
+  const isSubtask = !!(task as any)?.parent_task_id && !!parentTask && !(parentTask as any).is_group;
   const transitionTask = useTransitionTask(id!);
   const assignTask = useAssignTask(id!);
+  const { ask: askEndDate, dialog: endDateDialog } = useEndDatePrompt();
+  const markOverdue = useMarkOverdue(id!);
   const reviewAction = useReviewAction(id!);
   const clockOut = useClockOut(id!);
   const clockIn = useClockIn(id!);
@@ -85,24 +117,39 @@ export function TaskDetailPage() {
   const addComment = useAddComment(id!);
   const deleteComment = useDeleteComment(id!);
   const updateComment = useUpdateComment(id!);
-  const submitEstimate = useSubmitEstimate(id!);
   const updateTask = useUpdateTask(id!);
+  const { data: priorities } = usePriorities(task?.department_id);
   const [timelineEditing, setTimelineEditing] = useState(false);
   const [editStartDate, setEditStartDate] = useState('');
   const [editDueDate, setEditDueDate] = useState('');
   const [timelineSaving, setTimelineSaving] = useState(false);
+  const [editReason, setEditReason] = useState('');
+  const [detailsEditing, setDetailsEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editPriorityId, setEditPriorityId] = useState('');
 
+  // Keep the schedule editor in sync with the server copy — but never clobber what someone is
+  // in the middle of typing when the 15s background refresh lands.
   useEffect(() => {
-    if (task) {
-      if (task.start_date) setEditStartDate(task.start_date.slice(0, 10));
-      if (task.due_date) setEditDueDate(task.due_date.slice(0, 10));
+    if (task && !timelineEditing) {
+      setEditStartDate(toDateInputValue(task.start_date));
+      setEditDueDate(toDateInputValue((task as any).effective_due_date ?? task.due_date));
     }
-  }, [task]);
+  }, [task?.start_date, task?.due_date, (task as any)?.effective_due_date, timelineEditing]);
 
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingCommentBody, setEditingCommentBody] = useState('');
 
-  const isAssignee = task?.assignee_id === currentUser?.id || (task as any)?.assignee?.id === currentUser?.id;
+  // on a group project everyone on it is doing the task, the same as its owner
+  const shortName = useShortName();
+  const isProject = (task as any)?.work_mode === 'group';
+  const team = (((task as any)?.team_members ?? []) as { user_id: string; full_name: string; clock_running: boolean; logged_minutes?: number }[]);
+  const isAssignee = task?.assignee_id === currentUser?.id || (task as any)?.assignee?.id === currentUser?.id || !!(task as any)?.am_member;
+  const { data: collabList, isLoading: collabLoading } = useCollaboration(id);
+  const isAcceptedCollaborator = collabList?.my_part?.status === 'accepted';
+  // Someone invited to share the task (or who accepted and is waiting for their turn) must be able to open it to answer the invitation and to see their part.
+  const hasCollabPart = !!collabList?.my_part && collabList.my_part.status !== 'declined';
   const isCreator = Boolean(
     (task as any)?.created_by_id === currentUser?.id ||
     (task as any)?.createdById === currentUser?.id ||
@@ -110,30 +157,45 @@ export function TaskDetailPage() {
     (task as any)?.createdBy?.id === currentUser?.id
   );
   const isUnassignedSelfCreator = !task?.assignee_id && isCreator;
-  const canAccessTask = isManagerOrAdmin || isAssignee || isUnassignedSelfCreator;
-  const canEditTaskSettings = isManagerOrAdmin || isAssignee || isUnassignedSelfCreator;
-  const canManageSubtasks = isManagerOrAdmin || isAssignee || isUnassignedSelfCreator;
-  const canReassignTask = isManagerOrAdmin || isCreator;
+  const canReviewTask = Boolean((task as any)?.can_review);
+  const canAccessTask = isManagerOrAdmin || isReadOnlyViewer || isAssignee || isUnassignedSelfCreator || canReviewTask || hasCollabPart;
+  const canEditTaskSettings = !viewOnly && (isManagerOrAdmin || isAssignee || isUnassignedSelfCreator);
+  const canManageSubtasks = !viewOnly && (isManagerOrAdmin || isAssignee || isUnassignedSelfCreator);
+  const datesLocked = !!(task as any)?.entered_for_past_dates && !isManagerOrAdmin;
+  // Entered for dates that are already over: it can be marked Completed, but starting it or putting it on hold would make it overdue.
+  const pastLocked = datesLocked && !!task?.due_date && String(task.due_date).slice(0, 10) < new Date().toLocaleDateString('en-CA');
+  const canMarkOverdue = isManagerOrAdmin && !!(task as any)?.overdue_waived && (!isAssignee || isAdminUser);
+  const canReassignTask = isManagerOrAdmin && !isProject; // employees can only take an unassigned task for themselves
 
   const [commentBody, setCommentBody] = useState('');
   const [commentKey, setCommentKey] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pendingHoldStatusId, setPendingHoldStatusId] = useState<string | null>(null);
-  const [holdReasonId, setHoldReasonId] = useState('');
-  const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
+  const [holdDialogOpen, setHoldDialogOpen] = useState(false);
   const [reviewComment, setReviewComment] = useState('');
   const [reviewFiles, setReviewFiles] = useState<Array<{ file_name: string; mime_type: string; size_bytes: number; content_base64: string }>>([]);
+  const [attention, setAttention] = useState<null | 'turn' | 'cancelled' | 'marks' | 'request' | 'review' | 'schedule' | 'finish'>(null);
+  const [decisionNote, setDecisionNote] = useState('');
+  // a short message (an approval was asked for instead of changing the status) is a toast now, not a box in the page
+  useEffect(() => { if (notice) { toast.info(notice); setNotice(null); } }, [notice]);
   const reviewFileInputRef = useRef<HTMLInputElement>(null);
   const [requestModalOpen, setRequestModalOpen] = useState(false);
-  const [requestActionType, setRequestActionType] = useState<'archive' | 'delete'>('archive');
+  const [requestActionType, setRequestActionType] = useState<'archive' | 'delete' | 'convert_to_call'>('archive');
   const [requestReason, setRequestReason] = useState('');
+  const [requestKeepMarks, setRequestKeepMarks] = useState(true);
   const [requestSubmitting, setRequestSubmitting] = useState(false);
 
   function handleReviewFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
     if (files.length === 0) return;
 
+    // Review files travel inside the JSON request (base64), so keep them small; bigger files belong
+    // in the task's Attachments section.
+    const MAX_REVIEW_FILE_BYTES = 5 * 1024 * 1024;
     files.forEach((file) => {
+      if (file.size > MAX_REVIEW_FILE_BYTES) {
+        toast.error(`“${file.name}” is over 5 MB — attach larger files to the task instead.`);
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         const base64Data = (reader.result as string).split(',')[1];
@@ -156,28 +218,36 @@ export function TaskDetailPage() {
   }
 
   async function handleDirectArchive() {
-    if (window.confirm('Archive this task? It will be moved to Archived Tasks in Settings.')) {
-      await archiveTask.mutateAsync(id!);
+    const choice = await askRemoveTask({ title: 'Archive this task?', message: 'You can restore it later from Admin.' });
+    if (choice) {
+      await archiveTask.mutateAsync({ taskId: id!, keepMarks: choice === 'keep' });
       navigate('/tasks');
     }
   }
 
   async function handleDirectDelete() {
-    if (window.confirm('Are you sure you want to permanently delete this task from the database? This action cannot be undone.')) {
-      await permanentDelete.mutateAsync(id!);
+    const choice = await askRemoveTask({ title: 'Delete this task?', message: 'It leaves every list. This cannot be undone.', deleting: true });
+    if (choice) {
+      await permanentDelete.mutateAsync({ taskId: id!, keepMarks: choice === 'keep' });
       navigate('/tasks');
     }
   }
 
+  async function handleConvertToCall() {
+    if (!id) return;
+    if (!(await appConfirm({ title: 'Convert this task to a customer call?', message: 'It becomes a call owned by its assignee.', confirmLabel: 'Convert to call', variant: 'warning' }))) return;
+    const res = await convertToCall.mutateAsync([id]);
+    if (res.succeeded > 0) navigate(`/tasks?view=calls&call=${res.results[0].callId}`);
+    else toast.error(res.results[0]?.error ?? 'Could not convert this task');
+  }
+
   async function handleDecideRequest(decision: 'approved' | 'rejected') {
     if (!pendingActionRequest) return;
-    const isDelete = pendingActionRequest.action_type === 'delete';
-    if (decision === 'approved' && isDelete && !window.confirm('Approve permanent deletion? This task will be permanently deleted from the database.')) {
-      return;
-    }
     await decideActionRequest.mutateAsync({
       requestId: pendingActionRequest.id,
       decision,
+      actionType: (pendingActionRequest as any).action_type,
+      asked: (pendingActionRequest as any).keep_marks === true,
     });
     if (decision === 'approved') {
       navigate('/tasks');
@@ -193,6 +263,7 @@ export function TaskDetailPage() {
         taskId: id,
         actionType: requestActionType,
         reason: requestReason.trim() || undefined,
+        keepMarks: requestActionType === 'convert_to_call' ? undefined : requestKeepMarks,
       });
       setRequestModalOpen(false);
       setRequestReason('');
@@ -201,14 +272,32 @@ export function TaskDetailPage() {
     }
   }
 
-  if (isLoading || !task) return <p className="text-slate-400 dark:text-slate-500">Loading…</p>;
+  // The server said no (a task of another department, or one that does not exist or was removed): say so instead of spinning for ever
+  const taskErrorStatus = (taskError as { status?: number } | null)?.status;
+  if (!task && (taskErrorStatus === 403 || taskErrorStatus === 404)) {
+    return (
+      <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 p-8 text-center max-w-lg mx-auto mt-12 shadow-sm">
+        <ShieldAlert className="w-12 h-12 text-amber-600 dark:text-amber-400 mx-auto mb-3" />
+        <h2 className="text-base font-semibold text-[color:var(--ink)]">{taskErrorStatus === 404 ? 'This task was not found' : 'You cannot open this task'}</h2>
+        <p className="mt-2 text-sm text-[color:var(--ink-2)]">
+          {taskErrorStatus === 404 ? 'It may have been archived or deleted.' : 'It belongs to another department, or it was not shared with you.'}
+        </p>
+        <Link to="/tasks" className="mt-5 inline-flex items-center gap-1.5 btn-primary transition-colors">← Back to All Tasks</Link>
+      </div>
+    );
+  }
+
+  if (isLoading || !task) return <ContentLoader />;
+
+  // the invitation is looked up before the page decides whether this person may open it, so an invited person never sees a flash of Access Restricted
+  if (!canAccessTask && collabLoading) return <ContentLoader />;
 
   if (!canAccessTask) {
     return (
       <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 p-8 text-center max-w-lg mx-auto mt-12 shadow-sm">
         <ShieldAlert className="w-12 h-12 text-amber-600 dark:text-amber-400 mx-auto mb-3" />
-        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Task Access Restricted</h2>
-        <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+        <h2 className="text-base font-semibold text-[color:var(--ink)]">Task Access Restricted</h2>
+        <p className="mt-2 text-sm text-[color:var(--ink-2)]">
           This task is assigned to <strong>{(task as any)?.assignee?.full_name ?? 'another team member'}</strong>. Regular employees can only open, edit, and view settings for tasks assigned to themselves.
         </p>
         <Link
@@ -236,13 +325,27 @@ export function TaskDetailPage() {
     currentStatus?.label?.toLowerCase().includes('review') ||
     (task as any).status?.label?.toLowerCase().includes('review')
   );
+  // Being worked on right now: in progress, not waiting for review and not paused (On Hold has no timer and earns nothing).
   const isInProgressStatus = Boolean(
-    currentStatus?.category === 'in_progress' && !isReviewStatus
+    currentStatus?.category === 'in_progress' && !isReviewStatus && !currentStatus?.requires_hold_reason
   );
 
   const estimateVal = (task as any)?.estimate_value ?? (task as any)?.estimateValue ?? null;
   const isMissingSchedule = !task?.start_date || !task?.due_date || estimateVal === null;
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = todayLocalISO();
+  const originalStart = toDateInputValue(task.start_date);
+  const originalDue = toDateInputValue((task as any).effective_due_date ?? task.due_date);
+  // The start date can be put up to 2 working days back; one that is already older stays selectable.
+  const startFloor = earliestPastDate();
+  const startPickerMin = isAdminUser ? undefined : originalStart && originalStart < startFloor ? originalStart : startFloor;
+  // The same rules for the end date as the server applies: nobody but an admin moves it back into the past, and the person doing the
+  // task moves it later by themselves only once, on its end date or the two working days before it, by up to three working days.
+  const nearEnd = !!originalDue && todayStr <= originalDue && countWorkingDays(todayStr, originalDue) <= 3;
+  const extensionUsed = (((task as any).date_notes ?? []) as { kind: string }[]).some((n) => n.kind === 'self_extension');
+  const mayMoveLater = isManagerOrAdmin || !originalDue || (!extensionUsed && nearEnd);
+  const endPickerMax = isManagerOrAdmin || !originalDue ? undefined : mayMoveLater ? lastExtensionDay(originalDue) : originalDue;
+  const earliestEnd = isAdminUser || !originalDue ? '' : originalDue < todayStr ? originalDue : todayStr;
+  const endPickerMin = [editStartDate, earliestEnd].filter(Boolean).sort().pop() || undefined;
 
   async function handleSaveTimeline() {
     if (!editStartDate || !editDueDate) {
@@ -253,9 +356,29 @@ export function TaskDetailPage() {
       toast.error('Due Date cannot be earlier than Start Date.');
       return;
     }
+    // Send only what actually changed: editing just the end date of a task that started weeks
+    // ago must not re-submit (and re-validate) the old start date.
+    const changes: Record<string, string> = {};
+    if (editStartDate !== originalStart) changes.start_date = editStartDate;
+    if (editDueDate !== originalDue) changes.due_date = editDueDate;
+    if (Object.keys(changes).length === 0) {
+      setTimelineEditing(false);
+      return;
+    }
+    // moving an end date that was already set needs a reason: it is shown on the task, next to the end date
+    if (changes.due_date && originalDue && !isManagerOrAdmin && changes.due_date > originalDue && editReason.trim().length < 5) {
+      toast.error('Say why you need more time, in a few words at least.');
+      return;
+    }
+    if (changes.due_date && originalDue && editReason.trim().length < 3) {
+      toast.error('Say why the end date is changing: it is shown on the task for everybody.');
+      return;
+    }
+    if (changes.due_date && editReason.trim()) (changes as Record<string, string>).date_reason = editReason.trim();
     setTimelineSaving(true);
     try {
-      await updateTask.mutateAsync({ start_date: editStartDate, due_date: editDueDate });
+      await updateTask.mutateAsync(changes);
+      setEditReason('');
       setTimelineEditing(false);
       toast.success('Task schedule updated');
     } catch (err) {
@@ -274,8 +397,14 @@ export function TaskDetailPage() {
     return toS?.category === 'done' || toS?.key === 'done';
   });
 
-  const availableTransitions = [...rawTransitions];
-  if (!isDoneCategory && doneStatus && !hasDoneTransition) {
+  // Whoever works on a task may move it to Completed; "In Review" stays available as an optional hand-off.
+  const mayCloseDirectly = true;
+  // A finished task can be moved back to any stage by whoever may move it (it may have been completed by mistake).
+  const reopenTransitions = isDoneCategory
+    ? (statuses ?? []).filter((st: any) => st.id !== task.status_id).map((st: any) => ({ id: `reopen-${st.id}`, workflow_id: task.workflow_id, from_status_id: task.status_id, to_status_id: st.id, required_permission: null, requires_approval: false }))
+    : [];
+  const availableTransitions = isDoneCategory ? reopenTransitions : [...rawTransitions];
+  if (mayCloseDirectly && !isDoneCategory && doneStatus && !hasDoneTransition) {
     availableTransitions.unshift({
       id: `virtual-done-${doneStatus.id}`,
       workflow_id: task.workflow_id,
@@ -285,6 +414,23 @@ export function TaskDetailPage() {
       requires_approval: false,
     });
   }
+
+  // The status that means "being worked on" (not paused, not waiting for review), and the one that means "paused".
+  const workStatus = statuses?.find((st: any) => st.key === 'in_progress') ?? statuses?.find((st: any) => st.category === 'in_progress' && !st.requires_hold_reason && !st.is_review_status);
+  const holdStatus = statuses?.find((st: any) => st.requires_hold_reason);
+  const isOnHold = !!currentStatus?.requires_hold_reason;
+  const canHoldNow = !pastLocked && isInProgressStatus && !isOnHold && !isReviewStatus && !!holdStatus && (isAssignee || canEditTaskSettings);
+  const canResumeNow = isOnHold && !!workStatus && (isAssignee || canEditTaskSettings);
+  // To Do is only for work that has not started; and putting a task on hold has its own button (it needs a reason).
+  const visibleTransitions = availableTransitions.filter((t: any) => {
+    // a Completed task stays Completed for the person who did it: only a manager or higher reopens it
+    if (currentStatus?.category === 'done' && !isManagerOrAdmin) return false;
+    const to = statuses?.find((st: any) => st.id === t.to_status_id);
+    if (to?.requires_hold_reason) return false;
+    if (pastLocked && to?.category === 'in_progress' && !to?.is_review_status) return false;
+    if (to?.category === 'todo' && currentStatus?.category !== 'todo' && !isManagerOrAdmin) return false;
+    return true;
+  });
 
   const statusLabel = (statusId: string) => statuses?.find((s: any) => s.id === statusId)?.label ?? statusId;
   const statusRequiresHoldReason = (statusId: string) => !!statuses?.find((s: any) => s.id === statusId)?.requires_hold_reason;
@@ -311,36 +457,135 @@ export function TaskDetailPage() {
     }
   }
 
-  async function runTransition(toStatusId: string, onHoldReasonId?: string) {
+  /** The overtime answer given when completing on a weekend or holiday becomes an overtime request for today (the manager decides). */
+  async function sendOvertimeAnswer(answer: { hours?: number; note: string }) {
     try {
-      const result = await transitionTask.mutateAsync({ toStatusId, onHoldReasonId });
-      if ('pending_approval' in result && result.pending_approval) {
-        setNotice('This move requires approval — a pending approval request was created instead of changing status immediately.');
-      } else if ('warnings' in result && result.warnings?.open_blockers?.length) {
-        setNotice(`Moved, but this task still has open blockers: ${result.warnings.open_blockers.map((b) => b.task_title).join(', ')}`);
-      } else {
-        setNotice(null);
-      }
-      setPendingHoldStatusId(null);
-      setHoldReasonId('');
+      await apiClient.tasks.requestOvertime(id!, { day: new Date().toLocaleDateString('en-CA'), ...(answer.hours ? { minutes: Math.round(answer.hours * 60) } : {}), note: answer.note });
+      toast.success('The task is completed and your overtime request was sent to your manager');
+      void queryClient.invalidateQueries({ queryKey: ['tasks', id, 'overtime'] });
+      void queryClient.invalidateQueries({ queryKey: ['scorecards'] });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Transition failed');
+      toast.error(`${err instanceof Error ? err.message : 'The overtime request could not be sent'}. You can send it again from Change or request, Worked outside working hours.`);
     }
   }
 
-  function handleTransition(toStatusId: string) {
-    if (statusRequiresHoldReason(toStatusId)) {
-      setPendingHoldStatusId(toStatusId);
+  async function runTransition(toStatusId: string, onHoldReasonId?: string, onHoldNote?: string, finish?: { finished_on?: string; finish_note?: string }, endDate?: { new_due_date: string; date_reason: string; is_rework?: boolean }) {
+    try {
+      const result = await transitionTask.mutateAsync({ toStatusId, onHoldReasonId, onHoldNote, finish, endDate });
+      if ('pending_approval' in result && result.pending_approval) {
+        setNotice('This move requires approval — a pending approval request was created instead of changing status immediately.');
+      } else {
+        setNotice(null);
+      }
+      setHoldDialogOpen(false);
+      return true;
+    } catch (err) {
+      if (!isExplainedInDialog(err)) toast.error(err instanceof Error ? err.message : 'Transition failed'); // that one is explained in a pop-up
+      return false;
+    }
+  }
+
+  // Giving an overdue task to someone else needs new dates first: the new owner is never marked late for the time before they had it.
+  async function reassign(to: string | null) {
+    if (to && task?.assignee_id && to !== task.assignee_id && pastItsEnd && currentStatus?.category !== 'done' && currentStatus?.category !== 'cancelled') {
+      const answer = await askEndDate({
+        title: 'Give this task a new end date',
+        message: 'It is past its end date: set a new end date first.',
+        confirmLabel: 'Give it to them',
+        maxDate: isSubtask ? ((parentTask as any)?.effective_due_date ?? (parentTask as any)?.due_date)?.slice(0, 10) ?? null : null,
+      });
+      if (answer) assignTask.mutate({ assigneeId: to, endDate: answer });
       return;
+    }
+    assignTask.mutate(to);
+  }
+
+  // already past the end date it is judged against (its end date plus the days it waited On Hold), whatever it is waiting for
+  const pastItsEnd = !!task?.due_date && (typeof (task as any).is_overdue === 'boolean' ? (task as any).is_overdue : isOverdueDate((task as any).effective_due_date ?? task.due_date, undefined, (task as any).grace_days ?? 1));
+
+  // Managers and heads: the work was finished but it was not satisfactory. The task goes back to work with a new end date, and the
+  // owner's finishing marks are reduced for the rework (the extra paid for finishing early stays explained on the scorecard).
+  async function reopenNotSatisfactory() {
+    const target: any = workStatus ?? statuses?.find((st: any) => st.category === 'in_progress' && !st.is_review_status && !st.requires_hold_reason);
+    if (!target) { toast.error('There is no In Progress stage to send it back to.'); return; }
+    const answer = await askEndDate({
+      title: 'Reopen: the work was not satisfactory',
+      message: 'It goes back to In Progress with the new end date.',
+      confirmLabel: 'Reopen for rework',
+      askRework: true,
+      reworkDefault: true,
+      maxDate: isSubtask ? ((parentTask as any)?.effective_due_date ?? (parentTask as any)?.due_date)?.slice(0, 10) ?? null : null,
+    });
+    if (answer) void runTransition(target.id, undefined, undefined, undefined, { ...answer, is_rework: true });
+  }
+
+  function handleTransition(toStatusId: string) {
+    // Reopening a finished task, or sending an overdue one back to To Do, needs a new end date and the reason.
+    const target: any = statuses?.find((st: any) => st.id === toStatusId);
+    const reopening = currentStatus?.category === 'done' && target?.category !== 'done';
+    const waitedInReview = !!(task as any)?.waited_over_a_day_in_review;
+    const sendingBack = !reopening && !!currentStatus && isReviewStatus && target?.category === 'todo' && (pastItsEnd || waitedInReview);
+    if (reopening || sendingBack) {
+      void (async () => {
+        const answer = await askEndDate({
+          title: reopening ? 'Reopen this task' : 'Send this task back',
+          message: reopening
+            ? 'The task was finished. Give it a new end date and say why it is being reopened.'
+            : 'Give it more time if the delay was not their fault.',
+          confirmLabel: reopening ? 'Reopen the task' : 'Send it back',
+          askRework: reopening,
+          maxDate: isSubtask ? ((parentTask as any)?.effective_due_date ?? (parentTask as any)?.due_date)?.slice(0, 10) ?? null : null,
+        });
+        if (answer) void runTransition(toStatusId, undefined, undefined, undefined, answer);
+      })();
+      return;
+    }
+    if (statusRequiresHoldReason(toStatusId)) {
+      setHoldDialogOpen(true);
+      return;
+    }
+    // Completing: make sure the result is clear for scoring (when it really finished; time worked on hour-based tasks).
+    const toS: any = statuses?.find((st: any) => st.id === toStatusId);
+    // Completed on a weekend or a company holiday by the person who did the work: ask whether it was worked outside working hours
+    const todayKey = new Date().toLocaleDateString('en-CA');
+    const todayOff = new Date(`${todayKey}T00:00:00Z`).getUTCDay() % 6 === 0 || getOrgHolidays().has(todayKey);
+    // (a task planned entirely on weekend or holiday days is counted as overtime by itself: nothing to ask)
+    const sd = String((task as any)?.start_date ?? '').slice(0, 10), dd = String((task as any)?.due_date ?? '').slice(0, 10);
+    const plannedAllOff = ((task as any)?.estimate_unit ?? (task as any)?.estimateUnit) === 'days' && !!sd && !!dd && dd >= sd && (() => { for (let t = Date.parse(`${sd}T00:00:00Z`), n = 0; t <= Date.parse(`${dd}T00:00:00Z`) && n < 60; t += 86_400_000, n++) { const k = new Date(t).toISOString().slice(0, 10); if (!(new Date(`${k}T00:00:00Z`).getUTCDay() % 6 === 0 || getOrgHolidays().has(k))) return false; } return true; })();
+    const offDay = toS?.category === 'done' && todayOff && !plannedAllOff && (isAssignee || isAcceptedCollaborator) && !(task as any)?.is_group;
+    if (offDay && isAdminUser) {
+      setCompleteDialog({ toStatusId, late: false, noTime: false, offDay: true });
+      return;
+    }
+    if (toS?.category === 'done' && !isAdminUser) {
+      const loggedAfter = isSubtask && !!(task as any)?.created_at && String((task as any).created_at).slice(0, 10) > String(task?.due_date ?? '').slice(0, 10);
+      const late = !!task?.due_date && isTaskOverdue(task) && !loggedAfter;
+      const hourBased = ((task as any)?.estimate_unit ?? (task as any)?.estimateUnit) === 'hours';
+      const noTime = hourBased && (((task as any)?.total_logged_minutes ?? (task as any)?.totalLoggedMinutes ?? 0) === 0) && !(task as any)?.timer_started_at;
+      if (late || noTime || offDay) {
+        setCompleteDialog({ toStatusId, late, noTime, offDay });
+        return;
+      }
     }
     runTransition(toStatusId);
   }
 
-  async function handleCreateSubtask(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newSubtaskTitle.trim()) return;
-    await createTask.mutateAsync({ title: newSubtaskTitle, department_id: task!.department_id, parent_task_id: id });
-    setNewSubtaskTitle('');
+  async function handleSaveDetails() {
+    const changes: Record<string, string> = {};
+    if (editTitle.trim() !== task!.title) changes.title = editTitle.trim();
+    if (editDescription !== (task!.description ?? '')) changes.description = editDescription;
+    const currentPriority = task!.priority_id ?? (task as any).priority?.id ?? '';
+    if (editPriorityId && editPriorityId !== currentPriority) changes.priority_id = editPriorityId;
+    if (Object.keys(changes).length === 0) {
+      setDetailsEditing(false);
+      return;
+    }
+    try {
+      await updateTask.mutateAsync(changes);
+      setDetailsEditing(false);
+    } catch {
+      // error toast comes from the global mutation handler
+    }
   }
 
   async function handleAddComment(e: React.FormEvent) {
@@ -354,66 +599,136 @@ export function TaskDetailPage() {
 
   return (
     <div className="space-y-4">
-      {/* Top action bar — Activity log toggle */}
-      <div className="flex items-center justify-end">
-        <button
-          type="button"
-          onClick={() => setActivityOpen((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shadow-sm"
-          title={activityOpen ? 'Hide activity log' : 'Show activity log'}
-        >
-          <Activity className="w-3.5 h-3.5" />
-          {activityOpen ? 'Hide Activity' : 'Activity Log'}
-          {activityOpen ? <ChevronRight className="w-3 h-3" /> : <ChevronRight className="w-3 h-3 rotate-180" />}
-        </button>
-      </div>
+      {endDateDialog}
+      <div className="grid gap-5 items-start xl:grid-cols-[minmax(0,1fr)_21rem]">
+      <div className="space-y-4 min-w-0">
+        <TaskPageTools taskId={id!} />
+        {/* What needs attention on this task: small buttons that open a pop-up, instead of boxes in the page */}
+        <div className="flex flex-wrap items-center gap-2 empty:hidden">
+          <ApprovalBanner taskId={id!} />
+          {isManagerOrAdmin && <TaskChangeRequests taskId={id!} />}
+          {(task as any).collaborated && !isProject && isAssignee && !isManagerOrAdmin && currentStatus?.category === 'todo' && (
+            <AttentionChip label="Your turn on this shared task" tone="blue" icon={<Users className="h-3.5 w-3.5" />} onClick={() => setAttention('turn')} />
+          )}
+          {currentStatus?.category === 'cancelled' && isManagerOrAdmin && !(task as any)?.marks_status && (
+            <AttentionChip label="Decide the marks of this cancelled task" tone="amber" icon={<AlertTriangle className="h-3.5 w-3.5" />} onClick={() => setAttention('cancelled')} />
+          )}
+          {(task as any)?.marks_status === 'pending' && (
+            <AttentionChip label={isManagerOrAdmin ? 'Marks waiting for your decision' : viewOnly ? 'Marks waiting for a decision' : 'Marks waiting for your manager'} tone="amber" icon={<AlertTriangle className="h-3.5 w-3.5" />} onClick={() => setAttention('marks')} />
+          )}
+          {pendingActionRequest && (
+            <AttentionChip label={`${pendingActionRequest.action_type === 'archive' ? 'Archive' : pendingActionRequest.action_type === 'convert_to_call' ? 'Convert-to-call' : actionTitle(pendingActionRequest.action_type)} request pending`} tone="amber" icon={<AlertTriangle className="h-3.5 w-3.5" />} onClick={() => setAttention('request')} />
+          )}
+          {isAssignee && !pendingActionRequest && finishedLate(task as any) && (
+            <AttentionChip label="Counted as late: finished earlier?" tone="amber" icon={<Clock className="h-3.5 w-3.5" />} onClick={() => setAttention('finish')} />
+          )}
+          {isReviewStatus && !isSubtask && (
+            canReviewTask
+              ? <AttentionChip label="Review this task" tone="violet" icon={<Clock className="h-3.5 w-3.5" />} onClick={() => setAttention('review')} />
+              : null
+          )}
+          {isMissingSchedule && !viewOnly && (
+            <AttentionChip label="Add the dates and planned time to start" tone="amber" icon={<AlertTriangle className="h-3.5 w-3.5" />} onClick={() => setAttention('schedule')} />
+          )}
+          {canMarkOverdue && (task as any).entered_for_past_dates && !(task as any).overdue_marked_at && (
+            <button
+              type="button"
+              disabled={markOverdue.isPending}
+              onClick={async () => { if (await appConfirm({ title: 'Mark this entry overdue?', message: 'It will then count as overdue.', confirmLabel: 'Mark overdue', variant: 'danger' })) markOverdue.mutate(undefined); }}
+              className="btn-neu !py-1 !px-3 !text-xs !text-red-500 disabled:opacity-50"
+            >
+              Mark as overdue
+            </button>
+          )}
+        </div>
 
-      <div className={`grid gap-6 ${activityOpen ? 'grid-cols-3' : 'grid-cols-1'}`}>
-      <div className={`${activityOpen ? 'col-span-2' : 'col-span-1'} space-y-4`}>
-        <ApprovalBanner taskId={id!} />
-
-        {notice && (
-          <div className="rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
-            {notice}
-          </div>
+        {attention === 'schedule' && isMissingSchedule && (
+          <Popup title="Add the dates and the planned time to start this task" subtitle={isManagerOrAdmin ? 'Add the dates and planned time so work can start.' : 'Add the dates and planned time to start.'} icon={<Calendar className="h-5 w-5" />} onClose={() => setAttention(null)}>
+            <div className="flex flex-wrap items-center gap-2">
+              {!task.start_date && <span className="chip chip-coral !text-[11px]">Missing Start Date</span>}
+              {!task.due_date && <span className="chip chip-coral !text-[11px]">Missing Due Date</span>}
+              {estimateVal === null && <span className="chip chip-coral !text-[11px]">Missing Effort Estimation</span>}
+            </div>
+            {canEditTaskSettings && !timelineEditing && (!task.start_date || !task.due_date) && (!isSubtask || isManagerOrAdmin) && !datesLocked && (
+              <div className="flex justify-end">
+                <button type="button" onClick={() => { setTimelineEditing(true); setAttention(null); }} className="btn-primary gap-1.5"><Calendar className="h-3.5 w-3.5" /> Set Dates Now</button>
+              </div>
+            )}
+          </Popup>
         )}
 
+        {attention === 'turn' && (
+          <Popup title="It is your turn on this shared task" subtitle="Need more days? Ask your manager before you start." icon={<Users className="h-5 w-5" />} onClose={() => setAttention(null)}>
+            <SubtaskChange subtask={task as any} />
+          </Popup>
+        )}
 
+        {attention === 'cancelled' && (
+          <Popup title="Cancelled task" subtitle="The days worked still count. Choose No marks if they should not." icon={<AlertTriangle className="h-5 w-5" />} onClose={() => setAttention(null)}>
+            <MarksDecisionBar taskId={id!} onlyRefuse />
+          </Popup>
+        )}
 
-        {/* Manager Review Action Panel */}
-        {isReviewStatus && (
-          <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/60 dark:bg-indigo-950/30 p-5 shadow-sm">
-            <div className="flex items-start gap-3">
-              <div className="rounded-lg bg-indigo-100 dark:bg-indigo-900/60 p-2 text-indigo-600 dark:text-indigo-400">
-                <Clock className="w-5 h-5" />
-              </div>
-              <div className="flex-1">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-indigo-950 dark:text-indigo-200">
-                    Task Submitted for Review
-                  </h3>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 dark:bg-indigo-900/50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
-                    Timer Paused
-                  </span>
+        {attention === 'finish' && (
+          <Popup title="When was it really finished?" subtitle="Your manager decides. Until then it counts as late." icon={<Clock className="h-5 w-5" />} onClose={() => setAttention(null)}>
+            <FinishDateAsk task={task as any} onSent={() => setAttention(null)} />
+          </Popup>
+        )}
+
+        {attention === 'marks' && (
+          <Popup
+            title={isManagerOrAdmin ? 'Marks waiting for your decision' : viewOnly ? 'Waiting for a decision' : 'Waiting for your manager'}
+            subtitle={(task as any).marks_pending_reason === 'past_dates' ? 'Entered for past dates: a manager approves it first.' : (task as any).marks_pending_reason === 'under_plan' ? 'Finished having used much less than planned: a manager decides.' : 'Finished without being In Progress: a manager decides.'}
+            icon={<AlertTriangle className="h-5 w-5" />}
+            onClose={() => setAttention(null)}
+          >
+            {isManagerOrAdmin ? <MarksDecisionBar taskId={id} /> : <RemindFromMine kind="marks" id={id} />}
+          </Popup>
+        )}
+
+        {attention === 'request' && pendingActionRequest && (
+          <Popup
+            title={pendingActionRequest.action_type === 'archive' ? 'Archive request' : pendingActionRequest.action_type === 'convert_to_call' ? 'Convert-to-call request' : `${actionTitle(pendingActionRequest.action_type)} request`}
+            subtitle={`Sent ${fmtDate(pendingActionRequest.created_at)}`}
+            icon={<AlertTriangle className="h-5 w-5" />}
+            onClose={() => setAttention(null)}
+          >
+            <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+              <strong style={{ color: 'var(--text-primary)' }}>{pendingActionRequest.requester?.full_name ?? 'A team member'}</strong> wants to <strong>{actionPhrase(pendingActionRequest.action_type)}</strong>.
+            </p>
+            {pendingActionRequest.reason && (
+              <p className="rounded-xl px-3 py-2 text-sm" style={{ background: 'var(--surface-2)', color: 'var(--text-primary)' }}><strong>Reason:</strong> {requestReasonText(pendingActionRequest.reason)}</p>
+            )}
+            {isManagerOrAdmin ? (
+              <>
+                <div>
+                  <label className="section-label">Your message to {pendingActionRequest.requester?.full_name ?? 'them'} (optional)</label>
+                  <textarea value={decisionNote} onChange={(e) => setDecisionNote(e.target.value)} rows={3} maxLength={2000} className="neu-input w-full text-sm" placeholder="Write anything you want them to read" />
                 </div>
-                <p className="mt-1 text-xs text-indigo-700 dark:text-indigo-300">
-                  {isManagerOrAdmin
-                    ? 'The employee has completed this work session and submitted the task for review. Review the work and approve to mark it Done, or request changes to return it to To Do.'
-                    : 'This task is currently awaiting manager review. The work timer has stopped and your manager has been notified.'}
-                </p>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button type="button" disabled={decideActionRequest.isPending} onClick={async () => { await handleDecideRequest('rejected'); setAttention(null); setDecisionNote(''); }} className="btn-neu gap-1.5"><RotateCcw className="h-3.5 w-3.5" /> Decline</button>
+                  <button type="button" disabled={decideActionRequest.isPending} onClick={async () => { await handleDecideRequest('approved'); setAttention(null); setDecisionNote(''); }} className="btn-primary gap-1.5"><CheckCircle className="h-3.5 w-3.5" /> {pendingActionRequest.action_type === 'finish_date' ? 'Approve the date' : `Approve & ${actionTitle(pendingActionRequest.action_type)}`}</button>
+                </div>
+              </>
+            ) : (
+              <RemindFromMine kind="task_action" id={pendingActionRequest.id} />
+            )}
+          </Popup>
+        )}
 
-                {isManagerOrAdmin && (
-                  <div className="mt-4 space-y-3 pt-3 border-t border-indigo-200/60 dark:border-indigo-800/60">
+        {attention === 'review' && canReviewTask && (
+          <Popup title="Review this task" subtitle="Add notes or files, then approve or send back." icon={<Clock className="h-5 w-5" />} onClose={() => setAttention(null)} wide>
+                  <div className="space-y-3">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        Manager Feedback / Comments (mandatory when requesting changes):
+                      <label className="block text-xs font-semibold text-[color:var(--ink-2)] mb-1">
+                        Feedback / comments (required when requesting changes):
                       </label>
                       <textarea
                         value={reviewComment}
                         onChange={(e) => setReviewComment(e.target.value)}
                         placeholder="Add review feedback, required changes, or approval remarks…"
                         rows={3}
-                        className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-2.5 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:ring-1 focus:ring-brand-500 focus:outline-none"
+                        className="w-full rounded-xl border border-[color:var(--line)] bg-[var(--surface)] p-2.5 text-xs text-[color:var(--ink)] placeholder:text-slate-400 focus:ring-1 focus:ring-brand-500 focus:outline-none"
                       />
                     </div>
 
@@ -430,13 +745,13 @@ export function TaskDetailPage() {
                         <button
                           type="button"
                           onClick={() => reviewFileInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 transition-colors shadow-xs"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 transition-colors "
                         >
                           <Paperclip className="w-3.5 h-3.5" />
                           Attach Reference Files (Screenshots, Mockups, Specs)
                         </button>
                         {reviewFiles.length > 0 && (
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="text-[11px] text-[color:var(--ink-3)]">
                             {reviewFiles.length} file{reviewFiles.length > 1 ? 's' : ''} attached
                           </span>
                         )}
@@ -447,10 +762,10 @@ export function TaskDetailPage() {
                           {reviewFiles.map((file, idx) => (
                             <span
                               key={idx}
-                              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-100 dark:bg-indigo-900/60 px-2.5 py-1 text-xs text-indigo-900 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800"
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-100 dark:bg-indigo-900/60 px-2.5 py-1 text-xs text-indigo-900 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800"
                             >
                               <FileText className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
-                              <span className="max-w-[140px] truncate" title={file.file_name}>
+                              <span className="max-w-[220px] break-all" title={file.file_name}>
                                 {file.file_name}
                               </span>
                               <button
@@ -478,11 +793,12 @@ export function TaskDetailPage() {
                           });
                           setReviewComment('');
                           setReviewFiles([]);
+                          setAttention(null);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-md border-2 border-emerald-600 bg-white dark:bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors disabled:opacity-50 shadow-neu-sm"
+                        className="inline-flex items-center gap-1.5 rounded-xl border-2 border-emerald-600 bg-[var(--surface)] px-3.5 py-1.5 text-xs font-semibold text-[color:var(--ink)] hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors disabled:opacity-50 "
                       >
                         <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                        Approve &amp; Mark Done
+                        Approve &amp; Mark Completed
                       </button>
                       <button
                         type="button"
@@ -493,295 +809,549 @@ export function TaskDetailPage() {
                             toast.error('Please provide feedback comments explaining what changes are needed.');
                             return;
                           }
+                          let endDate: { new_due_date: string; date_reason: string } | undefined;
+                          if (pastItsEnd || (task as any)?.waited_over_a_day_in_review) {
+                            const answer = await askEndDate({
+                              title: 'Send this task back',
+                              message: 'The person is not to blame for the wait.',
+                              confirmLabel: 'Send it back',
+                              maxDate: isSubtask ? ((parentTask as any)?.effective_due_date ?? (parentTask as any)?.due_date)?.slice(0, 10) ?? null : null,
+                            });
+                            if (!answer) return;
+                            endDate = answer;
+                          }
                           await reviewAction.mutateAsync({
                             action: 'request_changes',
                             comment: reviewComment.trim(),
                             attachments: reviewFiles.length > 0 ? reviewFiles : undefined,
+                            endDate,
                           });
                           setReviewComment('');
                           setReviewFiles([]);
+                          setAttention(null);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-md border-2 border-amber-500 bg-white dark:bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 hover:bg-amber-50 dark:hover:bg-amber-950/30 transition-colors disabled:opacity-50 shadow-neu-sm"
+                        className="inline-flex items-center gap-1.5 rounded-xl border-2 border-amber-500 bg-[var(--surface)] px-3.5 py-1.5 text-xs font-semibold text-[color:var(--ink)] hover:bg-amber-50 dark:hover:bg-amber-950/30 transition-colors disabled:opacity-50 "
                       >
                         <RotateCcw className="w-3.5 h-3.5 text-amber-600" />
-                        Request Changes (Return to To Do)
+                        Request Changes (back to To Do)
                       </button>
                     </div>
                   </div>
+
+          </Popup>
+        )}
+
+        <div className="neu-card !p-0 relative">
+          <div className="p-5 sm:p-6">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div>
+              {parentTask && (task as any).parent_task_id && (
+                <Link to={taskPath(parentTask) + '#subtasks'} state={taskState(parentTask)} className="mb-2 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold hover:underline" style={{ background: 'color-mix(in srgb,#0e48a5 14%,transparent)', color: 'var(--t-blue)' }}>
+                  <ListTree className="w-3 h-3" /> Part of {parentTask.title}
+                </Link>
+              )}
+              <div className="flex items-center gap-2">
+                <h1 className="text-[1.65rem] leading-tight">{task.title}</h1>
+                {canEditTaskSettings && !detailsEditing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditTitle(task.title);
+                      setEditDescription(task.description ?? '');
+                      setEditPriorityId(task.priority_id ?? (task as any).priority?.id ?? '');
+                      setDetailsEditing(true);
+                    }}
+                    className="rounded-xl p-1.5 text-[color:var(--ink-3)] hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
+                    title="Edit title, description and priority"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
                 )}
               </div>
             </div>
+
           </div>
-        )}
-
-        {/* Live Work Session Timer Card */}
-        {(timerStartedAt || totalLoggedMinutes > 0 || isInProgressStatus) && (() => {
-          const estimateVal = (task as any).estimate_value ?? (task as any).estimateValue ?? null;
-          const estimateUnitStr = (task as any).estimate_unit ?? (task as any).estimateUnit ?? 'hours';
-          const estimateMins = estimateVal
-            ? estimateUnitStr === 'days'
-              ? estimateVal * 8 * 60
-              : estimateVal * 60
-            : null;
-          return (
-            <WorkSessionTimer
-              timerStartedAt={timerStartedAt}
-              totalLoggedMinutes={totalLoggedMinutes}
-              size="full"
-              estimateMinutes={estimateMins}
-              onExtendEstimate={canEditTaskSettings
-                ? async (hours) => {
-                    await submitEstimate.mutateAsync({ value: hours, unit: 'hours' });
-                  }
-                : undefined
-              }
-              onRequestReview={reviewStatus ? handleRequestReview : undefined}
-            />
-          );
-        })()}
-
-        {/* Pending Action Request Banner */}
-        {pendingActionRequest && (
-          <div className="rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/50 p-4 sm:p-5 shadow-sm">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="rounded-lg p-2 bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 shrink-0">
-                  <AlertTriangle className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-200">
-                      {pendingActionRequest.action_type === 'archive' ? 'Archive Request Pending' : 'Permanent Deletion Request Pending'}
-                    </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      ({fmtDate(pendingActionRequest.created_at)})
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-700 dark:text-slate-300 mt-1">
-                    <strong>{pendingActionRequest.requester?.full_name ?? 'Team member'}</strong> requested to{' '}
-                    <span className="font-semibold">{pendingActionRequest.action_type}</span> this task.
-                    {pendingActionRequest.reason && (
-                      <span className="italic ml-1">"&ldquo;{pendingActionRequest.reason}&rdquo;"</span>
-                    )}
-                  </p>
-                </div>
+          {detailsEditing ? (
+            <div className="mt-3 space-y-3 rounded-xl border-2 border-blue-500 bg-blue-50/40 dark:bg-blue-950/20 p-3">
+              <div>
+                <label className="block text-[11px] font-bold text-[color:var(--ink-2)] mb-1">Title</label>
+                <input
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  maxLength={300}
+                  className="w-full neu-input text-sm"
+                />
               </div>
-
-              {isManagerOrAdmin && (
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={decideActionRequest.isPending}
-                    onClick={() => handleDecideRequest('approved')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border-2 border-emerald-600 bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 text-slate-900 dark:text-slate-100 px-3 py-1.5 text-xs font-semibold shadow-neu-sm transition-all disabled:opacity-50"
-                  >
-                    <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                    Approve &amp; {pendingActionRequest.action_type === 'archive' ? 'Archive' : 'Delete'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={decideActionRequest.isPending}
-                    onClick={() => handleDecideRequest('rejected')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border-2 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all disabled:opacity-50"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    Reject
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Action Required: Mandatory Scheduling & Effort Estimation Warning */}
-        {isMissingSchedule && (
-          <div className="rounded-2xl border-2 border-amber-500 bg-amber-50/90 dark:bg-amber-950/40 p-4 sm:p-5 shadow-neu-sm animate-fade-in">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="rounded-lg p-2 bg-amber-500 text-white shrink-0 shadow-sm">
-                  <AlertTriangle className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-amber-900 dark:text-amber-200 uppercase tracking-wide">
-                    Action Required: Complete Scheduling &amp; Effort Estimation
-                  </h3>
-                  <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
-                    {isManagerOrAdmin
-                      ? 'This task was assigned without full schedule parameters. Assignees cannot start work or run work timers until Start Date, Due Date, and Effort Estimation are specified.'
-                      : 'You cannot move this task to In Progress or clock in until Start Date, Due Date, and Effort Estimation are provided below.'}
-                  </p>
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs font-semibold">
-                    {!task.start_date && (
-                      <span className="rounded bg-red-100 dark:bg-red-950/60 border border-red-300 dark:border-red-800 px-2 py-0.5 text-red-700 dark:text-red-300">
-                        Missing Start Date
-                      </span>
-                    )}
-                    {!task.due_date && (
-                      <span className="rounded bg-red-100 dark:bg-red-950/60 border border-red-300 dark:border-red-800 px-2 py-0.5 text-red-700 dark:text-red-300">
-                        Missing Due Date
-                      </span>
-                    )}
-                    {estimateVal === null && (
-                      <span className="rounded bg-red-100 dark:bg-red-950/60 border border-red-300 dark:border-red-800 px-2 py-0.5 text-red-700 dark:text-red-300">
-                        Missing Effort Estimation
-                      </span>
-                    )}
-                  </div>
-                </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[color:var(--ink-2)] mb-1">Priority</label>
+                <NeuSelect
+                  value={editPriorityId}
+                  onChange={setEditPriorityId}
+                  options={(priorities ?? []).map((p: any) => ({ value: p.id, label: p.label }))}
+                  placeholder="Priority…"
+                  compact
+                  style={{ minWidth: '160px' }}
+                />
               </div>
-
-              {canEditTaskSettings && !timelineEditing && (!task.start_date || !task.due_date) && (
+              <div>
+                <label className="block text-[11px] font-bold text-[color:var(--ink-2)] mb-1">Description</label>
+                <RichTextEditor
+                  content={editDescription}
+                  onChange={setEditDescription}
+                  placeholder="Describe the work, acceptance criteria, links…"
+                  members={(members as { id: string; full_name: string }[] | undefined) ?? []}
+                />
+              </div>
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setTimelineEditing(true)}
-                  className="inline-flex items-center gap-1.5 rounded-md border-2 border-amber-600 bg-white dark:bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-950/40 shadow-neu-sm transition-all shrink-0"
+                  onClick={handleSaveDetails}
+                  disabled={updateTask.isPending || !editTitle.trim()}
+                  className="inline-flex items-center gap-1 rounded-xl border-2 border-emerald-600 bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[color:var(--ink)] hover:bg-emerald-50 dark:hover:bg-emerald-950/40  transition-all disabled:opacity-50"
                 >
-                  <Calendar className="w-3.5 h-3.5 text-amber-600" />
-                  Set Dates Now
+                  <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
+                  {updateTask.isPending ? 'Saving…' : 'Save changes'}
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setDetailsEditing(false)}
+                  className="rounded-xl border-2 border-[color:var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[color:var(--ink-2)] hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
-          </div>
-        )}
-
-        <div className="neu-card rounded-2xl">
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div>
-              {parentTask && (
-                <Link to={`/tasks/${parentTask.id}`} className="mb-2 inline-block text-xs font-medium text-brand-700 dark:text-brand-300 hover:underline">
-                  Subtask of: {parentTask.title}
-                </Link>
-              )}
-              <h1 className="text-2xl">{task.title}</h1>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {isManagerOrAdmin ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleDirectArchive}
-                    disabled={archiveTask.isPending}
-                    className="inline-flex items-center gap-1.5 rounded-lg border-2 border-slate-600 dark:border-slate-400 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 shadow-neu-sm transition-all disabled:opacity-50"
-                  >
-                    <Archive className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
-                    Archive
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDirectDelete}
-                    disabled={permanentDelete.isPending}
-                    className="inline-flex items-center gap-1.5 rounded-lg border-2 border-red-600 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 shadow-neu-sm transition-all disabled:opacity-50"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Delete
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRequestActionType('archive');
-                      setRequestModalOpen(true);
-                    }}
-                    disabled={Boolean(pendingActionRequest)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border-2 border-slate-600 dark:border-slate-400 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 shadow-neu-sm transition-all disabled:opacity-50"
-                    title={pendingActionRequest ? 'A request is already pending for this task' : 'Request manager to archive this task'}
-                  >
-                    <Archive className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
-                    Request Archive
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRequestActionType('delete');
-                      setRequestModalOpen(true);
-                    }}
-                    disabled={Boolean(pendingActionRequest)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border-2 border-red-600 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 shadow-neu-sm transition-all disabled:opacity-50"
-                    title={pendingActionRequest ? 'A request is already pending for this task' : 'Request manager to delete this task'}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Request Delete
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-          {task.description && (
-            <div
-              className="mt-2 prose dark:prose-invert prose-sm max-w-none text-sm text-slate-600 dark:text-slate-400"
-              dangerouslySetInnerHTML={{ __html: task.description }}
-            />
+          ) : (
+            task.description && (
+              <div
+                className="mt-2 prose dark:prose-invert prose-sm max-w-none text-sm text-[color:var(--ink-2)]"
+                dangerouslySetInnerHTML={{ __html: sanitizeHtml(task.description) }}
+              />
+            )
           )}
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            {(task as any).status && <Badge label={(task as any).status.label} color={(task as any).status.color} />}
-            {(task as any).priority && <Badge label={(task as any).priority.label} color={(task as any).priority.color} />}
-            {task.is_recurring && (
-              <Badge color="#8b5cf6">
-                <Repeat className="w-3 h-3 text-purple-600 dark:text-purple-400 shrink-0 mr-0.5" />
-                <span>
-                  {task.recurrence_rule === 'FREQ=DAILY' ? 'Every day' :
-                  task.recurrence_rule === 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR' ? 'Every weekday (Mon–Fri)' :
-                  task.recurrence_rule === 'FREQ=WEEKLY' ? 'Every week' :
-                  task.recurrence_rule === 'FREQ=WEEKLY;INTERVAL=2' ? 'Every 2 weeks' :
-                  task.recurrence_rule === 'FREQ=MONTHLY' ? 'Every month' :
-                  task.recurrence_rule === 'FREQ=MONTHLY;INTERVAL=3' ? 'Every quarter' :
-                  task.recurrence_rule ? `Custom: ${task.recurrence_rule}` : 'Recurring'}
-                </span>
-              </Badge>
-            )}
+            <SlaChip sla={(task as any).sla} />
             {(task as any).on_hold_reason_id &&
               (() => {
                 const reason = onHoldReasons?.find((r) => r.id === (task as any).on_hold_reason_id);
                 return reason ? <Badge label={`On Hold: ${reason.label}`} color="#a855f7" /> : null;
               })()}
           </div>
+          {(task as any).parent_task?.is_group && (
+            <div className="mt-3 rounded-xl border-2 border-blue-500 bg-blue-50/60 dark:bg-blue-950/20 px-3 py-2 text-xs" style={{ color: 'var(--text-primary)' }}>
+              Your part of a group task: <Link to={taskPath((task as any).parent_task)} state={taskState((task as any).parent_task)} className="font-semibold underline">{(task as any).parent_task.title}</Link>. Everyone on it has their own timer and status.
+            </div>
+          )}
+          {(task as any).group && (
+            <div className="mt-3 rounded-xl border-2 border-blue-500 p-3 text-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold uppercase tracking-wide" style={{ color: 'var(--text-faint)' }}>Group task · {(task as any).group.done}/{(task as any).group.total} done</span>
+                <span style={{ color: 'var(--text-muted)' }}>Completes automatically when everyone is done</span>
+              </div>
+              <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                {(task as any).group.members.map((m: any) => (
+                  <li key={m.task_id} className="flex items-center justify-between gap-2 py-1.5">
+                    <Link to={taskPath({ id: m.task_id, title: task.title })} state={taskState({ id: m.task_id })} className="font-semibold hover:underline" style={{ color: 'var(--text-primary)' }}>{m.assignee?.full_name ?? 'Unassigned'}</Link>
+                    <span className="flex items-center gap-2">
+                      <span className="tabular-nums" style={{ color: 'var(--text-muted)' }}>{Math.floor((m.logged_minutes ?? 0) / 60)}h {(m.logged_minutes ?? 0) % 60}m</span>
+                      <Badge label={m.status.label} color={m.status.color} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
-          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-slate-100 dark:border-slate-800 pt-3 text-xs">
+          <div className="mt-4 text-xs">
+            {timelineEditing && (
+              <Portal><div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:p-10" style={{ background: 'rgba(16,34,74,0.45)' }} onClick={() => { setTimelineEditing(false); setEditStartDate(originalStart); setEditDueDate(originalDue); }}>
+              <div className="w-full max-w-lg animate-pop-in" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3">
+                  <h2 className="flex items-center gap-2 text-base font-extrabold"><span className="tile tile-blue !w-8 !h-8 !rounded-xl"><Calendar className="w-4 h-4" /></span> Change the dates</h2>
+                  <button type="button" className="nav-icon-btn !w-8 !h-8" aria-label="Close" onClick={() => { setTimelineEditing(false); setEditStartDate(originalStart); setEditDueDate(originalDue); }}><X className="w-4 h-4" /></button>
+                </div>
+                <div className="grid gap-3 px-5 pb-5 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Start date</label>
+                    <NeuDatePicker
+                      value={editStartDate}
+                      onChange={(v) => {
+                        setEditStartDate(v);
+                        if (editDueDate && editDueDate < v) setEditDueDate(v);
+                      }}
+                      min={startPickerMin}
+                      placeholder="Start date"
+                      style={{ width: '100%' }}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">End date</label>
+                    <NeuDatePicker
+                      value={editDueDate}
+                      onChange={setEditDueDate}
+                      min={endPickerMin}
+                      max={endPickerMax}
+                      disabled={datesLocked}
+                      placeholder="End date"
+                      style={{ width: '100%' }}
+                    />
+                  </div>
+                  {!isManagerOrAdmin && (
+                    <p className="sm:col-span-2 text-xs" style={{ color: 'var(--ink-3)' }}>
+                      Need more time, or a start date further back than 2 working days?{' '}
+                      <button type="button" className="font-bold underline" style={{ color: 'var(--brand)' }} onClick={() => { setTimelineEditing(false); setEditStartDate(originalStart); setEditDueDate(originalDue); setPanel('moretime'); }}>Ask your manager</button>
+                    </p>
+                  )}
+                  {!isManagerOrAdmin && !datesLocked && originalDue && (
+                    <p className="sm:col-span-2 text-xs" style={{ color: 'var(--ink-3)' }}>
+                      {mayMoveLater
+                        ? 'You can add up to 3 working days to the end date, once.'
+                        : 'You can move the end date later yourself only once, on the end date or the 2 working days before it. For more time, use Request a change.'}
+                    </p>
+                  )}
+                  {originalDue && editDueDate !== originalDue && (
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-bold mb-1">Why is the end date changing? *</label>
+                      <input value={editReason} onChange={(e) => setEditReason(e.target.value)} maxLength={500} placeholder="For example: the customer asked for more" className="neu-input w-full" />
+                    </div>
+                  )}
+                  <div className="sm:col-span-2 flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleSaveTimeline}
+                      disabled={timelineSaving || !editStartDate || !editDueDate}
+                      className="btn-primary gap-1.5 disabled:opacity-50 order-2"
+                    >
+                      <CheckCircle className="w-4 h-4" />
+                      {timelineSaving ? 'Saving…' : 'Save dates'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTimelineEditing(false);
+                        setEditStartDate(originalStart);
+                        setEditDueDate(originalDue);
+                      }}
+                      className="btn-neu order-1"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              </div>
+              </div></Portal>
+            )}
+          </div>
+
+          {!viewOnly && (visibleTransitions.length > 0 || canHoldNow || canResumeNow) && (
+            <div className="mt-5 pt-4" style={{ borderTop: '1px solid var(--line)' }}>
+              <p className="section-label">Next step</p>
+              <div className="step-grid">
+                {canResumeNow && (
+                  <button type="button" onClick={() => workStatus && handleTransition(workStatus.id)} disabled={transitionTask.isPending} className="step-card tone-green" title="Start working on this task again">
+                    <span className="step-ico"><Play className="h-4 w-4" /></span><span><b>Resume work</b><small>Pick it up again</small></span>
+                  </button>
+                )}
+                {currentStatus?.category === 'done' && isManagerOrAdmin && (
+                  <button type="button" onClick={() => void reopenNotSatisfactory()} className="step-card tone-amber">
+                    <span className="step-ico"><RotateCcw className="h-4 w-4" /></span><span><b>Reopen</b><small>The work was not right</small></span>
+                  </button>
+                )}
+                {visibleTransitions.map((t: any) => {
+                  const toStatus = statuses?.find((s: any) => s.id === t.to_status_id);
+                  const isDone = toStatus?.category === 'done' || toStatus?.key === 'done';
+                  const isReview = toStatus?.key === 'in_review' || toStatus?.is_review_status || toStatus?.label?.toLowerCase().includes('review');
+                  const isCancelled = toStatus?.category === 'cancelled' || toStatus?.key === 'cancelled';
+                  const isToInProgress = toStatus?.category === 'in_progress' || toStatus?.key === 'in_progress' || toStatus?.label?.toLowerCase() === 'in progress';
+                  const isBlockedBySchedule = isToInProgress && isMissingSchedule && !isAdminUser;
+                  const tone = isDone ? 'tone-green' : isReview ? 'tone-violet' : isCancelled ? 'tone-coral' : isToInProgress ? 'tone-blue' : 'tone-teal';
+                  const Icon = isDone ? CheckCircle2 : isReview ? Clock : isCancelled ? X : isToInProgress ? Play : ChevronRight;
+                  const hint = isDone ? 'Finish the task' : isReview ? 'Ask for a review' : isCancelled ? 'Stop this task' : isToInProgress ? 'Start working' : 'Move it here';
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        if (isBlockedBySchedule) {
+                          toast.error('Cannot move to In Progress: Start Date, Due Date, and Effort Estimation must be filled first.');
+                          return;
+                        }
+                        handleTransition(t.to_status_id);
+                      }}
+                      disabled={transitionTask.isPending || (!canEditTaskSettings && !isAssignee) || isBlockedBySchedule}
+                      className={`step-card ${tone}`}
+                      title={isBlockedBySchedule ? 'Set the start date, end date and estimate first' : undefined}
+                    >
+                      <span className="step-ico"><Icon className="h-4 w-4" /></span>
+                      <span><b>{isReview && !canReviewTask && isAssignee ? 'Send for review' : statusLabel(t.to_status_id)}{t.requires_approval ? ' *' : ''}</b><small>{hint}</small></span>
+                    </button>
+                  );
+                })}
+                {canHoldNow && (
+                  <button type="button" onClick={() => setHoldDialogOpen(true)} disabled={transitionTask.isPending} className="step-card tone-amber" title="Pause this task. You will be asked for a reason.">
+                    <span className="step-ico"><Pause className="h-4 w-4" /></span><span><b>Put on hold</b><small>Pause with a reason</small></span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          </div>
+        </div>
+
+
+
+
+        {!isSubtask && <CustomFieldsWidget
+          taskId={id!}
+          departmentId={task.department_id}
+          existingValues={(task as any).customFieldValues ?? (task as any).custom_field_values}
+          canEdit={canEditTaskSettings}
+        />}
+
+        {/* Subtasks: a small version of the All Tasks list, right here (no separate page) */}
+        {!isSubtask && (
+          <SubtaskMiniList
+            items={subtasks?.items ?? []}
+            footer={canManageSubtasks && !isDoneCategory && !(task as any).parent_task_id ? <SubtaskForm parent={task as any} /> : undefined}
+          />
+        )}
+
+        <div className="neu-card">
+          <div className="mb-3 flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="tile tile-blue !w-9 !h-9 !rounded-xl shrink-0"><MessageSquare className="h-4 w-4" /></span>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-[0.95rem] font-extrabold" style={{ color: 'var(--ink)' }}>Work notes &amp; updates</h2>
+                  {comments?.length ? <span className="chip chip-blue">{comments.length}</span> : null}
+                </div>
+                <p className="text-[11px]" style={{ color: 'var(--ink-3)' }}>{viewOnly ? 'What was done and what is waited for.' : 'What you did or are waiting for.'}</p>
+              </div>
+            </div>
+            {(isAssignee || isManagerOrAdmin || isAdminUser) && (isReviewStatus || pendingActionRequest || (task as any).has_pending_approval) && <RemindReviewer taskId={id!} />}
+          </div>
+          <div className="space-y-2.5">
+            {comments?.map((c: any) => {
+              const isOwnComment = c.author?.id === currentUser?.id || c.author_id === currentUser?.id;
+              const canDeleteThis = isOwnComment || isManagerOrAdmin;
+              const isEditing = editingCommentId === c.id;
+              return (
+                <div key={c.id} className="note-card group">
+                  <div className="note-head">
+                    <Avatar name={c.author?.full_name ?? 'Someone'} size={28} />
+                    <div className="min-w-0 flex-1">
+                      <p className="note-name"><FirstName name={c.author?.full_name} fallback="Someone" /></p>
+                      <p className="note-time">
+                        {new Date(c.created_at).toLocaleString()}
+                        {c.updated_at && c.updated_at !== c.created_at && <span> · edited</span>}
+                      </p>
+                    </div>
+                    <div className="note-acts">
+                      {isOwnComment && !isEditing && (
+                        <button type="button" title="Edit comment" className="note-act" onClick={() => { setEditingCommentId(c.id); setEditingCommentBody(c.body.replace(/<[^>]*>?/gm, '')); }}>
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {canDeleteThis && !isEditing && (
+                        <button
+                          type="button"
+                          title="Delete comment"
+                          className="note-act danger"
+                          disabled={deleteComment.isPending}
+                          onClick={async () => {
+                            if (await appConfirm({ title: 'Delete this comment?', message: 'This cannot be undone.', confirmLabel: 'Delete', variant: 'danger' })) deleteComment.mutate(c.id);
+                          }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {isEditing ? (
+                    <div className="mt-2 space-y-2">
+                      <textarea value={editingCommentBody} onChange={(e) => setEditingCommentBody(e.target.value)} rows={3} className="neu-input w-full text-sm" />
+                      <div className="flex items-center justify-end gap-2">
+                        <button type="button" onClick={() => setEditingCommentId(null)} className="btn-neu !py-1 !px-3 !text-xs">Cancel</button>
+                        <button
+                          type="button"
+                          disabled={updateComment.isPending || !editingCommentBody.trim()}
+                          onClick={async () => { await updateComment.mutateAsync({ commentId: c.id, body: editingCommentBody.trim() }); setEditingCommentId(null); }}
+                          className="btn-primary !py-1 !px-3 !text-xs disabled:opacity-50"
+                        >
+                          {updateComment.isPending ? 'Saving…' : 'Save'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="note-body prose dark:prose-invert prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: sanitizeHtml(c.body) }} />
+                  )}
+                </div>
+              );
+            })}
+
+            {comments?.length === 0 && <div className="note-empty">No updates yet.</div>}
+          </div>
+          {!viewOnly && <form onSubmit={handleAddComment} className="note-compose mt-3">
+            <RichTextEditor
+              key={commentKey}
+              content={commentBody}
+              onChange={(html) => setCommentBody(html)}
+              placeholder="Write an update… (use @ to tell someone)"
+              compact
+              members={(members as { id: string; full_name: string }[] | undefined) ?? []}
+            />
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <button type="button" onClick={() => setPanel('files')} className="btn-ghost !min-h-[2rem] !text-xs" title="Files on this task">
+                <Paperclip className="w-3.5 h-3.5" /> Attach a file
+              </button>
+              <button type="submit" disabled={addComment.isPending || !commentBody || commentBody === '<p></p>'} className="btn-primary !min-h-[2.2rem] !text-xs disabled:opacity-50">
+                <Send className="w-3.5 h-3.5" /> Post update
+              </button>
+            </div>
+          </form>}
+        </div>
+      </div>
+
+      {holdDialogOpen && holdStatus && (
+        <HoldDialog
+          taskTitle={task.title}
+          pending={transitionTask.isPending}
+          onConfirm={(reasonId, note) => runTransition(holdStatus.id, reasonId, note)}
+          onClose={() => setHoldDialogOpen(false)}
+        />
+      )}
+
+      {/* Details panel */}
+      <aside className="task-aside space-y-4">
+        <section className="neu-card">
+          {(() => {
+            const st: any = (task as any).status;
+            const col = st?.color ?? '#3d5bff';
+            const startK: string | null = ((task as any).start_date ?? (task as any).startDate ?? '')?.slice(0, 10) || null;
+            const endRaw = isDoneCategory ? ((task as any).completed_at ?? (task as any).completedAt ?? null) : null;
+            const dk = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            const dueForCap: string | null = ((task as any).due_date ?? (task as any).dueDate ?? '')?.slice(0, 10) || null;
+            const rawEndK = endRaw ? dk(new Date(endRaw)) : dk(new Date());
+            // A subtask is its planned start-to-end span, so finishing it late does not add days.
+            const endK = (isSubtask || (task as any).overdue_waived) && endRaw && dueForCap && dueForCap < rawEndK ? dueForCap : rawEndK;
+            const dayCount = startK && endK >= startK ? countPlannedDays(startK, endK) : null;
+            const mineMinutes = (task as any).am_member ? Number((task as any).my_logged_minutes ?? 0) : null;
+            const shownMinutes = mineMinutes ?? totalLoggedMinutes;
+            const hh = Math.floor(shownMinutes / 60);
+            const mm = shownMinutes % 60;
+            const daysOnly = ((task as any).estimate_unit ?? (task as any).estimateUnit) === 'days';
+            const dueK: string | null = ((task as any).due_date ?? (task as any).dueDate ?? '')?.slice(0, 10) || null;
+            const fmtK = (k: string | null) => (k ? new Date(`${k}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+            const hoursTxt = shownMinutes > 0 ? (hh > 0 ? (mm ? `${hh}h ${mm}m` : `${hh}h`) : `${mm}m`) : '0h';
+            const assigneeName = (task as any).assignee?.full_name ?? (task as any).assignee?.fullName ?? (members as any[] | undefined)?.find((m) => m.id === task.assignee_id)?.full_name;
+            const prio: any = (task as any).priority;
+            const prioTone = /urgent|critical/i.test(prio?.label ?? '') ? 'chip-coral' : /high/i.test(prio?.label ?? '') ? 'chip-amber' : /low/i.test(prio?.label ?? '') ? 'chip-teal' : 'chip-blue';
+            return (
+              <>
+                <div className={`stage-now stage-${(st as any)?.category === 'done' ? 'green' : (st as any)?.category === 'cancelled' ? 'grey' : (st as any)?.requires_hold_reason ? 'amber' : (st as any)?.is_review_status ? 'violet' : (st as any)?.category === 'in_progress' ? 'blue' : 'sky'}`} style={{ ['--stage' as any]: col }}>
+                  <span className="text-[10px] font-extrabold uppercase tracking-[0.12em] opacity-75">Stage</span>
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="text-[1.45rem] font-extrabold leading-tight">{st?.label ?? 'Status'}</span>
+                    {isProject
+                      ? <span className="team-faces">{team.slice(0, 4).map((m) => <Avatar key={m.user_id} name={m.full_name} userId={m.user_id} size={32} />)}</span>
+                      : assigneeName && <Avatar name={assigneeName} size={32} />}
+                  </span>
+                </div>
+                <div className="hours-box mt-3 rounded-2xl p-3.5" style={{ background: 'var(--surface-2)' }}>
+                  <p className="text-[2rem] font-extrabold leading-none tabular-nums" style={{ color: 'var(--ink)' }}>
+                    {daysOnly ? ((task as any).worked_minutes != null ? <CountUp value={Math.round((task as any).worked_minutes / 60)} /> : !isDoneCategory ? <CountUp value={0} /> : dayCount != null ? <CountUp value={dayCount * 8} /> : '—') : hoursTxt}<span className="ml-1.5 text-sm font-bold" style={{ color: 'var(--ink-3)' }}>{daysOnly ? 'hours used' : mineMinutes !== null ? 'logged by you' : (isDoneCategory ? 'total time' : 'logged')}</span>
+                  </p>
+                  {!daysOnly && mineMinutes !== null && <p className="mt-1 text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>{Math.round((totalLoggedMinutes / 60) * 10) / 10}h by everyone</p>}
+                  <p className="mt-1 text-xs font-semibold" style={{ color: 'var(--ink-3)' }}>
+                    {isDoneCategory ? `Finished ${fmtK(endRaw ? dk(new Date(endRaw)) : endK)}` : dueK ? `Due ${fmtK(dueK)}` : 'No end date yet'}
+                  </p>
+                  {!daysOnly && ((task as any).planned_counted_minutes ?? 0) > 0 && (
+                    <p className="mt-1 text-xs" style={{ color: 'var(--ink-3)' }}>
+                      Includes {Math.round((((task as any).planned_counted_minutes as number) / 60) * 10) / 10}h counted by the plan, without the clock.
+                    </p>
+                  )}
+                  {!daysOnly && isInProgressStatus && isAssignee && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isRunning) { clockOut.mutate(); return; }
+                        if (isMissingSchedule && !isAdminUser) { toast.error('Start Date, Due Date, and Effort Estimation are required before clocking in.'); return; }
+                        clockIn.mutate();
+                      }}
+                      disabled={clockIn.isPending || clockOut.isPending}
+                      className={`mt-2.5 ${isRunning ? 'btn-neu' : 'btn-primary'} !min-h-[2rem] !text-xs`}
+                    >
+                      {isRunning ? <><span className="h-2 w-2 rounded-full animate-pulse" style={{ background: 'var(--green)' }} /> Clock out</> : <><Play className="w-3.5 h-3.5 fill-current" /> Clock in</>}
+                    </button>
+                  )}
+                </div>
+                <div className="mt-3">
+                  <div className="prop-row"><span>Priority</span>{prio ? <span className={`chip ${prioTone}`}>{prio.label}</span> : <span>—</span>}</div>
+                  <div className="prop-row"><span>Start</span><span>{startK ? fmtK(startK) : '—'}</span></div>
+                  <div className="prop-row"><span>End</span><span>{dueK ? fmtK(dueK) : <span style={{ color: 'var(--amber)' }}>Not set</span>}</span></div>
+                  {(() => { const effK = (((task as any).effective_due_date ?? '') as string).slice(0, 10); return dueK && effK && effK !== dueK ? <div className="prop-row"><span>Updated end</span><UpdatedEnd value={fmtK(effK)} notes={((task as any).date_notes ?? []) as { id: string; kind: string; reason: string | null; created_at: string; days: number }[]} /></div> : null; })()}
+                  {endRaw && <div className="prop-row"><span>Finished</span><span>{fmtK(dk(new Date(endRaw)))}</span></div>}
+                  <div className="prop-row"><span>Planned</span><span className="text-right">{daysOnly ? <>8 hours a day<small className="block text-[10px] font-semibold" style={{ color: 'var(--ink-3)' }}>day-based task{startK && dueK ? ` · ${countPlannedDays(startK, dueK) * 8} hours in all` : ''}</small></> : `${(task as any).estimate_value ?? '—'} ${Number((task as any).estimate_value) === 1 ? 'hour' : 'hours'} a day`}</span></div>
+                </div>
+              </>
+            );
+          })()}
+          <div className="assign-block mt-3 space-y-3 text-xs [&_.flex-col]:!bg-transparent [&_.flex-col]:!p-0">
             {/* Assigned By row — shows the task creator */}
             {(task as any).created_by && (
-              <div className="flex items-center gap-2 col-span-full sm:col-span-1">
-                <span className="font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">Assigned By:</span>
-                <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
-                  {(task as any).created_by?.full_name ?? (task as any).createdBy?.full_name ?? 'Unknown'}
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-faint)' }}>Assigned by</span>
+                <span className="inline-flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  <Avatar name={(task as any).created_by?.full_name ?? (task as any).createdBy?.full_name} size={26} />
+                  <FirstName name={(task as any).created_by?.full_name ?? (task as any).createdBy?.full_name} fallback="Unknown" />
                 </span>
               </div>
             )}
-            <div className="flex items-center gap-2">
-              <span className="font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">Assigned to:</span>
-              {canReassignTask ? (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-faint)' }}>{isProject ? 'Group project' : 'Assigned to'}</span>
+              {isProject ? (
+                <ul className="space-y-1.5">
+                  {team.map((m) => (
+                    <li key={m.user_id} className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      <Avatar name={m.full_name} userId={m.user_id} size={26} />
+                      <span className="min-w-0 break-words"><FirstName name={m.full_name} /></span>
+                      {m.clock_running && <span className="h-2 w-2 shrink-0 animate-pulse rounded-full" style={{ background: 'var(--green)' }} title="Clock on" />}
+                    </li>
+                  ))}
+                </ul>
+              ) : canReassignTask ? (
                 <NeuSelect
                   value={task.assignee_id ?? ''}
-                  onChange={(v) => assignTask.mutate(v || null)}
+                  onChange={(v) => { if (v) void reassign(v); }}
                   options={[
-                    { value: '', label: 'Unassigned' },
                     ...((members as { id: string; full_name: string }[] | undefined) ?? []).map((m) => ({
                       value: m.id,
-                      label: m.full_name,
+                      label: shortName(m.full_name),
                     })),
                   ]}
-                  placeholder="Unassigned"
+                  placeholder="Choose an owner"
                   compact
                   disabled={assignTask.isPending}
                   style={{ minWidth: '140px' }}
                 />
               ) : (
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  <span className="text-sm font-medium text-[color:var(--ink)]">
                     {task.assignee_id
-                      ? (members as { id: string; full_name: string }[] | undefined)?.find((m) => m.id === task.assignee_id)?.full_name ??
-                        (task as any).assignee?.full_name ??
-                        (task as any).assignee?.fullName ??
-                        'Assigned'
+                      ? <FirstName
+                          name={(members as { id: string; full_name: string }[] | undefined)?.find((m) => m.id === task.assignee_id)?.full_name ??
+                            (task as any).assignee?.full_name ??
+                            (task as any).assignee?.fullName}
+                          fallback="Assigned"
+                        />
                       : 'Unassigned'}
                   </span>
-                  {!task.assignee_id && currentUser && (
+                  {!task.assignee_id && currentUser && !viewOnly && (
                     <button
                       onClick={() => assignTask.mutate(currentUser.id)}
                       disabled={assignTask.isPending}
-                      className="rounded-md bg-brand-50 dark:bg-brand-950/60 border border-brand-300 dark:border-brand-700 px-2 py-0.5 text-xs font-semibold text-brand-700 dark:text-brand-300 hover:bg-brand-100 dark:hover:bg-brand-900/80 transition-colors disabled:opacity-50"
+                      className="rounded-xl bg-brand-50 dark:bg-brand-950/60 border border-brand-300 dark:border-brand-700 px-2 py-0.5 text-xs font-semibold text-brand-700 dark:text-brand-300 hover:bg-brand-100 dark:hover:bg-brand-900/80 transition-colors disabled:opacity-50"
                     >
                       Assign to me
                     </button>
@@ -790,643 +1360,260 @@ export function TaskDetailPage() {
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">Timeline:</span>
-              {task.start_date && task.due_date ? (
-                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  {fmtDate(task.start_date)} → {fmtDate(task.due_date)}
-                </span>
-              ) : (
-                <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
-                  Schedule Not Set
-                </span>
-              )}
-              {canEditTaskSettings && !timelineEditing && (
-                <button
-                  type="button"
-                  onClick={() => setTimelineEditing(true)}
-                  className="inline-flex items-center gap-1 rounded-md border-2 border-blue-600 bg-white dark:bg-slate-900 px-2 py-0.5 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/50 shadow-neu-sm transition-all ml-1"
-                >
-                  <Pencil className="w-3 h-3 text-blue-600" />
-                  {task.start_date && task.due_date ? 'Edit Dates' : 'Set Dates'}
-                </button>
-              )}
+          </div>
+        </section>
+
+        <section className="neu-card !p-2">
+          {!isReadOnlyViewer && (
+            <button type="button" onClick={() => setPanel('menu')} className="btn-primary w-full !justify-start">
+              <Send className="w-4 h-4" /> {isManagerOrAdmin ? 'Change or request' : 'Request something'}
+            </button>
+          )}
+          <div className="mt-1 space-y-0.5">
+            {!viewOnly && (
+              <button type="button" onClick={() => setPanel('requests')} className="list-row w-full text-left text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+                <span className="tile tile-coral !w-8 !h-8"><Hourglass className="w-4 h-4" /></span>
+                <span className="flex-1">Pending requests</span>
+                <span className={`chip ${taskRequests.length > 0 ? 'chip-amber' : ''}`}>{taskRequests.length}</span>
+              </button>
+            )}
+            {viewOnly && (
+              <button type="button" onClick={() => setPanel('files')} className="list-row w-full text-left text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+                <span className="tile tile-blue !w-8 !h-8"><Paperclip className="w-4 h-4" /></span> Files
+              </button>
+            )}
+            {!isSubtask && (
+              <button type="button" onClick={() => setPanel('reviews')} className="list-row w-full text-left text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+                <span className="tile tile-violet !w-8 !h-8"><ClipboardCheck className="w-4 h-4" /></span> Reviews and feedback
+              </button>
+            )}
+            {(!isSubtask || isProject) && (
+              <button type="button" onClick={() => setPanel('people')} className="list-row w-full text-left text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+                <span className="tile tile-amber !w-8 !h-8"><Users className="w-4 h-4" /></span>
+                <span className="flex-1">{isProject ? 'Group project' : collabList?.work_mode ? 'Collaborators' : viewOnly ? 'People on this task' : 'Add people'}</span>
+                {(isProject || !!collabList?.work_mode) && <span className="chip">{isProject ? team.length : (collabList?.collaborators ?? []).filter((c) => c.status !== 'declined' && c.status !== 'left').length}</span>}
+              </button>
+            )}
+            <button type="button" onClick={() => setActivityOpen(true)} className="list-row w-full text-left text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+              <span className="tile tile-teal !w-8 !h-8"><Activity className="w-4 h-4" /></span> Activity log
+            </button>
+          </div>
+        </section>
+      {/* Activity log: its own pop-up, with a close button */}
+      {activityOpen && createPortal(
+        <Portal><div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:p-10" style={{ background: 'rgba(16,34,74,0.45)' }} onClick={() => setActivityOpen(false)}>
+          <div className="w-full max-w-xl animate-pop-in" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3" style={{ borderBottom: '1px solid var(--line)' }}>
+              <h2 className="flex items-center gap-2.5 text-base font-extrabold">
+                <span className="tile tile-teal !w-8 !h-8 !rounded-xl"><History className="h-4 w-4" /></span>
+                <span>Activity log<span className="block text-[11px] font-semibold" style={{ color: 'var(--ink-3)' }}>Every change on this task, newest first</span></span>
+              </h2>
+              <button type="button" className="nav-icon-btn !w-8 !h-8" aria-label="Close" onClick={() => setActivityOpen(false)}><X className="w-4 h-4" /></button>
+            </div>
+            <ul className="activity-list max-h-[65vh] overflow-y-auto px-5 py-4">
+              {activity?.map((a: any) => (
+                <li key={a.id}>
+                  <span className="activity-dot" />
+                  <div className="min-w-0">
+                    {a.subtask && (
+                      <p className="mb-0.5 text-[11px] font-bold" style={{ color: 'var(--ink-3)' }}>
+                        Subtask · <Link to={taskPath({ id: a.subtask.id, title: a.subtask.title, parent_title: task.title })} state={taskState(a.subtask)} className="hover:underline" style={{ color: 'var(--t-blue)' }}>{a.subtask.title}</Link>
+                      </p>
+                    )}
+                    <p className="text-[13px]" style={{ color: 'var(--ink)' }}>
+                      <span className="font-bold"><FirstName name={a.actor?.full_name} fallback="System" /></span>{' '}
+                      {describeActivity(a, {
+                        statusLabel: (sid) => statuses?.find((st: any) => st.id === sid)?.label ?? 'another status',
+                        userName: (uid) => (members as any[] | undefined)?.find((m) => m.id === uid)?.full_name ?? 'a team member',
+                      })}
+                    </p>
+                    <p className="mt-0.5 text-[11px] font-semibold" style={{ color: 'var(--ink-3)' }}>{fmtDateTime(a.created_at)}</p>
+                  </div>
+                </li>
+              ))}
+              {activity?.length === 0 && <li className="text-sm" style={{ color: 'var(--ink-3)' }}>No activity yet.</li>}
+            </ul>
+          </div>
+        </div></Portal>,
+        document.body,
+      )}
+
+      </aside>
+      </div>{/* close grid */}
+
+      {completeDialog && (
+        <CompleteTaskDialog
+          late={completeDialog.late}
+          noTime={completeDialog.noTime}
+          offDay={completeDialog.offDay}
+          dayBased={((task as any)?.estimate_unit ?? (task as any)?.estimateUnit) === 'days'}
+          dueDate={task?.due_date ? String(task.due_date).slice(0, 10) : null}
+          startDate={task?.start_date ? String(task.start_date).slice(0, 10) : null}
+          busy={transitionTask.isPending}
+          onAddTime={() => { setCompleteDialog(null); setTimeRequestOpen(true); }}
+          onClose={() => setCompleteDialog(null)}
+          onConfirm={async (finish, overtime) => { const d = completeDialog; const ok = await runTransition(d.toStatusId, undefined, undefined, finish); setCompleteDialog(null); if (ok && overtime) await sendOvertimeAnswer(overtime); }}
+        />
+      )}
+      {timeRequestOpen && <RequestTimeModal taskId={id!} onClose={() => setTimeRequestOpen(false)} />}
+
+      {/* The one pop-up: choose what to change or ask for. Each choice opens its own small form. */}
+      {panel && (
+        <Portal><div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:p-8" style={{ background: 'rgba(16,34,74,0.45)' }} onClick={() => setPanel(null)}>
+          <div className="w-full rounded-xl" style={{ maxWidth: panel === 'menu' ? '34rem' : '46rem', background: 'var(--pop-bg)', border: '1px solid var(--line)', boxShadow: 'var(--shadow-pop)' }} onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 px-4 py-3" style={{ borderBottom: '1px solid var(--line)' }}>
+              <div className="flex items-center gap-2 min-w-0">
+                {panel !== 'menu' && panel !== 'reviews' && panel !== 'people' && panel !== 'files' && panel !== 'requests' && (
+                  <button type="button" className="nav-icon-btn !w-7 !h-7" onClick={() => setPanel('menu')} aria-label="Back to the list"><ChevronRight className="w-3.5 h-3.5 rotate-180" /></button>
+                )}
+                <h2 className="text-sm font-bold break-words" style={{ color: 'var(--text-primary)' }}>
+                  {panel === 'menu' ? (isManagerOrAdmin ? 'Change or request' : 'What do you want to ask for?') : panel === 'reviews' ? 'Manager review and feedback' : panel === 'requests' ? 'Pending requests' : panel === 'estimate' ? 'Hours a day' : panel === 'time' ? 'Time added by hand' : panel === 'people' ? 'People on this task' : panel === 'adjust' ? 'Adjust time or finish date' : panel === 'moretime' ? 'Ask for more time' : panel === 'files' ? 'Attachments' : 'Worked outside working hours'}
+                </h2>
+              </div>
+              <button type="button" className="nav-icon-btn !w-7 !h-7" onClick={() => setPanel(null)} aria-label="Close"><X className="w-3.5 h-3.5" /></button>
             </div>
 
-            {timelineEditing && (
-              <div className="col-span-full rounded-xl border-2 border-blue-500 bg-blue-50/50 dark:bg-blue-950/30 p-3 shadow-neu-sm animate-fade-in mt-1">
-                <div className="flex flex-wrap items-center gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      Start Date (Today or future)
-                    </label>
-                    <NeuDatePicker
-                      value={editStartDate}
-                      onChange={(v) => {
-                        setEditStartDate(v);
-                        if (editDueDate && editDueDate < v) setEditDueDate(v);
-                      }}
-                      min={todayStr}
-                      placeholder="Start date"
-                      compact
-                      style={{ minWidth: '140px' }}
-                    />
+            {panel === 'menu' && (
+              <div className="p-2">
+                {(() => {
+                  const hoursTask = ((task as any).estimate_unit ?? (task as any).estimateUnit) !== 'days';
+                  const closed = isDoneCategory || currentStatus?.category === 'cancelled';
+                  const canDates = canEditTaskSettings && (!isSubtask || isManagerOrAdmin);
+                  const waiting = Boolean(pendingActionRequest);
+                  type Item = { key: string; tone: string; icon: JSX.Element; title: string; text: string; run: () => void; show: boolean; off?: string | false; serious?: boolean };
+                  const items: Item[] = [
+                    { key: 'dates', tone: 'blue', icon: <Calendar className="w-4 h-4" />, title: isManagerOrAdmin ? 'Change the dates' : 'Change my dates', text: isManagerOrAdmin ? 'Set a new start or end date.' : datesLocked ? 'Change the start date (up to 2 working days back). The end date is changed by a manager.' : mayMoveLater ? 'Move the start date back (up to 2 working days) or extend the end date once.' : 'Move the start date back (up to 2 working days). For a later end date, use Request a change.', run: () => { setPanel(null); setTimelineEditing(true); }, show: canDates && !closed },
+                    { key: 'moretime', tone: 'amber', icon: <MessageSquarePlus className="w-4 h-4" />, title: 'Ask for more time or an earlier start', text: 'Ask your manager for a later end date, or a start date more than 2 working days back.', run: () => setPanel('moretime'), show: !isManagerOrAdmin && !closed && (isAssignee || isAcceptedCollaborator || isCreator) },
+                    { key: 'estimate', tone: 'teal', icon: <Clock className="w-4 h-4" />, title: 'Hours a day', text: 'Change how many hours a day this task is planned for (8 at most).', run: () => setPanel('estimate'), show: hoursTask && canEditTaskSettings && !isSubtask && !closed },
+                    { key: 'time', tone: 'green', icon: <Plus className="w-4 h-4" />, title: 'Add time by hand', text: 'Add time for a day inside the task dates.', run: () => { if (isManagerOrAdmin || canReviewTask) setPanel('time'); else { setPanel(null); setTimeRequestOpen(true); } }, show: hoursTask && (isAssignee || isManagerOrAdmin || canReviewTask) },
+                    { key: 'overtime', tone: 'violet', icon: <Moon className="w-4 h-4" />, title: 'Worked outside working hours', text: 'Ask to count work outside working hours.', run: () => setPanel('overtime'), show: !(task as any).is_group && (isAssignee || isAcceptedCollaborator || isManagerOrAdmin || canReviewTask) && currentStatus?.category !== 'todo' },
+                    { key: 'adjust', tone: 'indigo', icon: <Pencil className="w-4 h-4" />, title: 'Adjust time or finish date', text: 'Correct the time used or the day it was finished (admin only).', run: () => setPanel('adjust'), show: isAdminUser },
+                    { key: 'call', tone: 'teal', icon: <Phone className="w-4 h-4" />, title: isAdminUser ? 'Convert to a call' : 'This was really a customer call', text: isAdminUser ? 'Turn this task into a call.' : 'Ask for this task to be turned into a call.', run: () => { setPanel(null); if (isAdminUser) void handleConvertToCall(); else { setRequestActionType('convert_to_call'); setRequestModalOpen(true); } }, show: !isSubtask && (isAdminUser || !isManagerOrAdmin), off: !isAdminUser && waiting && 'A request is already waiting on this task.' },
+                    { key: 'archive', tone: 'amber', icon: <Archive className="w-4 h-4" />, title: isManagerOrAdmin ? 'Archive this task' : 'Ask to archive this task', text: 'It leaves the lists. You choose whether the marks for the work done stay.', run: () => { setPanel(null); if (isManagerOrAdmin) void handleDirectArchive(); else { setRequestActionType('archive'); setRequestModalOpen(true); } }, show: true, off: !isManagerOrAdmin && waiting && 'A request is already waiting on this task.' },
+                    { key: 'delete', tone: 'coral', icon: <Trash2 className="w-4 h-4" />, title: isManagerOrAdmin ? 'Delete this task' : 'Ask to delete this task', text: 'It is removed for good. You choose whether the marks for the work done stay.', run: () => { setPanel(null); if (isManagerOrAdmin) void handleDirectDelete(); else { setRequestActionType('delete'); setRequestModalOpen(true); } }, show: true, off: !isManagerOrAdmin && waiting && 'A request is already waiting on this task.', serious: true },
+                  ];
+                  return (
+                    <ul className="space-y-1">
+                      {items.filter((x) => x.show).map((x) => (
+                        <li key={x.key}>
+                          <button type="button" disabled={!!x.off} onClick={x.run} title={x.off || undefined}
+                            className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left disabled:opacity-50 hover:bg-[var(--brand-soft)]">
+                            <span className={`tile tile-solid tile-${x.tone} !w-9 !h-9 mt-0.5`}>{x.icon}</span>
+                            <span className="min-w-0">
+                              <span className="block text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{x.title}</span>
+                              <span className="block text-xs" style={{ color: 'var(--text-muted)' }}>{x.off || x.text}</span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  );
+                })()}
+                {/* anything else about the dates, the owner or days/hours goes to the manager as one request */}
+                {!isManagerOrAdmin && !isDoneCategory && (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2.5" style={{ background: 'var(--neu-card)', border: '1px solid var(--line)' }}>
+                    <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Need other dates, another owner, or days instead of hours? Your manager decides.</span>
+                    <SubtaskChange subtask={task as any} />
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      Due Date (&ge; Start Date)
-                    </label>
-                    <NeuDatePicker
-                      value={editDueDate}
-                      onChange={setEditDueDate}
-                      min={editStartDate || todayStr}
-                      placeholder="Due date"
-                      compact
-                      style={{ minWidth: '140px' }}
-                    />
+                )}
+                {isAdminUser && !(subtasks?.items?.length) && (
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded-lg px-3 py-2.5" style={{ background: 'var(--neu-card)', border: '1px solid var(--line)' }}>
+                    <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Move this task under another task, or make it a main task.</span>
+                    <AdminMoveTask task={task as any} />
                   </div>
-                  <div className="flex items-center gap-2 self-end pt-1">
-                    <button
-                      type="button"
-                      onClick={handleSaveTimeline}
-                      disabled={timelineSaving || !editStartDate || !editDueDate}
-                      className="inline-flex items-center gap-1 rounded-md border-2 border-emerald-600 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 shadow-neu-sm transition-all disabled:opacity-50"
-                    >
-                      <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                      {timelineSaving ? 'Saving…' : 'Save Dates'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTimelineEditing(false);
-                        setEditStartDate(task?.start_date ? task.start_date.slice(0, 10) : '');
-                        setEditDueDate(task?.due_date ? task.due_date.slice(0, 10) : '');
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border-2 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shadow-neu-sm transition-all"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
+                )}
+              </div>
+            )}
+
+            {panel !== 'menu' && (
+              <div className="p-4 [&>.neu-card]:!border-0 [&>.neu-card]:!p-0 [&>*>.neu-card]:!border-0 [&>*>.neu-card]:!p-0">
+                {panel === 'reviews' && (
+                  <ReviewFeedbackCard taskId={id!} isAssignee={isAssignee} isManagerOrAdmin={isManagerOrAdmin} isInReviewStatus={isReviewStatus} onRequestReview={reviewStatus ? handleRequestReview : undefined} onMarkAsRead={handleMarkReviewAsRead} />
+                )}
+                {panel === 'moretime' && <AskMoreTime task={task as any} onDone={() => setPanel(null)} />}
+                {panel === 'estimate' && (
+                  <EstimateWidget taskId={id!} estimateValue={(task as any).estimate_value ?? (task as any).estimateValue} estimateUnit={(task as any).estimate_unit ?? (task as any).estimateUnit} startDate={(task as any).start_date ?? null} dueDate={(task as any).due_date ?? null} canEdit={canEditTaskSettings} />
+                )}
+                {panel === 'time' && (
+                  <TimeLogWidget taskId={id!} canLogDirectly={isManagerOrAdmin} isAssignee={isAssignee} canReview={canReviewTask || isManagerOrAdmin} people={isProject ? team : undefined} />
+                )}
+                {panel === 'requests' && <TaskRequestsPanel requests={taskRequests} subtaskTitle={(tid) => (tid === id ? null : ((subtasks?.items ?? []).find((x: any) => x.id === tid)?.title ?? null))} />}
+                {panel === 'people' && <CollaboratorsWidget taskId={id!} departmentId={(task as any).department_id} taskOpen={!isDoneCategory && currentStatus?.category !== 'cancelled'} />}
+                {panel === 'files' && <AttachmentsWidget taskId={id!} canUpload={canEditTaskSettings} isManager={isManagerOrAdmin} />}
+                {panel === 'adjust' && (() => {
+                  const startK2: string | null = ((task as any).start_date ?? '')?.slice(0, 10) || null;
+                  const done2 = isDoneCategory ? String((task as any).completed_at ?? '').slice(0, 10) || null : null;
+                  return <OutcomeAdjuster onClose={() => setPanel(null)} people={isProject ? team : undefined} taskId={id!} isDone={isDoneCategory} completedOn={done2} totalMinutes={totalLoggedMinutes - ((task as any).planned_counted_minutes ?? 0)} startDate={startK2} daysOnly={((task as any).estimate_unit ?? (task as any).estimateUnit) === 'days'} />;
+                })()}
+                {panel === 'overtime' && (
+                  <OvertimeCard taskId={id!} dayBased={((task as any).estimate_unit ?? (task as any).estimateUnit) === 'days'} canAsk={(isAssignee || isAcceptedCollaborator) && !(task as any).is_group} canDecide={isManagerOrAdmin || canReviewTask} startDay={((task as any).start_date ?? '').slice(0, 10) || null} dueDay={((task as any).due_date ?? '').slice(0, 10) || null} endDay={isDoneCategory ? String((task as any).completed_at ?? '').slice(0, 10) || null : null} />
+                )}
               </div>
             )}
           </div>
-
-          {availableTransitions.length > 0 && (
-            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 dark:border-slate-800 pt-4">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 mr-1">
-                Move to:
-              </span>
-              {availableTransitions.map((t: any) => {
-                const toStatus = statuses?.find((s: any) => s.id === t.to_status_id);
-                const isDone = toStatus?.category === 'done' || toStatus?.key === 'done';
-                const isReview = toStatus?.key === 'in_review' || toStatus?.is_review_status || toStatus?.label?.toLowerCase().includes('review');
-                const isCancelled = toStatus?.category === 'cancelled' || toStatus?.key === 'cancelled';
-                const isToInProgress = toStatus?.category === 'in_progress' || toStatus?.key === 'in_progress' || toStatus?.label?.toLowerCase() === 'in progress';
-                const isBlockedBySchedule = isToInProgress && isMissingSchedule;
-
-                let buttonClass = 'inline-flex items-center gap-1.5 rounded-lg bg-white dark:bg-slate-900 border-2 border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-1.5 text-xs font-semibold shadow-2xs transition-all disabled:opacity-50';
-
-                if (isBlockedBySchedule) {
-                  buttonClass = 'inline-flex items-center gap-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border-2 border-slate-300 dark:border-slate-700 text-slate-400 dark:text-slate-500 px-3.5 py-1.5 text-xs font-semibold shadow-none cursor-not-allowed opacity-60';
-                } else if (isDone) {
-                  buttonClass = 'inline-flex items-center gap-1.5 rounded-lg bg-white dark:bg-slate-900 border-2 border-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-slate-900 dark:text-slate-100 px-3.5 py-1.5 text-xs font-semibold shadow-2xs transition-all disabled:opacity-50';
-                } else if (isReview) {
-                  buttonClass = 'inline-flex items-center gap-1.5 rounded-lg bg-white dark:bg-slate-900 border-2 border-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-slate-900 dark:text-slate-100 px-3.5 py-1.5 text-xs font-semibold shadow-2xs transition-all disabled:opacity-50';
-                } else if (isCancelled) {
-                  buttonClass = 'inline-flex items-center gap-1.5 rounded-lg bg-white dark:bg-slate-900 border-2 border-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 text-slate-900 dark:text-slate-100 px-3 py-1.5 text-xs font-semibold shadow-2xs transition-all disabled:opacity-50';
-                }
-
-                return (
-                  <button
-                    key={t.id}
-                    onClick={() => {
-                      if (isBlockedBySchedule) {
-                        toast.error('Cannot move to In Progress: Start Date, Due Date, and Effort Estimation must be filled first.');
-                        return;
-                      }
-                      handleTransition(t.to_status_id);
-                    }}
-                    disabled={transitionTask.isPending || (!canEditTaskSettings && !isAssignee) || isBlockedBySchedule}
-                    className={buttonClass}
-                    title={
-                      isBlockedBySchedule
-                        ? 'Mandatory: Set Start Date, Due Date, and Effort Estimation before moving to In Progress'
-                        : isDone
-                        ? 'Mark this task as completed'
-                        : undefined
-                    }
-                  >
-                    {isDone && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
-                    {isReview && <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
-                    {isCancelled && <X className="w-3.5 h-3.5 text-red-600 shrink-0" />}
-                    {statusLabel(t.to_status_id)}
-                    {t.requires_approval && <span className="ml-1 text-amber-500 font-bold">*</span>}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Clock In / Clock Out session controls — ONLY for the assignee (not managers) on In Progress tasks */}
-          {isInProgressStatus && isAssignee && (
-            <div className="mt-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white dark:bg-slate-900 border-2 shadow-2xs ${
-                      isRunning
-                        ? 'border-emerald-600 text-emerald-600'
-                        : 'border-amber-500 text-amber-500'
-                    }`}
-                  >
-                    {isRunning ? (
-                      <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-600 animate-ping" />
-                    ) : (
-                      <Clock className="w-4 h-4 text-amber-500" />
-                    )}
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                        Work Session:
-                      </span>
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-white dark:bg-slate-900 border-2 text-slate-900 dark:text-slate-100 shadow-2xs ${
-                          isRunning
-                            ? 'border-emerald-600'
-                            : 'border-amber-500'
-                        }`}
-                      >
-                        {isRunning ? (
-                          <>
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                            Timer Active
-                          </>
-                        ) : (
-                          <>
-                            <Pause className="w-3 h-3 text-amber-500 shrink-0" />
-                            <span>Clocked Out</span>
-                          </>
-                        )}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                      {isRunning
-                        ? 'Your active session is running and logging live time.'
-                        : 'You are currently clocked out of this task. Click Clock In to restart recording time.'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {isRunning ? (
-                    <button
-                      type="button"
-                      id="clock-out-btn"
-                      onClick={() => clockOut.mutate()}
-                      disabled={clockOut.isPending}
-                      className="inline-flex items-center gap-2 rounded-lg bg-white dark:bg-slate-900 border-2 border-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-slate-900 dark:text-slate-100 px-3.5 py-2 text-xs font-semibold shadow-2xs transition-all disabled:opacity-50"
-                    >
-                      <LogOut className="w-3.5 h-3.5 text-amber-600" />
-                      {clockOut.isPending ? 'Clocking out…' : 'Clock Out (Pause Timer)'}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      id="clock-in-btn"
-                      onClick={() => {
-                        if (isMissingSchedule) {
-                          toast.error('Start Date, Due Date, and Effort Estimation are required before clocking in.');
-                          return;
-                        }
-                        clockIn.mutate();
-                      }}
-                      disabled={clockIn.isPending || isMissingSchedule}
-                      className={`inline-flex items-center gap-2 rounded-lg bg-white dark:bg-slate-900 border-2 px-4 py-2 text-xs font-semibold shadow-2xs transition-all ${
-                        isMissingSchedule
-                          ? 'border-slate-300 dark:border-slate-700 text-slate-400 dark:text-slate-500 cursor-not-allowed opacity-60'
-                          : 'border-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-slate-900 dark:text-slate-100 disabled:opacity-50'
-                      }`}
-                      title={isMissingSchedule ? 'Start Date, Due Date, and Effort Estimation are required before clocking in' : undefined}
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current text-blue-600" />
-                      {clockIn.isPending ? 'Clocking in…' : 'Clock In (Resume Work)'}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {pendingHoldStatusId && (
-            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl p-3 bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 shadow-xs" style={{ borderLeft: '4px solid #f59e0b' }}>
-              <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Reason for {statusLabel(pendingHoldStatusId)}:</span>
-              <NeuSelect
-                value={holdReasonId}
-                onChange={setHoldReasonId}
-                options={[
-                  { value: '', label: 'Select reason…' },
-                  ...(onHoldReasons ?? []).filter((r) => r.is_active).map((r) => ({
-                    value: r.id,
-                    label: r.label,
-                  })),
-                ]}
-                placeholder="Select reason…"
-                compact
-                style={{ minWidth: '150px' }}
-              />
-              <button
-                disabled={!holdReasonId || transitionTask.isPending}
-                onClick={() => runTransition(pendingHoldStatusId, holdReasonId)}
-                className="btn-primary !py-1 !px-3 !text-xs disabled:opacity-50"
-              >
-                Confirm
-              </button>
-              <button
-                onClick={() => {
-                  setPendingHoldStatusId(null);
-                  setHoldReasonId('');
-                }}
-                className="text-xs text-slate-500 dark:text-slate-400 hover:underline"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Review Feedback Card — 2nd position: below Project Details, above Recurrence */}
-        <ReviewFeedbackCard
-          taskId={id!}
-          isAssignee={isAssignee}
-          isManagerOrAdmin={isManagerOrAdmin}
-          isInReviewStatus={isReviewStatus}
-          onRequestReview={reviewStatus ? handleRequestReview : undefined}
-          onMarkAsRead={handleMarkReviewAsRead}
-        />
-
-        <RecurrenceWidget
-          taskId={id!}
-          isRecurring={(task as any).is_recurring ?? false}
-          recurrenceRule={(task as any).recurrence_rule ?? null}
-          startDate={task.start_date}
-          dueDate={task.due_date}
-          recurrenceIndex={(task as any).recurrence_index ?? (task as any).recurrenceIndex ?? 1}
-          recurrenceParentId={(task as any).recurrence_parent_id ?? (task as any).recurrenceParentId ?? null}
-          canEdit={canEditTaskSettings}
-        />
-        <EstimateWidget
-          taskId={id!}
-          estimateValue={(task as any).estimate_value ?? (task as any).estimateValue}
-          estimateUnit={(task as any).estimate_unit ?? (task as any).estimateUnit}
-          canEdit={canEditTaskSettings}
-        />
-        <TimeLogWidget taskId={id!} sessionMinutes={(task as any).total_logged_minutes ?? (task as any).totalLoggedMinutes ?? 0} />
-        <DependenciesWidget taskId={id!} departmentId={task.department_id} canEdit={canEditTaskSettings} />
-        <CustomFieldsWidget
-          taskId={id!}
-          departmentId={task.department_id}
-          existingValues={(task as any).customFieldValues ?? (task as any).custom_field_values}
-          canEdit={canEditTaskSettings}
-        />
-
-        <div className="neu-card">
-          <div className="mb-4 flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-emerald-600 bg-white dark:bg-slate-900 text-emerald-600 shadow-neu-sm">
-                <CheckSquare className="h-4 w-4" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                    Subtasks
-                  </h2>
-                  {subtasks?.items?.length ? (
-                    <span className="rounded-full bg-white dark:bg-slate-900 border-2 border-emerald-600 px-2 py-0.2 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 shadow-2xs">
-                      {subtasks.items.length}
-                    </span>
-                  ) : null}
-                </div>
-                <p className="text-[11px] text-slate-400 dark:text-slate-500">Child work items &amp; checklist</p>
-              </div>
-            </div>
-            <span className="text-xs text-slate-400 font-medium shrink-0 pt-1">
-              {canManageSubtasks ? 'Manage child items' : 'View only'}
-            </span>
-          </div>
-
-          {/* Subtask progress bar */}
-          {(() => {
-            const total = subtasks?.items?.length ?? 0;
-            const done = subtasks?.items?.filter((s: any) =>
-              s.status?.category === 'done' || s.status?.key === 'done'
-            ).length ?? 0;
-            if (total === 0) return null;
-            const pct = Math.round((done / total) * 100);
-            return (
-              <div className="mb-3">
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
-                    {done} of {total} completed
-                  </span>
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">{pct}%</span>
-                </div>
-                <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      pct === 100 ? 'bg-emerald-500' : pct >= 50 ? 'bg-brand-500' : 'bg-slate-400'
-                    }`}
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })()}
-
-          <ul className="mb-3 space-y-1.5">
-            {subtasks?.items?.map((s: any) => {
-              const isDone = s.status?.category === 'done' || s.status?.key === 'done';
-              return (
-                <li key={s.id} className="flex items-center justify-between rounded-md border border-slate-100 dark:border-slate-800/80 px-3 py-2 text-sm hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
-                        isDone
-                          ? 'bg-white dark:bg-slate-900 border-emerald-600 text-emerald-600'
-                          : 'border-slate-300 dark:border-slate-600'
-                      }`}
-                    >
-                      {isDone && (
-                        <svg className="h-2.5 w-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                        </svg>
-                      )}
-                    </span>
-                    <Link
-                      to={`/tasks/${s.id}`}
-                      className={`font-medium hover:text-brand-600 dark:hover:text-brand-400 hover:underline truncate ${
-                        isDone
-                          ? 'line-through text-slate-400 dark:text-slate-500'
-                          : 'text-slate-800 dark:text-slate-200'
-                      }`}
-                    >
-                      {s.title}
-                    </Link>
-                    {s.assignee && (
-                      <span className="text-xs text-slate-400 shrink-0">({s.assignee.full_name})</span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {s.status && <Badge label={s.status.label} color={s.status.color} />}
-                  </div>
-                </li>
-              );
-            })}
-            {subtasks?.items?.length === 0 && <li className="text-sm text-slate-400 dark:text-slate-500">No subtasks.</li>}
-          </ul>
-
-          {canManageSubtasks && (
-            <form onSubmit={handleCreateSubtask} className="flex gap-2">
-              <input
-                value={newSubtaskTitle}
-                onChange={(e) => setNewSubtaskTitle(e.target.value)}
-                placeholder="New subtask title…"
-                className="flex-1 neu-input"
-              />
-              <button
-                type="submit"
-                disabled={createTask.isPending || !newSubtaskTitle.trim()}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border-2 border-emerald-600 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 shadow-neu-sm transition-all disabled:opacity-50 shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5 text-emerald-600" />
-                Add subtask
-              </button>
-            </form>
-          )}
-        </div>
-
-        <div className="neu-card">
-          <div className="mb-4 flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-blue-600 bg-white dark:bg-slate-900 text-blue-600 shadow-neu-sm">
-                <MessageSquare className="h-4 w-4" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                    Comments &amp; Discussion
-                  </h2>
-                  {comments?.length ? (
-                    <span className="rounded-full bg-white dark:bg-slate-900 border-2 border-blue-600 px-2 py-0.2 text-[10px] font-bold text-blue-700 dark:text-blue-300 shadow-2xs">
-                      {comments.length}
-                    </span>
-                  ) : null}
-                </div>
-                <p className="text-[11px] text-slate-400 dark:text-slate-500">Team collaboration &amp; mentions</p>
-              </div>
-            </div>
-          </div>
-          <div className="space-y-3">
-            {comments?.map((c: any) => {
-              const isOwnComment = c.author?.id === currentUser?.id || c.author_id === currentUser?.id;
-              const canDeleteThis = isOwnComment || isManagerOrAdmin;
-              const isEditing = editingCommentId === c.id;
-              return (
-                <div key={c.id} className="group rounded-md bg-slate-50 dark:bg-slate-950 p-3 text-sm">
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    {c.author && (
-                      <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">{c.author.full_name}</p>
-                    )}
-                    <div className="flex items-center gap-1">
-                      {isOwnComment && !isEditing && (
-                        <button
-                          type="button"
-                          title="Edit comment"
-                          onClick={() => {
-                            setEditingCommentId(c.id);
-                            setEditingCommentBody(c.body.replace(/<[^>]*>?/gm, ''));
-                          }}
-                          className="opacity-0 group-hover:opacity-100 transition-opacity rounded-md p-1 text-slate-400 hover:text-brand-600 dark:hover:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-950/40"
-                        >
-                          <Pencil className="w-3 h-3" />
-                        </button>
-                      )}
-                      {canDeleteThis && !isEditing && (
-                        <button
-                          type="button"
-                          title="Delete comment"
-                          onClick={() => {
-                            if (window.confirm('Delete this comment? This cannot be undone.')) {
-                              deleteComment.mutate(c.id);
-                            }
-                          }}
-                          disabled={deleteComment.isPending}
-                          className="opacity-0 group-hover:opacity-100 transition-opacity rounded-md p-1 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-30"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {isEditing ? (
-                    <div className="mt-2 space-y-2">
-                      <textarea
-                        value={editingCommentBody}
-                        onChange={(e) => setEditingCommentBody(e.target.value)}
-                        rows={3}
-                        className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-xs text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-brand-500 focus:outline-none"
-                      />
-                      <div className="flex items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditingCommentId(null)}
-                          className="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={updateComment.isPending || !editingCommentBody.trim()}
-                          onClick={async () => {
-                            await updateComment.mutateAsync({ commentId: c.id, body: editingCommentBody.trim() });
-                            setEditingCommentId(null);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-md border-2 border-blue-600 bg-white dark:bg-slate-900 px-3 py-1 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-50 shadow-neu-sm disabled:opacity-50"
-                        >
-                          {updateComment.isPending ? 'Saving…' : 'Save'}
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div
-                        className="prose dark:prose-invert prose-sm max-w-none text-slate-700 dark:text-slate-300"
-                        dangerouslySetInnerHTML={{ __html: c.body }}
-                      />
-                      <div className="mt-1 flex items-center gap-2 text-xs text-slate-400 dark:text-slate-500">
-                        <span>{new Date(c.created_at).toLocaleString()}</span>
-                        {c.updated_at && c.updated_at !== c.created_at && (
-                          <span className="text-[10px] text-slate-400 font-medium">(edited)</span>
-                        )}
-                      </div>
-                    </>
-                  )}
-                </div>
-              );
-            })}
-
-            {comments?.length === 0 && <p className="text-sm text-slate-400 dark:text-slate-500">No comments yet.</p>}
-          </div>
-          <form onSubmit={handleAddComment} className="mt-3 space-y-2">
-            <RichTextEditor
-              key={commentKey}
-              content={commentBody}
-              onChange={(html) => setCommentBody(html)}
-              placeholder="Add a comment… use @ to mention someone"
-              compact
-              members={(members as { id: string; full_name: string }[] | undefined) ?? []}
-            />
-
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={addComment.isPending || !commentBody || commentBody === '<p></p>'}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border-2 border-blue-600 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/50 shadow-neu-sm transition-all disabled:opacity-50"
-              >
-                <Send className="w-3.5 h-3.5 text-blue-600" />
-                Post
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-
-      {/* Collapsible Activity Panel */}
-      {activityOpen && (
-        <div className="neu-card">
-          <div className="mb-4 flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-slate-600 bg-white dark:bg-slate-900 text-slate-600 shadow-neu-sm">
-                <History className="h-4 w-4" />
-              </div>
-              <div>
-                <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Activity Log</h2>
-                <p className="text-[11px] text-slate-400 dark:text-slate-500">Audit trail &amp; change history</p>
-              </div>
-            </div>
-          </div>
-          <ul className="space-y-2 text-xs text-slate-500 dark:text-slate-400">
-            {activity?.map((a: any) => (
-              <li key={a.id} className="border-b border-slate-100 dark:border-slate-800 pb-2 last:border-0">
-                <span className="font-medium text-slate-700 dark:text-slate-300">{a.action}</span>
-                <span className="ml-2">{new Date(a.created_at).toLocaleString()}</span>
-              </li>
-            ))}
-            {activity?.length === 0 && <li className="text-slate-400">No activity yet.</li>}
-          </ul>
-        </div>
+        </div></Portal>
       )}
-
-      </div>{/* close grid */}
 
       {/* Request Archive / Delete Modal */}
       {requestModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md neu-card shadow-xl animate-pop-in">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                {requestActionType === 'archive' ? 'Request to Archive Task' : 'Request to Delete Task'}
+        <Portal><div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md p-5 animate-pop-in">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="flex items-center gap-2 text-base font-extrabold">
+                <span className={`tile ${requestActionType === 'delete' ? 'tile-coral' : requestActionType === 'archive' ? 'tile-amber' : 'tile-teal'} !w-8 !h-8 !rounded-xl`}>{requestActionType === 'delete' ? <Trash2 className="w-4 h-4" /> : requestActionType === 'archive' ? <Archive className="w-4 h-4" /> : <Phone className="w-4 h-4" />}</span>
+                {requestActionType === 'archive' ? 'Ask to archive' : requestActionType === 'convert_to_call' ? 'Ask to make it a call' : 'Ask to delete'}
               </h3>
               <button
                 type="button"
                 onClick={() => setRequestModalOpen(false)}
-                className="rounded-md p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
+                className="nav-icon-btn !w-8 !h-8"
+                aria-label="Close"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-              {requestActionType === 'archive'
-                ? 'Employees cannot directly archive tasks. This request will be routed to your manager for review.'
-                : 'Permanent deletion permanently removes the task from the database. This request requires manager approval.'}
+            <p className="text-xs mb-4" style={{ color: 'var(--ink-2)' }}>
+              {requestActionType === 'convert_to_call' ? 'Your manager decides. Once approved, you add what happened on the call.' : 'Your manager decides.'}
             </p>
             <form onSubmit={handleSubmitActionRequest} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Reason / Note (optional)
-                </label>
+                <label className="block text-xs font-bold mb-1">Note (optional)</label>
                 <textarea
                   rows={3}
                   value={requestReason}
                   onChange={(e) => setRequestReason(e.target.value)}
-                  placeholder="Explain why this task should be archived or deleted…"
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  placeholder={requestActionType === 'convert_to_call' ? 'What was the call about?' : 'Why?'}
+                  className="neu-input w-full text-sm"
                 />
               </div>
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              {requestActionType !== 'convert_to_call' && (
+                <div>
+                  <label className="block text-xs font-bold mb-1">Work already done</label>
+                  <div className="seg w-full">
+                    <button type="button" aria-pressed={requestKeepMarks} onClick={() => setRequestKeepMarks(true)} className="seg-btn flex-1">Keep its marks</button>
+                    <button type="button" aria-pressed={!requestKeepMarks} onClick={() => setRequestKeepMarks(false)} className="seg-btn flex-1">Remove its marks</button>
+                  </div>
+                </div>
+              )}
+              <div className="flex items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setRequestModalOpen(false)}
-                  className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  className="btn-neu"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={requestSubmitting}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-neu-sm transition-all disabled:opacity-50 border-2 ${
-                    requestActionType === 'archive'
-                      ? 'border-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/30'
-                      : 'border-red-600 hover:bg-red-50 dark:hover:bg-red-950/30'
-                  }`}
+                  className={requestActionType === 'delete' ? 'btn-danger disabled:opacity-50' : 'btn-primary disabled:opacity-50'}
                 >
-                  {requestSubmitting ? 'Submitting…' : `Submit ${requestActionType === 'archive' ? 'Archive' : 'Delete'} Request`}
+                  {requestSubmitting ? 'Sending…' : 'Send to my manager'}
                 </button>
               </div>
             </form>
           </div>
-        </div>
+        </div></Portal>
       )}
     </div>
   );

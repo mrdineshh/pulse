@@ -1,6 +1,8 @@
 import { Link, useLocation } from 'react-router-dom';
+import { useCurrentTask } from '../lib/utils/currentTask';
 import { useTask, useEmployeeTimesheetDetail, useUsers } from '../features/tasks/hooks';
-import { useReport } from '../features/reports/hooks';
+import { useReport, useReports } from '../features/reports/hooks';
+import { userSlug, reportIdFromRef } from '../lib/utils/refs';
 
 const STATIC_LABELS: Record<string, string> = {
   // Task views
@@ -10,13 +12,14 @@ const STATIC_LABELS: Record<string, string> = {
   kanban: 'Kanban',
   timeline: 'Timeline',
   // Timesheet
-  timesheet: 'Timesheets',
-  timesheets: 'Timesheets',
+  timesheet: 'Timesheet',
+  timesheets: 'Timesheet',
   employees: 'Employees',
   employee: 'Employee',
   // Team & people
   team: 'Team',
   scorecard: 'Scorecard',
+  calls: 'Customer Calls',
   leaderboard: 'Leaderboard',
   // Reports
   reports: 'Reports',
@@ -26,6 +29,11 @@ const STATIC_LABELS: Record<string, string> = {
   settings: 'Settings',
   notifications: 'Notifications',
   'bug-reports': 'Bug Reports',
+  'system-health': 'System Health',
+  issues: 'Issues',
+  assistant: 'Assistant',
+  checks: 'Self-checks',
+  performance: 'Performance',
   // Admin sections
   admin: 'Admin',
   departments: 'Departments',
@@ -33,8 +41,14 @@ const STATIC_LABELS: Record<string, string> = {
   users: 'Users',
   'custom-fields': 'Custom Fields',
   workflows: 'Workflows',
-  priorities: 'Priorities',
+  priorities: 'Priorities & Fields',
   sla: 'SLA Policies',
+  organization: 'Organisation Settings',
+  'access-log': 'Access History',
+  'org-tree': 'Org tree',
+  notify: 'Notify',
+  'archived-tasks': 'Archived Tasks',
+  holidays: 'Holidays',
   'holiday-calendars': 'Holiday Calendars',
   'on-hold-reasons': 'On-Hold Reasons',
   'scorecard-weights': 'Scorecard Weights',
@@ -43,6 +57,7 @@ const STATIC_LABELS: Record<string, string> = {
   'user-settings': 'Profile Settings',
 };
 
+const TASK_PAGES = new Set(['board', 'timeline', 'timesheet', 'subtasks']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -56,6 +71,7 @@ export function Breadcrumbs() {
   // 1. Task detail dynamic resolution
   const taskIdSegment = segments[0] === 'tasks' && segments[1] && UUID_RE.test(segments[1]) ? segments[1] : undefined;
   const { data: task } = useTask(taskIdSegment);
+  const openTask = useCurrentTask();
 
   // 2. Employee timesheet / detail dynamic resolution
   const employeeIndex = segments.findIndex((s) => s === 'employees' || s === 'employee');
@@ -70,7 +86,10 @@ export function Breadcrumbs() {
   const reportIdSegment = segments[0] === 'reports' && segments[1] && UUID_RE.test(segments[1]) ? segments[1] : undefined;
   const { data: report } = useReport(reportIdSegment);
 
-  const userList = (allUsers as Array<{ id?: string; fullName?: string; email?: string }>) || [];
+  const userList = ((allUsers as unknown) as Array<{ id: string; fullName?: string; full_name?: string; email?: string }>) || [];
+  // the list of saved reports is only needed for names on the reports pages (people without report access never ask for it)
+  const { data: allReports } = useReports(segments[0] === 'reports');
+  const reportList = ((allReports as unknown) as Array<{ id: string; name: string }>) || [];
   const employeeUser = employeeIdSegment ? userList.find((u) => u.id === employeeIdSegment) : undefined;
   const resolvedEmployeeName =
     employeeTimesheet?.[0]?.assignee_name ||
@@ -80,10 +99,18 @@ export function Breadcrumbs() {
 
   const crumbs: { label: string; to: string }[] = [{ label: 'Home', to: '/' }];
   let path = '';
+  const inTimesheet = segments[0] === 'tasks' && segments[1] === 'timesheet';
 
   for (let idx = 0; idx < segments.length; idx++) {
     const segment = segments[idx];
     path += `/${segment}`;
+
+    // The timesheet reads "Home / Timesheet / person": the first two parts of its address are not pages, so they get no link.
+    if (inTimesheet && idx < 2) continue;
+    if (inTimesheet && idx === 2) {
+      crumbs.push({ label: 'Timesheet', to: path });
+      continue;
+    }
 
     if (UUID_RE.test(segment)) {
       if (segment === taskIdSegment) {
@@ -116,18 +143,42 @@ export function Breadcrumbs() {
       continue;
     }
 
-    crumbs.push({ label: STATIC_LABELS[segment] ?? segment, to: path });
+    // a task (and its subtask) is shown by its real name; the address only holds the lower-case version
+    if (segments[0] === 'tasks' && (idx === 1 || idx === 2) && !TASK_PAGES.has(segment) && segments[1] !== 'timesheet') {
+      const real = segments.length >= 3 && idx === 1 ? openTask?.parentTitle : openTask?.title;
+      crumbs.push({ label: real ?? segment.replace(/-/g, ' ').replace(/^\w/, (c) => c.toUpperCase()), to: path });
+      continue;
+    }
+    // readable addresses: a person (after Scorecard or Employees) or a saved report (after Reports)
+    const before = segments[idx - 1];
+    if ((before === 'scorecard' || before === 'employees' || before === 'employee') && !STATIC_LABELS[segment]) {
+      const person = userList.find((u) => userSlug(u) === segment);
+      if (person) {
+        crumbs.push({ label: person.full_name || person.fullName || person.email || segment, to: path });
+        continue;
+      }
+    }
+    if (before === 'reports' && !STATIC_LABELS[segment]) {
+      const rid = reportIdFromRef(segment, reportList);
+      const rep = reportList.find((r) => r.id === rid);
+      if (rep) {
+        crumbs.push({ label: rep.name, to: path });
+        continue;
+      }
+    }
+
+    crumbs.push({ label: STATIC_LABELS[segment] ?? segment.replace(/-/g, ' ').replace(/^\w/, (c) => c.toUpperCase()), to: path });
   }
 
   return (
-    <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
+    <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[0.82rem]" style={{ color: 'var(--text-faint)' }}>
       {crumbs.map((crumb, i) => (
         <span key={crumb.to} className="flex items-center gap-1.5">
           {i > 0 && <span aria-hidden>/</span>}
           {i === crumbs.length - 1 ? (
-            <span className="font-medium text-slate-600 dark:text-slate-400">{crumb.label}</span>
+            <span className="font-bold" style={{ color: 'var(--text-primary)' }}>{crumb.label}</span>
           ) : (
-            <Link to={crumb.to} className="hover:text-slate-600 dark:hover:text-slate-400">
+            <Link to={crumb.to} className="font-medium hover:underline" style={{ color: 'var(--text-muted)' }}>
               {crumb.label}
             </Link>
           )}

@@ -1,29 +1,33 @@
-import { useMemo, useState, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
-import {
-  Users,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  Calendar,
-  ChevronUp,
-  ChevronDown,
-  ChevronsUpDown,
-  UserCircle2,
-  Filter,
-  BarChart3,
-  ChevronRight,
-} from 'lucide-react';
+import { StatTile } from '../../components/ui/StatTile';
+import { Avatar } from '../../components/ui/Avatar';
+import { Fragment, useMemo, useCallback, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { finishedInPeriod } from '../../lib/utils/finishedInPeriod';
+import { apiClient } from '../../lib/api-client/client';
+import { isTaskOverdue } from '../../lib/utils/overdue';
+import { FilterBar, SearchBox, QuickChips } from '../../components/ui/FilterBar';
+import { usePersistedParams, usePersistedState } from '../../lib/utils/usePersisted';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Users, Clock, CheckCircle2, AlertCircle, ChevronUp, ChevronDown, ChevronsUpDown, UserCircle2, ChevronRight, PhoneCall, ListChecks, ArrowUpRight, Lock } from 'lucide-react';
 import { useDepartments, useTimesheetRows } from '../../features/tasks/hooks';
+import { useCallsSummary } from '../../features/calls/hooks';
 import { EmptyState } from '../../components/EmptyState';
+import { FilterMenu, FilterField } from '../../components/ui/FilterMenu';
 import { NeuSelect } from '../../components/NeuSelect';
+import { useRoleScope, useAccessGrant } from '../../lib/permissions/useRoleScope';
 import { useSessionStore } from '../../lib/auth/session-store';
-import { usePermission } from '../../lib/permissions/usePermission';
+import { resolveActiveRoleName } from '../../lib/auth/roles';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { DATE_PRESETS, DATE_PRESET_LABEL, presetRange, type DatePreset } from '../../lib/utils/datePresets';
+import { SortBar } from '../../components/ui/SortBar';
+import { useUserPaths } from '../../features/tasks/useRefs';
+import { ContentLoader } from '../../components/ui/ContentLoader';
+import { FirstName } from '../../components/ui/FirstName';
+import type { TimesheetTeamPerson } from '@taskapp/api-client';
 
 /* ─── Types ─────────────────────────────────────────────────────────────── */
 
-type DatePreset = 'week' | 'month' | 'last30' | 'quarter' | 'all';
-type SortKey = 'name' | 'department' | 'total_tasks' | 'active_tasks' | 'done_tasks' | 'hours';
+type SortKey = 'name' | 'department' | 'total_tasks' | 'active_tasks' | 'done_tasks' | 'overdue_tasks' | 'calls' | 'hours';
 type SortDir = 'asc' | 'desc';
 
 interface EmployeeRow {
@@ -31,224 +35,261 @@ interface EmployeeRow {
   name: string;
   email: string;
   department_name: string;
+  /** Tasks the person has in this period: those still open plus those finished in it (never the cancelled ones). */
   total_tasks: number;
   active_tasks: number;
   done_tasks: number;
   overdue_tasks: number;
-  total_logged_minutes: number;
-  avg_minutes_per_task: number;
+  calls: number;
+  call_minutes: number;
 }
 
 /* ─── Helpers ────────────────────────────────────────────────────────────── */
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-function presetRange(preset: DatePreset): { from: string; to: string } | null {
-  if (preset === 'all') return null;
-  const now = new Date();
-  const to = now.toISOString().split('T')[0];
-  const from = new Date(
-    preset === 'week'
-      ? now.getTime() - 7 * DAY_MS
-      : preset === 'month' || preset === 'last30'
-        ? now.getTime() - 30 * DAY_MS
-        : now.getTime() - 90 * DAY_MS,
-  )
-    .toISOString()
-    .split('T')[0];
-  return { from, to };
-}
-
 function fmt(mins: number): string {
+  mins = Math.round(mins);
   if (mins <= 0) return '0h';
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   if (m === 0) return `${h}h`;
+  if (h === 0) return `${m}m`;
   return `${h}h ${m}m`;
 }
 
-function initialsOf(name: string | null | undefined): string {
-  if (!name) return '?';
-  return name
-    .split(' ')
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase()
-    .slice(0, 2);
-}
-
-function avatarColor(name: string): string {
-  const colors = [
-    'bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300',
-    'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300',
-    'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300',
-    'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300',
-    'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300',
-    'bg-cyan-100 dark:bg-cyan-900/40 text-cyan-700 dark:text-cyan-300',
-    'bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300',
-    'bg-pink-100 dark:bg-pink-900/40 text-pink-700 dark:text-pink-300',
-  ];
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) & 0xffffff;
-  return colors[Math.abs(hash) % colors.length];
-}
-
+const dayLabel = (key: string) => new Date(`${key}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+const monthName = (key: string) => {
+  const [y, m] = key.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'long' });
+};
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /* ─── Sub-components ─────────────────────────────────────────────────────── */
 
-function KpiCard({
-  icon,
-  label,
-  value,
-  sub,
-  color,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  sub?: string;
-  color: 'blue' | 'emerald' | 'violet' | 'amber' | 'red' | 'slate';
-}) {
-  const colorMap: Record<string, string> = {
-    blue: 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40',
-    emerald: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40',
-    violet: 'text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-950/40',
-    amber: 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40',
-    red: 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/40',
-    slate: 'text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800',
-  };
-  return (
-    <div className="neu-card p-4 sm:p-5 shadow-sm flex items-center gap-3.5 rounded-2xl">
-      <div className={`rounded-xl p-2.5 shrink-0 ${colorMap[color]}`}>{icon}</div>
-      <div className="min-w-0">
-        <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">{label}</p>
-        <p className="text-xl font-black text-slate-900 dark:text-slate-100 tabular-nums leading-tight">{value}</p>
-        {sub && <p className="text-[11px] text-slate-400 dark:text-slate-500">{sub}</p>}
-      </div>
-    </div>
-  );
-}
-
-function SortTh({
-  label,
-  sortKey,
-  current,
-  dir,
-  onSort,
-  className = '',
-}: {
-  label: string;
-  sortKey: SortKey;
-  current: SortKey;
-  dir: SortDir;
-  onSort: (k: SortKey) => void;
-  className?: string;
-}) {
+function SortTh({ label, sortKey, current, dir, onSort, className = '' }: { label: string; sortKey: SortKey; current: SortKey; dir: SortDir; onSort: (k: SortKey) => void; className?: string }) {
   const active = current === sortKey;
   return (
-    <th
-      onClick={() => onSort(sortKey)}
-      className={`py-3 px-3 text-left text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide cursor-pointer select-none hover:text-slate-700 dark:hover:text-slate-200 transition-colors whitespace-nowrap ${className}`}
-    >
+    <th onClick={() => onSort(sortKey)} className={`cursor-pointer select-none whitespace-nowrap transition-colors ${className}`} style={{ color: active ? 'var(--ink)' : undefined }}>
       <span className="inline-flex items-center gap-1">
         {label}
-        {active ? (
-          dir === 'asc' ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />
-        ) : (
-          <ChevronsUpDown className="w-3 h-3 opacity-40" />
-        )}
+        {active ? (dir === 'asc' ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />) : <ChevronsUpDown className="w-3 h-3 opacity-40" />}
       </span>
     </th>
   );
 }
 
+/** A figure shown big and bold: always a plain number, never a coloured pill. */
+function Figure({ value, bad }: { value: string | number; bad?: boolean }) {
+  return (
+    <span className="text-xl font-extrabold tabular-nums leading-none" style={{ color: bad ? 'var(--t-coral)' : 'var(--ink)' }}>
+      {value}
+    </span>
+  );
+}
+
+/** What opens under a person: the hours on tasks, on calls and both, and a few things worth knowing. */
+function PersonDetail({ person, onOpen }: { person: TimesheetTeamPerson | undefined; onOpen: () => void }) {
+  if (!person) return <p className="text-sm font-semibold" style={{ color: 'var(--ink-2)' }}>Working out the hours…</p>;
+  const longest = person.tasks[0];
+  const shortest = person.tasks.length > 1 ? person.tasks[person.tasks.length - 1] : null;
+  const elsewhere = person.tasks.filter((t) => t.marks_elsewhere && t.marks_month);
+  const nameOf = (t: TimesheetTeamPerson['tasks'][number]) => (t.parent_title ? `${t.title} (in ${t.parent_title})` : t.title);
+
+  const block = (icon: React.ReactNode, label: string, value: string, sub: string) => (
+    <div className="min-w-0">
+      <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide" style={{ color: 'var(--ink-2)' }}>
+        {icon}
+        {label}
+      </p>
+      <p className="mt-1.5 text-2xl font-extrabold tabular-nums leading-none" style={{ color: 'var(--ink)' }}>{value}</p>
+      <p className="mt-1.5 text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>{sub}</p>
+    </div>
+  );
+  const insight = (label: string, title: string, value: string, sub?: string) => (
+    <li className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 text-sm">
+      <span className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color: 'var(--ink-2)' }}>{label}</span>
+      <span className="min-w-0 break-words font-bold" style={{ color: 'var(--ink)' }}>{title}</span>
+      <span className="whitespace-nowrap">
+        <span className="font-extrabold tabular-nums" style={{ color: 'var(--ink)' }}>{value}</span>
+        {sub && <span className="ml-2 text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>{sub}</span>}
+      </span>
+    </li>
+  );
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,27rem)_minmax(0,1fr)]">
+      <div className="grid grid-cols-3 gap-4 rounded-2xl p-4" style={{ background: 'var(--surface)', border: '1px solid var(--line)' }}>
+        {block(<ListChecks className="h-3.5 w-3.5" />, 'On tasks', fmt(person.task_minutes), `${plural(person.tasks.length, 'task', 'tasks')} · ${plural(person.days_worked, 'day', 'days')}`)}
+        {block(<PhoneCall className="h-3.5 w-3.5" />, 'On calls', fmt(person.call_minutes), plural(person.calls, 'call', 'calls'))}
+        {block(<Clock className="h-3.5 w-3.5" />, 'Together', fmt(person.total_minutes), 'tasks + calls')}
+      </div>
+      <div className="min-w-0 flex flex-col justify-center gap-2.5">
+        <ul className="space-y-2 max-w-3xl">
+          {longest ? insight('Longest', nameOf(longest), fmt(longest.minutes), plural(longest.days, 'day', 'days')) : null}
+          {shortest ? insight('Shortest', nameOf(shortest), fmt(shortest.minutes), plural(shortest.days, 'day', 'days')) : null}
+          {person.busiest_day ? insight('Busiest day', dayLabel(person.busiest_day.date), fmt(person.busiest_day.minutes)) : null}
+          {!longest && person.calls > 0 ? <li className="text-sm font-semibold" style={{ color: 'var(--ink-2)' }}>Only calls in this period, no hours on tasks.</li> : null}
+          {!longest && person.calls === 0 ? <li className="text-sm font-semibold" style={{ color: 'var(--ink-2)' }}>No hours on tasks or calls in this period.</li> : null}
+        </ul>
+        {elsewhere.length > 0 && (
+          <p className="text-xs font-semibold leading-snug" style={{ color: 'var(--ink-2)' }}>
+            {elsewhere.length === 1
+              ? `"${elsewhere[0].title}" ends in ${monthName(elsewhere[0].marks_month!)}, so its marks count in ${monthName(elsewhere[0].marks_month!)}`
+              : `${elsewhere.length} of these tasks end in another month, so their marks count in that month`}
+            : the hours show here, the score for this period does not move.
+          </p>
+        )}
+        <button type="button" onClick={onOpen} className="self-start inline-flex items-center gap-1 text-xs font-extrabold hover:underline" style={{ color: 'var(--brand)' }}>
+          Open the full timesheet <ArrowUpRight className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /* ─── Main Component ─────────────────────────────────────────────────────── */
+
+const TIMESHEET_ALLOWED_ROLES = new Set(['Manager', 'Head', 'Management', 'Viewer', 'Admin']);
 
 export function EmployeeTimesheetPage() {
   const navigate = useNavigate();
-  const currentUser = useSessionStore((s) => s.currentUser);
-  const canDelete = usePermission('task.delete');
-  const canManageUsers = usePermission('user.manage');
-  const isManagerOrAdmin =
-    canDelete || canManageUsers || currentUser?.roles?.some((r: any) => r.name === 'Admin' || r.name === 'Manager');
+  const bootstrapped = useSessionStore((s) => s.bootstrapped);
+  const currentUserForRole = useSessionStore((s) => s.currentUser);
+  const activeRoleName = resolveActiveRoleName(currentUserForRole);
+  const hasGrant = !!currentUserForRole?.access_grants?.timesheet;
+  const canAccessTimesheet = (!!activeRoleName && TIMESHEET_ALLOWED_ROLES.has(activeRoleName)) || hasGrant;
+
+  // Page-level guard: only managers, heads and admins may view the timesheet. It lives in this thin wrapper (not in the
+  // page below) so the page's hooks are never skipped when the sign-in finishes loading.
+  if (bootstrapped && !canAccessTimesheet) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 animate-fade-in">
+        <div className="w-16 h-16 rounded-2xl bg-red-100 dark:bg-red-950/40 flex items-center justify-center">
+          <Lock className="w-8 h-8 text-red-500" />
+        </div>
+        <div className="text-center">
+          <h2 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>Access Restricted</h2>
+          <p className="text-sm mt-1" style={{ color: 'var(--text-muted)' }}>
+            The Timesheet is only available to managers and above.
+          </p>
+        </div>
+        <button onClick={() => navigate('/')} className="btn-primary !px-5 !py-2">
+          Back to My Tasks
+        </button>
+      </div>
+    );
+  }
+
+  return <EmployeeTimesheetBody />;
+}
+
+function EmployeeTimesheetBody() {
+  const navigate = useNavigate();
+  const paths = useUserPaths();
+  const {
+    currentUser,
+    canViewAllTasks: isManagerRole,
+    hasOrgWideAccess: orgWideRole,
+    canSwitchDepartment: canSwitchRole,
+    effectiveDeptId: roleDeptId,
+    ownDeptIds,
+  } = useRoleScope();
+  // An access grant (given by an admin) can add a team or some people on top of the person's role.
+  const grant = useAccessGrant('timesheet');
+  const isManagerOrAdmin = isManagerRole || grant.has;
+  const hasOrgWideAccess = orgWideRole || grant.org;
+  const grantDeptIds = grant.departmentIds;
+  const allowedDeptIds = hasOrgWideAccess ? null : [...new Set([...ownDeptIds, ...grantDeptIds])];
+  const canSwitchDepartment = canSwitchRole || grant.org || (!!allowedDeptIds && allowedDeptIds.length > 1);
+  const effectiveDeptId = (picked: string | undefined) => {
+    if (grant.has && !isManagerRole) return picked && (!allowedDeptIds || allowedDeptIds.includes(picked)) ? picked : undefined;
+    if (grant.org) return picked || undefined;
+    if (isManagerRole && grantDeptIds.length) return picked && allowedDeptIds?.includes(picked) ? picked : roleDeptId(picked && ownDeptIds.includes(picked) ? picked : undefined);
+    return roleDeptId(picked);
+  };
 
   const { data: departments } = useDepartments();
-  const [departmentId, setDepartmentId] = useState('');
-  const [datePreset, setDatePreset] = useState<DatePreset>('month');
-  const [sortKey, setSortKey] = useState<SortKey>('hours');
-  const [sortDir, setSortDir] = useState<SortDir>('desc');
-  const [search, setSearch] = useState('');
+  const [selectedDeptId, setSelectedDeptId] = usePersistedState('timesheet.selectedDeptId', '');
+  const departmentId = effectiveDeptId(selectedDeptId || undefined) ?? '';
+  const [searchParams, setSearchParams] = useSearchParams();
+  usePersistedParams('timesheet');
+  const urlPeriod = searchParams.get('period');
+  const datePreset: DatePreset = (DATE_PRESETS as string[]).includes(urlPeriod ?? '') ? (urlPeriod as DatePreset) : 'month';
+  // the chosen period is kept in the address, so the person's page opens on the same period
+  const setDatePreset = (p: DatePreset) => setSearchParams((cur) => { const n = new URLSearchParams(cur); n.set('period', p); return n; }, { replace: true });
+  const [sortKey, setSortKey] = usePersistedState<SortKey>('timesheet.sortKey', 'hours');
+  const [sortDir, setSortDir] = usePersistedState<SortDir>('timesheet.sortDir', 'desc');
+  const [search, setSearch] = usePersistedState('timesheet.search', '');
+  const [openIds, setOpenIds] = useState<Set<string>>(new Set());
+  const toggleOpen = (id: string) => setOpenIds((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   const tsRange = presetRange(datePreset);
-  const { data: timesheetData, isLoading } = useTimesheetRows({
-    department_id: departmentId || undefined,
-    from: tsRange?.from,
-    to: tsRange?.to,
-  });
+  const { data: timesheetData, isLoading } = useTimesheetRows({ department_id: departmentId || undefined, from: tsRange?.from, to: tsRange?.to });
 
-  const deptName = departments?.find((d: any) => d.id === departmentId)?.name ?? '';
+  // customer calls for the same period and people
+  const { data: callsData } = useCallsSummary({ department_id: departmentId || undefined, from: tsRange?.from, to: tsRange?.to });
 
-  // Group task rows by employee
+  // Group task rows by employee. A person's tasks in the period are the ones still open plus the ones finished in it, so the counts always
+  // add up (Tasks = Active + Completed); cancelled tasks are not counted at all.
   const employeeRows = useMemo((): EmployeeRow[] => {
-    if (!timesheetData) return [];
+    if (!timesheetData && !callsData) return [];
 
-    const now = Date.now();
     const map = new Map<string, EmployeeRow>();
+    const blank = (id: string, name: string, email: string, dept: string): EmployeeRow => ({ assignee_id: id, name, email, department_name: dept, total_tasks: 0, active_tasks: 0, done_tasks: 0, overdue_tasks: 0, calls: 0, call_minutes: 0 });
 
-    for (const row of timesheetData) {
+    for (const row of timesheetData ?? []) {
       const key = row.assignee_id ?? '__unassigned__';
       const name = row.assignee_name ?? row.assignee_email ?? 'Unassigned';
-
-      if (!map.has(key)) {
-        map.set(key, {
-          assignee_id: key,
-          name,
-          email: row.assignee_email ?? '',
-          department_name: row.department_name ?? '',
-          total_tasks: 0,
-          active_tasks: 0,
-          done_tasks: 0,
-          overdue_tasks: 0,
-          total_logged_minutes: 0,
-          avg_minutes_per_task: 0,
-        });
-      }
-
+      if (!map.has(key)) map.set(key, blank(key, name, row.assignee_email ?? '', row.department_name ?? ''));
       const emp = map.get(key)!;
+
+      const category = row.status?.category;
+      if (category === 'cancelled') continue;
+      if (category === 'done') {
+        if (finishedInPeriod(row as never, tsRange)) {
+          emp.done_tasks += 1;
+          emp.total_tasks += 1;
+        }
+        continue;
+      }
+      emp.active_tasks += 1;
       emp.total_tasks += 1;
-      emp.total_logged_minutes += row.total_logged_minutes;
-
-      const isDone = row.status?.category === 'done';
-      const isCancelled = row.status?.category === 'cancelled';
-      const isOverdue = !isDone && row.due_date && new Date(row.due_date).getTime() < now;
-
-      if (isDone) emp.done_tasks += 1;
-      else if (!isCancelled) emp.active_tasks += 1;
-      if (isOverdue) emp.overdue_tasks += 1;
+      if (row.due_date && isTaskOverdue(row as never)) emp.overdue_tasks += 1;
     }
 
-    // Compute avg after grouping
-    for (const emp of map.values()) {
-      emp.avg_minutes_per_task = emp.total_tasks > 0 ? emp.total_logged_minutes / emp.total_tasks : 0;
+    // calls: add them to the person's row, and list people who only took calls in this period
+    for (const c of callsData?.by_person ?? []) {
+      const emp = map.get(c.owner_id) ?? blank(c.owner_id, c.owner_name, c.owner_email, c.department_name);
+      emp.calls = c.calls;
+      emp.call_minutes = c.minutes;
+      map.set(c.owner_id, emp);
     }
 
     // Non-privileged users see only their own row
     if (!isManagerOrAdmin) {
-      const myKey = currentUser?.id ?? '__unassigned__';
-      const myRow = map.get(myKey);
+      const myRow = map.get(currentUser?.id ?? '__unassigned__');
       return myRow ? [myRow] : [];
     }
 
     return Array.from(map.values());
-  }, [timesheetData, isManagerOrAdmin, currentUser?.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timesheetData, callsData, isManagerOrAdmin, currentUser?.id, tsRange?.from, tsRange?.to]);
+
+  // hours on tasks and calls, days worked and the hours a day: worked out from the same figures as each person's own timesheet
+  const peopleIds = useMemo(() => employeeRows.map((r) => r.assignee_id).filter((id) => id !== '__unassigned__').sort(), [employeeRows]);
+  const { data: team, isFetching: teamLoading } = useQuery({
+    queryKey: ['timesheet-team', peopleIds, tsRange?.from, tsRange?.to],
+    queryFn: () => apiClient.timesheet.team(peopleIds, tsRange?.from, tsRange?.to),
+    enabled: peopleIds.length > 0,
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
+  });
+  const teamOf = useMemo(() => new Map((team?.people ?? []).map((p) => [p.user_id, p])), [team]);
 
   // Filter by search
   const filteredRows = useMemo(() => {
     if (!search.trim()) return employeeRows;
     const q = search.toLowerCase();
-    return employeeRows.filter(
-      (r) => r.name.toLowerCase().includes(q) || r.department_name.toLowerCase().includes(q),
-    );
+    return employeeRows.filter((r) => r.name.toLowerCase().includes(q) || r.department_name.toLowerCase().includes(q));
   }, [employeeRows, search]);
 
   // Sort
@@ -257,333 +298,233 @@ export function EmployeeTimesheetPage() {
       if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
       else {
         setSortKey(key);
-        setSortDir('desc');
+        setSortDir(key === 'name' || key === 'department' ? 'asc' : 'desc');
       }
     },
-    [sortKey],
+    [sortKey, setSortDir, setSortKey],
   );
 
   const sortedRows = useMemo(() => {
+    const perDay = (id: string) => teamOf.get(id)?.per_day_minutes ?? 0;
     return [...filteredRows].sort((a, b) => {
-      let av: unknown, bv: unknown;
+      let av: string | number;
+      let bv: string | number;
       if (sortKey === 'name') { av = a.name; bv = b.name; }
       else if (sortKey === 'department') { av = a.department_name; bv = b.department_name; }
       else if (sortKey === 'total_tasks') { av = a.total_tasks; bv = b.total_tasks; }
       else if (sortKey === 'active_tasks') { av = a.active_tasks; bv = b.active_tasks; }
       else if (sortKey === 'done_tasks') { av = a.done_tasks; bv = b.done_tasks; }
-      else { av = a.total_logged_minutes; bv = b.total_logged_minutes; }
-      const cmp = String(av).localeCompare(String(bv), undefined, { numeric: true });
+      else if (sortKey === 'overdue_tasks') { av = a.overdue_tasks; bv = b.overdue_tasks; }
+      else if (sortKey === 'calls') { av = a.calls; bv = b.calls; }
+      else { av = perDay(a.assignee_id); bv = perDay(b.assignee_id); }
+      const cmp = typeof av === 'number' && typeof bv === 'number' ? av - bv : String(av).localeCompare(String(bv));
       return sortDir === 'asc' ? cmp : -cmp;
     });
-  }, [filteredRows, sortKey, sortDir]);
+  }, [filteredRows, sortKey, sortDir, teamOf]);
 
   // KPI stats
   const kpi = useMemo(() => {
-    const totalEmployees = employeeRows.length;
-    const totalMins = employeeRows.reduce((s, r) => s + r.total_logged_minutes, 0);
-    const totalHours = totalMins / 60;
-    const avgHoursPerEmployee = totalEmployees > 0 ? totalHours / totalEmployees : 0;
-    const overdueCount = employeeRows.filter((r) => r.overdue_tasks > 0).length;
-    const totalDone = employeeRows.reduce((s, r) => s + r.done_tasks, 0);
-    const totalActive = employeeRows.reduce((s, r) => s + r.active_tasks, 0);
-    return { totalEmployees, totalHours, avgHoursPerEmployee, overdueCount, totalDone, totalActive };
-  }, [employeeRows]);
+    const ids = new Set(employeeRows.map((r) => r.assignee_id));
+    const totalMins = (team?.people ?? []).filter((p) => ids.has(p.user_id)).reduce((s, p) => s + p.total_minutes, 0);
+    return {
+      totalEmployees: employeeRows.length,
+      totalMins,
+      overdueCount: employeeRows.filter((r) => r.overdue_tasks > 0).length,
+      totalDone: employeeRows.reduce((s, r) => s + r.done_tasks, 0),
+      totalActive: employeeRows.reduce((s, r) => s + r.active_tasks, 0),
+    };
+  }, [employeeRows, team]);
 
-  const maxMinutes = useMemo(
-    () => Math.max(...sortedRows.map((r) => r.total_logged_minutes), 1),
-    [sortedRows],
-  );
+  const columns = isManagerOrAdmin ? 9 : 8;
+  const numTh = 'text-center !px-8 w-[1%]';
+  const numTd = 'text-center !px-8';
+  const openPerson = (id: string) => navigate(`${paths.timesheetOf(id)}?period=${datePreset === 'all' ? 'quarter' : datePreset}${departmentId ? `&dept=${departmentId}` : ''}`);
+  const averageOfDays = (() => {
+    const v = sortedRows.map((r) => teamOf.get(r.assignee_id)?.per_day_minutes ?? 0).filter((m) => m > 0);
+    return v.length ? v.reduce((x, y) => x + y, 0) / v.length : 0;
+  })();
 
   return (
     <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl flex items-center gap-2">
-            <Users className="w-5 h-5 text-brand-600 dark:text-brand-400" />
-            Employee Timesheet
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Hours logged and task activity per team member · Downloadable CSV
-          </p>
-        </div>
-        {isManagerOrAdmin && (
-          <NeuSelect
-            value={departmentId}
-            onChange={setDepartmentId}
-            options={[
-              { value: '', label: 'All Departments' },
-              ...(departments ?? []).map((d: any) => ({ value: d.id, label: d.name })),
-            ]}
-            placeholder="All Departments"
-            compact
-            style={{ minWidth: '160px' }}
-          />
-        )}
-      </div>
+      <PageHeader icon={<Users className="w-5 h-5" />} title="Timesheet" />
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-        <KpiCard
-          icon={<Users className="w-4 h-4" />}
-          label="Team Members"
-          value={String(kpi.totalEmployees)}
-          color="blue"
-        />
-        <KpiCard
-          icon={<CheckCircle2 className="w-4 h-4" />}
-          label="Tasks Completed"
-          value={String(kpi.totalDone)}
-          sub={`${kpi.totalActive} still active`}
-          color="emerald"
-        />
-        <KpiCard
-          icon={<AlertCircle className="w-4 h-4" />}
-          label="Members with Overdue"
-          value={String(kpi.overdueCount)}
-          color={kpi.overdueCount > 0 ? 'red' : 'slate'}
-        />
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+        <StatTile icon={<Users className="w-4 h-4" />} label="Team members" value={String(kpi.totalEmployees)} color="blue" />
+        <StatTile icon={<Clock className="w-4 h-4" />} label="Hours worked" value={team ? fmt(kpi.totalMins) : '…'} sub="tasks + calls" color="violet" />
+        <StatTile icon={<CheckCircle2 className="w-4 h-4" />} label="Tasks completed" value={String(kpi.totalDone)} sub={`${kpi.totalActive} still active`} color="emerald" />
+        <StatTile icon={<AlertCircle className="w-4 h-4" />} label="Members with overdue" value={String(kpi.overdueCount)} color={kpi.overdueCount > 0 ? 'red' : 'slate'} />
       </div>
 
       {/* Filters & Actions */}
-      <div className="flex flex-wrap items-center gap-3 neu-card px-5 py-3.5 shadow-sm rounded-2xl">
-        <div className="flex items-center gap-2">
-          <Calendar className="w-4 h-4 text-slate-500" />
-          <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">Period:</span>
-        </div>
-        {(['week', 'month', 'last30', 'quarter', 'all'] as DatePreset[]).map((p) => (
-          <button
-            key={p}
-            onClick={() => setDatePreset(p)}
-            className={`rounded-full px-3 py-1 text-xs font-semibold transition-all ${
-              datePreset === p
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-blue-600 shadow-2xs'
-                : 'bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-400'
-            }`}
-          >
-            {p === 'week'
-              ? 'This Week'
-              : p === 'month'
-                ? 'This Month'
-                : p === 'last30'
-                  ? 'Last 30 Days'
-                  : p === 'quarter'
-                    ? 'Last 3 Months'
-                    : 'All Time'}
-          </button>
-        ))}
+      <FilterBar>
+        {isManagerOrAdmin && <SearchBox value={search} onChange={setSearch} placeholder="Search employee…" />}
+        <QuickChips
+          label="Period"
+          allowOff={false}
+          options={DATE_PRESETS.map((p) => ({ key: p, label: DATE_PRESET_LABEL[p] }))}
+          value={datePreset}
+          onChange={(k) => k && setDatePreset(k as DatePreset)}
+        />
+        <span className="flex-1" />
+        <FilterMenu
+          activeCount={(datePreset !== 'month' ? 1 : 0) + (canSwitchDepartment && departmentId ? 1 : 0) + (isManagerOrAdmin && search ? 1 : 0)}
+          onReset={() => { setDatePreset('month'); setSelectedDeptId(''); setSearch(''); }}
+          sort={{ key: sortKey, dir: sortDir, toggle: (k: string) => handleSort(k as SortKey) }}
+          sortOptions={[{ key: 'name', label: 'Employee' }, ...(canSwitchDepartment ? [{ key: 'department', label: 'Department' }] : []), { key: 'total_tasks', label: 'Tasks' }, { key: 'active_tasks', label: 'Active' }, { key: 'done_tasks', label: 'Completed' }, { key: 'overdue_tasks', label: 'Overdue' }, { key: 'hours', label: 'Hours a day' }, { key: 'calls', label: 'Calls' }]}
+          align="right"
+        >
+          <FilterField label="Period">
+            <div className="flex flex-wrap gap-1.5">
+              {DATE_PRESETS.map((p) => (
+                <button key={p} type="button" onClick={() => setDatePreset(p)} className={`pill !py-1 !px-3 !text-xs ${datePreset === p ? 'active' : ''}`}>
+                  {DATE_PRESET_LABEL[p]}
+                </button>
+              ))}
+            </div>
+          </FilterField>
+          {canSwitchDepartment ? (
+            <FilterField label="Department">
+              <NeuSelect
+                value={departmentId}
+                onChange={setSelectedDeptId}
+                options={[{ value: '', label: 'All Departments' }, ...(departments ?? []).filter((d: any) => !allowedDeptIds || allowedDeptIds.includes(d.id)).map((d: any) => ({ value: d.id, label: d.name }))]}
+                placeholder="All Departments"
+                style={{ width: '100%' }}
+              />
+            </FilterField>
+          ) : null}
+        </FilterMenu>
+      </FilterBar>
 
-        {isManagerOrAdmin && (
-          <div className="flex items-center gap-2 ml-auto">
-            <Filter className="w-3.5 h-3.5 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Search employee…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500 w-44"
-            />
-          </div>
-        )}
-      </div>
+      <SortBar
+        sortKey={sortKey}
+        sortDir={sortDir}
+        onSort={(k, first) => { if (k === sortKey) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc')); else { setSortKey(k); setSortDir(first ?? 'asc'); } }}
+        options={[
+          { key: 'name', label: 'Name' },
+          ...(canSwitchDepartment ? [{ key: 'department' as SortKey, label: 'Department' }] : []),
+          { key: 'total_tasks', label: 'Tasks', firstDir: 'desc' as SortDir },
+          { key: 'active_tasks', label: 'Active', firstDir: 'desc' as SortDir },
+          { key: 'done_tasks', label: 'Completed', firstDir: 'desc' as SortDir },
+          { key: 'overdue_tasks', label: 'Overdue', firstDir: 'desc' as SortDir },
+          { key: 'hours', label: 'Hours a day', firstDir: 'desc' as SortDir },
+          { key: 'calls', label: 'Calls', firstDir: 'desc' as SortDir },
+        ]}
+      />
 
       {/* Table */}
       {isLoading ? (
-        <div className="flex h-48 items-center justify-center neu-card p-8 rounded-2xl">
-          <div className="text-center space-y-2">
-            <div className="w-8 h-8 rounded-full border-2 border-brand-500 border-t-transparent animate-spin mx-auto" />
-            <p className="text-sm text-slate-400 dark:text-slate-500 animate-pulse">Loading employee timesheet…</p>
-          </div>
-        </div>
+        <ContentLoader />
       ) : sortedRows.length === 0 ? (
         <div className="neu-card p-8 shadow-sm rounded-2xl">
           <EmptyState
-            icon={<UserCircle2 className="w-8 h-8 text-slate-400 dark:text-slate-500" />}
+            icon={<UserCircle2 className="w-8 h-8 text-[color:var(--ink-3)]" />}
             title="No Employee Data"
-            subtitle={
-              search
-                ? `No employees found matching "${search}". Try a different name.`
-                : 'No task data found for the selected filters. Try a broader date range or department.'
-            }
+            subtitle={search ? `No employees found matching "${search}". Try a different name.` : 'No task data found for the selected filters. Try a broader date range or department.'}
           />
         </div>
       ) : (
-        <div className="neu-card !p-0 overflow-hidden shadow-md rounded-2xl">
+        <div className="neu-card !p-0 overflow-hidden min-w-0">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="neu-table ts-table">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60">
-                  <SortTh
-                    label="Employee"
-                    sortKey="name"
-                    current={sortKey}
-                    dir={sortDir}
-                    onSort={handleSort}
-                    className="pl-5 w-64"
-                  />
-                  {isManagerOrAdmin && (
-                    <SortTh
-                      label="Department"
-                      sortKey="department"
-                      current={sortKey}
-                      dir={sortDir}
-                      onSort={handleSort}
-                    />
-                  )}
-                  <SortTh label="Total Tasks" sortKey="total_tasks" current={sortKey} dir={sortDir} onSort={handleSort} />
-                  <SortTh label="Active" sortKey="active_tasks" current={sortKey} dir={sortDir} onSort={handleSort} />
-                  <SortTh label="Completed" sortKey="done_tasks" current={sortKey} dir={sortDir} onSort={handleSort} />
-                  <th className="py-3 px-3 text-left text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide whitespace-nowrap">
-                    Overdue
-                  </th>
-                  <SortTh
-                    label="Hours Logged"
-                    sortKey="hours"
-                    current={sortKey}
-                    dir={sortDir}
-                    onSort={handleSort}
-                    className="pr-5 text-right w-52"
-                  />
+                <tr className="border-b border-[color:var(--line)]">
+                  <th className="w-10" aria-hidden />
+                  <SortTh label="Employee" sortKey="name" current={sortKey} dir={sortDir} onSort={handleSort} />
+                  {isManagerOrAdmin && <SortTh label="Department" sortKey="department" current={sortKey} dir={sortDir} onSort={handleSort} />}
+                  <SortTh label="Tasks" sortKey="total_tasks" current={sortKey} dir={sortDir} onSort={handleSort} className={numTh} />
+                  <SortTh label="Active" sortKey="active_tasks" current={sortKey} dir={sortDir} onSort={handleSort} className={numTh} />
+                  <SortTh label="Completed" sortKey="done_tasks" current={sortKey} dir={sortDir} onSort={handleSort} className={numTh} />
+                  <SortTh label="Overdue" sortKey="overdue_tasks" current={sortKey} dir={sortDir} onSort={handleSort} className={numTh} />
+                  <SortTh label="Hours a day" sortKey="hours" current={sortKey} dir={sortDir} onSort={handleSort} className={numTh} />
+                  <SortTh label="Calls" sortKey="calls" current={sortKey} dir={sortDir} onSort={handleSort} className={`${numTh} !pr-6`} />
                 </tr>
               </thead>
-              <tbody className="">
+              <tbody>
                 {sortedRows.map((emp) => {
-                  const barPct = maxMinutes > 0 ? Math.min(100, (emp.total_logged_minutes / maxMinutes) * 100) : 0;
-                  const hasOverdue = emp.overdue_tasks > 0;
-
+                  const open = openIds.has(emp.assignee_id);
+                  const person = teamOf.get(emp.assignee_id);
+                  const perDay = person?.per_day_minutes ?? 0;
                   return (
-                    <tr
-                      key={emp.assignee_id}
-                      onClick={() => navigate(`/tasks/timesheet/employees/${emp.assignee_id}${departmentId ? `?dept=${departmentId}` : ''}`)}
-                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors cursor-pointer group"
-                    >
-                      {/* Employee */}
-                      <td className="pl-5 pr-3 py-3.5">
-                        <div className="flex items-center gap-3">
-                          <span
-                            className={`inline-flex items-center justify-center w-8 h-8 rounded-full text-[11px] font-bold shrink-0 ${avatarColor(emp.name)}`}
-                          >
-                            {initialsOf(emp.name)}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="font-semibold leading-snug break-words" style={{ color: "var(--text-primary)" }}>
-                              {emp.name}
-                            </p>
-                            {emp.email && (
-                              <p className="text-[11px] leading-snug break-words" style={{ color: "var(--text-faint)" }}>{emp.email}</p>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Department */}
-                      {isManagerOrAdmin && (
-                        <td className="px-3 py-3.5 text-xs text-slate-500 dark:text-slate-400 break-words leading-snug">
-                          {emp.department_name || '—'}
+                    <Fragment key={emp.assignee_id}>
+                      <tr onClick={() => toggleOpen(emp.assignee_id)} className="cursor-pointer" aria-expanded={open}>
+                        <td className="!pl-4 !pr-0 w-10">
+                          <ChevronRight className={`h-4 w-4 transition-transform ${open ? 'rotate-90' : ''}`} style={{ color: open ? 'var(--brand)' : 'var(--ink-3)' }} />
                         </td>
-                      )}
 
-                      {/* Total Tasks */}
-                      <td className="px-3 py-3.5">
-                        <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold">
-                          {emp.total_tasks}
-                        </span>
-                      </td>
+                        <td>
+                          <div className="flex items-center gap-3">
+                            <Avatar name={emp.name} userId={emp.assignee_id} size={34} />
+                            <div className="min-w-0">
+                              <button type="button" onClick={(e) => { e.stopPropagation(); openPerson(emp.assignee_id); }} className="block text-left font-extrabold leading-snug break-words hover:underline" style={{ color: 'var(--ink)' }}>
+                                <FirstName name={emp.name} />
+                              </button>
+                              {emp.email && <p className="text-[11px] leading-snug break-words" style={{ color: 'var(--ink-3)' }}>{emp.email}</p>}
+                            </div>
+                          </div>
+                        </td>
 
-                      {/* Active Tasks */}
-                      <td className="px-3 py-3.5">
-                        {emp.active_tasks > 0 ? (
-                          <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-blue-600 shadow-2xs">
-                            <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
-                            {emp.active_tasks}
-                          </span>
-                        ) : (
-                          <span className="text-slate-300 dark:text-slate-600 text-xs">—</span>
-                        )}
-                      </td>
+                        {isManagerOrAdmin && <td className="text-sm font-semibold break-words leading-snug" style={{ color: 'var(--ink-2)' }}>{emp.department_name || '—'}</td>}
 
-                      {/* Completed */}
-                      <td className="px-3 py-3.5">
-                        {emp.done_tasks > 0 ? (
-                          <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-emerald-600 shadow-2xs">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                            {emp.done_tasks}
-                          </span>
-                        ) : (
-                          <span className="text-slate-300 dark:text-slate-600 text-xs">—</span>
-                        )}
-                      </td>
+                        <td className={numTd}><Figure value={emp.total_tasks} /></td>
+                        <td className={numTd}><Figure value={emp.active_tasks} /></td>
+                        <td className={numTd}><Figure value={emp.done_tasks} /></td>
+                        <td className={numTd}><Figure value={emp.overdue_tasks} bad={emp.overdue_tasks > 0} /></td>
 
-                      {/* Overdue */}
-                      <td className="px-3 py-3.5">
-                        {hasOverdue ? (
-                          <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-red-600 shadow-2xs">
-                            <AlertCircle className="w-3 h-3 text-red-600" />
-                            {emp.overdue_tasks}
-                          </span>
-                        ) : (
-                          <span className="text-slate-300 dark:text-slate-600 text-xs">—</span>
-                        )}
-                      </td>
-
-                      {/* Hours with mini bar */}
-                      <td className="pl-3 pr-5 py-3.5">
-                        <div className="flex flex-col items-end gap-1">
-                          <span
-                            className={`font-black tabular-nums text-sm ${
-                              emp.total_logged_minutes === 0
-                                ? 'text-slate-300 dark:text-slate-600'
-                                : emp.total_logged_minutes >= 480
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : 'text-slate-700 dark:text-slate-300'
-                            }`}
-                          >
-                            {emp.total_logged_minutes === 0 ? (
-                              <span className="font-normal text-xs text-slate-400 dark:text-slate-600">
-                                No time logged
-                              </span>
-                            ) : (
-                              <span className="flex items-center gap-1">
-                                <Clock className="w-3 h-3 opacity-70" />
-                                {fmt(emp.total_logged_minutes)}
-                              </span>
-                            )}
-                          </span>
-                          {emp.total_logged_minutes > 0 && (
+                        {/* Hours a day, on average over the days worked */}
+                        <td className={`${numTd} whitespace-nowrap`}>
+                          {person ? (
                             <>
-                              <div className="w-24 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                                <div
-                                  className="h-full rounded-full bg-brand-500 dark:bg-brand-400 transition-all"
-                                  style={{ width: `${barPct}%` }}
-                                />
-                              </div>
-                              <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                                avg {fmt(Math.round(emp.avg_minutes_per_task))}/task
-                              </span>
+                              <Figure value={fmt(perDay)} />
+                              {perDay > 0 && <span className="block mt-1 text-[11px] font-semibold" style={{ color: 'var(--ink-2)' }}>over {plural(person.per_day_days, 'day', 'days')}</span>}
                             </>
+                          ) : teamLoading ? (
+                            <span className="text-sm font-semibold" style={{ color: 'var(--ink-3)' }}>…</span>
+                          ) : (
+                            <Figure value="0h" />
                           )}
-                        </div>
-                      </td>
-                      {/* Chevron affordance */}
-                      <td className="pr-4 py-3.5 text-slate-300 dark:text-slate-600 group-hover:text-brand-500 transition-colors">
-                        <ChevronRight className="w-4 h-4" />
-                      </td>
-                    </tr>
+                        </td>
+
+                        {/* Customer calls: how many, and the time on them */}
+                        <td className={`${numTd} !pr-6 whitespace-nowrap`}>
+                          <Figure value={emp.calls} />
+                          {emp.calls > 0 && <span className="block mt-1 text-[11px] font-extrabold tabular-nums" style={{ color: 'var(--ink-2)' }}>{fmt(emp.call_minutes)}</span>}
+                        </td>
+                      </tr>
+                      {open && (
+                        <tr>
+                          <td colSpan={columns} className="!px-5 !py-4" style={{ background: 'var(--surface-2)' }}>
+                            <PersonDetail person={person} onOpen={() => openPerson(emp.assignee_id)} />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>
-              {/* Footer */}
               <tfoot>
-                <tr className="border-t-2 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60">
-                  <td
-                    colSpan={isManagerOrAdmin ? 6 : 5}
-                    className="pl-5 pr-3 py-3 text-xs font-semibold text-slate-600 dark:text-slate-400"
-                  >
-                    {sortedRows.length} {sortedRows.length === 1 ? 'employee' : 'employees'} · {kpi.totalDone} tasks
-                    completed · {kpi.totalActive} active
+                <tr className="border-t-2 border-[color:var(--line)] bg-[var(--surface-2)]">
+                  <td colSpan={isManagerOrAdmin ? 3 : 2} className="!pl-5 pr-3 py-3 text-sm font-extrabold" style={{ color: 'var(--ink)' }}>
+                    {plural(sortedRows.length, 'employee', 'employees')}
                   </td>
-                  <td className="pl-3 pr-5 py-3 text-right text-sm font-black text-slate-900 dark:text-slate-100 tabular-nums">
-                    {fmt(sortedRows.reduce((s, r) => s + r.total_logged_minutes, 0))}
+                  <td className="text-center !px-8 py-3"><Figure value={sortedRows.reduce((s, r) => s + r.total_tasks, 0)} /></td>
+                  <td className="text-center !px-8 py-3"><Figure value={sortedRows.reduce((s, r) => s + r.active_tasks, 0)} /></td>
+                  <td className="text-center !px-8 py-3"><Figure value={sortedRows.reduce((s, r) => s + r.done_tasks, 0)} /></td>
+                  <td className="text-center !px-8 py-3"><Figure value={sortedRows.reduce((s, r) => s + r.overdue_tasks, 0)} bad={sortedRows.some((r) => r.overdue_tasks > 0)} /></td>
+                  <td className="text-center !px-8 py-3 whitespace-nowrap">
+                    {averageOfDays > 0 ? (
+                      <>
+                        <Figure value={fmt(averageOfDays)} />
+                        <span className="block mt-1 text-[11px] font-semibold" style={{ color: 'var(--ink-2)' }}>average</span>
+                      </>
+                    ) : (
+                      <Figure value="—" />
+                    )}
+                  </td>
+                  <td className="text-center !px-8 !pr-6 py-3 whitespace-nowrap">
+                    <Figure value={sortedRows.reduce((s, r) => s + r.calls, 0)} />
+                    <span className="block mt-1 text-[11px] font-extrabold tabular-nums" style={{ color: 'var(--ink-2)' }}>{fmt(sortedRows.reduce((s, r) => s + r.call_minutes, 0))}</span>
                   </td>
                 </tr>
               </tfoot>
@@ -592,25 +533,10 @@ export function EmployeeTimesheetPage() {
         </div>
       )}
 
-      {/* Legend */}
-      <div className="flex flex-wrap items-center gap-4 px-1 pb-1">
-        <div className="flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">Active = in progress / pending</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">Completed = marked done</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">Overdue = past due date, not done</span>
-        </div>
-        <div className="flex items-center gap-1.5 ml-auto">
-          <BarChart3 className="w-3 h-3 text-slate-400" />
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">Bar shows relative hours within period</span>
-        </div>
-      </div>
+      <p className="text-xs font-semibold leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+        Tasks = Active + Completed in this period. Hours a day is the average over the days with work; today is left out until it is over. Open a row for hours on tasks and calls.
+        {datePreset === 'all' ? ' All time shows the last 400 days.' : ''}
+      </p>
     </div>
   );
 }

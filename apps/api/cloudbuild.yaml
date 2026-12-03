@@ -1,5 +1,14 @@
-# Manual/CI build for the API image. Context MUST be the repo root (npm workspaces) — run from
-# the repo root: gcloud builds submit --config=apps/api/cloudbuild.yaml .
+# Manual/CI build + deploy for the API image. Context MUST be the repo root (npm workspaces) — run
+# from the repo root:   gcloud builds submit --config=apps/api/cloudbuild.yaml .
+#
+# SECRETS never live in this file or in git. They are read from Secret Manager at runtime
+# (create them once with scripts/setup-secrets.sh — see docs/08-INFRA-DEPLOYMENT.md):
+#   taskapp-database-url    DATABASE_URL            (Cloud SQL unix-socket connection string)
+#   taskapp-jwt-access      JWT_ACCESS_SECRET
+#   taskapp-jwt-refresh     JWT_REFRESH_SECRET
+#   taskapp-jobs-token      JOBS_TOKEN              (shared secret for the Cloud Scheduler tick)
+#   taskapp-secrets-key     SECRETS_ENCRYPTION_KEY  (encrypts the SMTP password stored in the DB)
+# The Cloud Run service account needs roles/secretmanager.secretAccessor on each of them.
 steps:
   - name: gcr.io/cloud-builders/docker
     args: ['build', '-f', 'apps/api/Dockerfile', '-t', '${_IMAGE}', '.']
@@ -7,8 +16,9 @@ steps:
   - name: gcr.io/cloud-builders/docker
     args: ['push', '${_IMAGE}']
 
-  # Deploy to Cloud Run. All env vars set via a single --update-env-vars call
-  # using ^||^ as the multi-value separator to avoid mixing set/update flags.
+  # Deploy to Cloud Run. Non-secret settings are plain env vars; secrets are mounted from
+  # Secret Manager. Background work (timers, reminders, SLA, scheduled reports) is driven by
+  # Cloud Scheduler calling /api/v1/internal/jobs/tick, so in-process timers are switched off.
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk
     entrypoint: bash
     args:
@@ -18,17 +28,22 @@ steps:
           --image="${_IMAGE}" \
           --region=us-central1 \
           --project=testing-sujeeth \
+          --add-cloudsql-instances=testing-sujeeth:us-central1:taskapp-db \
+          --min-instances=1 \
+          --max-instances=5 \
+          --memory=1Gi \
+          --network=default \
+          --subnet=default \
+          --vpc-egress=all-traffic \
           --quiet \
-          --update-env-vars="^||^DATABASE_URL=${_DATABASE_URL}||JWT_ACCESS_SECRET=${_JWT_ACCESS_SECRET}||JWT_REFRESH_SECRET=${_JWT_REFRESH_SECRET}||JWT_ACCESS_TTL=15m||JWT_REFRESH_TTL=7d||ALLOWED_EMAIL_DOMAIN=econz.net||AUTH_PROVIDERS=google||NODE_ENV=production||FIREBASE_PROJECT_ID=testing-sujeeth||GCS_ATTACHMENTS_BUCKET=taskapp-attachments-testing-sujeeth||CORS_ALLOWED_ORIGINS=https://pulse.econz.cloud,https://taskapp-web-jnimlvkvmq-uc.a.run.app||ALLOWED_ORIGIN=https://pulse.econz.cloud"
+          --update-env-vars="^||^NODE_ENV=production||AUTH_PROVIDERS=google||ALLOWED_EMAIL_DOMAIN=econz.net||FIREBASE_PROJECT_ID=testing-sujeeth||GCS_ATTACHMENTS_BUCKET=taskapp-attachments-testing-sujeeth||CORS_ALLOWED_ORIGINS=https://pulse.econz.cloud,https://taskapp-web-jnimlvkvmq-uc.a.run.app||ALLOWED_ORIGIN=https://pulse.econz.cloud||APP_BASE_URL=https://pulse.econz.cloud||API_PUBLIC_URL=https://taskapp-api-jnimlvkvmq-uc.a.run.app||JWT_ACCESS_TTL=15m||JWT_REFRESH_TTL=180d||RUN_INLINE_JOBS=false||INITIAL_ADMIN_EMAILS=sujeeth.k@econz.net" \
+          --update-secrets="DATABASE_URL=taskapp-database-url:latest,JWT_ACCESS_SECRET=taskapp-jwt-access:latest,JWT_REFRESH_SECRET=taskapp-jwt-refresh:latest,JOBS_TOKEN=taskapp-jobs-token:latest,SECRETS_ENCRYPTION_KEY=taskapp-secrets-key:latest"
 
 images:
   - '${_IMAGE}'
 
 substitutions:
   _IMAGE: us-central1-docker.pkg.dev/testing-sujeeth/taskapp-repo/api:latest
-  _DATABASE_URL: postgresql://postgres:TaskAppSecureDb2026!@localhost/taskmanagement?host=/cloudsql/testing-sujeeth:us-central1:taskapp-db
-  _JWT_ACCESS_SECRET: TaskAppJwtAccessSecretKeyProduction2026!SecureKey
-  _JWT_REFRESH_SECRET: TaskAppJwtRefreshSecretKeyProduction2026!SecureKey
 
 options:
   logging: CLOUD_LOGGING_ONLY

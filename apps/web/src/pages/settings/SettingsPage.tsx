@@ -1,35 +1,28 @@
+import { useCanAnswerRequests } from '../../lib/permissions/useCanAnswerRequests';
+import { RequestsToAnswer } from '../../features/tasks/RequestsToAnswer';
+import { DeclinedRequests } from '../../features/tasks/DeclinedRequests';
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
+import { openFeatureGuide } from '../../components/FeatureGuideHost';
+import { roleLabel } from '@taskapp/shared-types';
 import {
-  Archive,
   Building2,
   Camera,
-  CheckCircle,
-  CheckCircle2,
   Loader2,
-  MapPin,
-  RotateCcw,
-  Search,
   Shield,
-  Trash2,
   AlertTriangle,
   User,
   BellRing,
   Send,
+  Trash2,
 } from 'lucide-react';
-import { notificationChannels, notificationTypes } from '@taskapp/shared-types';
+import { MANDATORY_ALERT_TYPES, NOTIFICATION_CATEGORIES } from '@taskapp/shared-types';
 import { useSessionStore } from '../../lib/auth/session-store';
 import { useNotificationPreferences, useUpdateNotificationPreference, useUpdateProfile } from '../../features/settings/hooks';
 import {
   useDepartments,
-  useArchivedTasks,
-  useUnarchiveTask,
-  usePermanentDeleteTask,
-  usePendingActionRequests,
-  useDecideTaskActionRequest,
 } from '../../features/tasks/hooks';
 import { NeuSelect } from '../../components/NeuSelect';
-import { usePermission } from '../../lib/permissions/usePermission';
 import { apiClient } from '../../lib/api-client/client';
 import { resolveActiveRoleName } from '../../lib/auth/roles';
 import {
@@ -39,25 +32,10 @@ import {
   requestDesktopNotificationPermission,
   triggerTestNotification,
 } from '../../lib/notifications/desktop-notifications';
-import { fmtDate } from '../../lib/utils/dates';
-
-const TYPE_LABELS: Record<string, string> = {
-  task_assigned:      'Task assigned to you',
-  task_reassigned:    'Task reassigned',
-  due_soon:           'Task due soon',
-  task_overdue:       'Task overdue',
-  comment_mention:    'Mentioned in a comment',
-  status_changed:     'Status changed on your task',
-  sla_breach:         'SLA breach escalation',
-  approval_requested: 'Approval requested from you',
-};
-
-const CHANNEL_LABELS: Record<string, string> = {
-  in_app: 'In-app',
-  email:  'Email',
-  push:   'Push',
-  slack:  'Slack',
-};
+import { subscribeWebPush } from '../../lib/notifications/webPush';
+import { formatRegion } from '../../lib/utils/region';
+import { useDarkTone } from '../../lib/theme/useDarkTone';
+import { DARK_THEME_ENABLED } from '../../lib/theme/useTheme';
 
 export function SettingsPage() {
   const currentUser = useSessionStore((s) => s.currentUser);
@@ -80,23 +58,10 @@ export function SettingsPage() {
   const [deptSaving, setDeptSaving] = useState(false);
   const [deptMessage, setDeptMessage] = useState<string | null>(null);
 
-  const canDeleteTask = usePermission('task.delete');
-  const canManageUsers = usePermission('user.manage');
-  const hasManagerRole = Boolean(
-    currentUser?.roles?.some((r: any) =>
-      ['Admin', 'Manager', 'Head', 'Management'].includes(typeof r === 'string' ? r : r?.name)
-    )
-  );
-  const isManagerOrAdmin = canDeleteTask || canManageUsers || hasManagerRole;
+  // Only regular employees pick their own department; everyone else's is set by an Admin.
+  const canAnswer = useCanAnswerRequests();
+  const canPickOwnDepartment = Boolean(currentUser?.roles?.length) && currentUser!.roles.every((r: any) => (typeof r === 'string' ? r : r?.name) === 'Employee');
 
-  const [archivedSearch, setArchivedSearch] = useState('');
-  const [archivedDeptId, setArchivedDeptId] = useState('');
-  const { data: archivedTasks, isLoading: archivedLoading } = useArchivedTasks(archivedDeptId || undefined, archivedSearch || undefined);
-  const unarchiveTask = useUnarchiveTask();
-  const permanentDeleteTask = usePermanentDeleteTask();
-
-  const { data: pendingRequests, isLoading: requestsLoading } = usePendingActionRequests();
-  const decideActionRequest = useDecideTaskActionRequest();
 
   const activeRoleName = resolveActiveRoleName(currentUser);
 
@@ -114,8 +79,15 @@ export function SettingsPage() {
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
-    await updateProfile.mutateAsync({ full_name: fullName, avatar_url: avatarUrl || undefined });
+    await updateProfile.mutateAsync({ full_name: fullName, avatar_url: avatarUrl || null });
     setSavedMessage('Profile updated.');
+    setTimeout(() => setSavedMessage(null), 3000);
+  }
+
+  async function removeAvatar() {
+    await updateProfile.mutateAsync({ avatar_url: null });
+    setAvatarUrl('');
+    setSavedMessage('Picture removed.');
     setTimeout(() => setSavedMessage(null), 3000);
   }
 
@@ -137,13 +109,13 @@ export function SettingsPage() {
 
     setUploadingAvatar(true);
     try {
-      // Resize image to max 256Ã—256 via canvas to keep the base64 payload small.
+      // Resize image to max 256×256 via canvas to keep the base64 payload small.
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const img = new Image();
         const objectUrl = URL.createObjectURL(file);
         img.onload = () => {
           URL.revokeObjectURL(objectUrl);
-          const MAX = 256;
+          const MAX = 192;
           const scale = Math.min(1, MAX / Math.max(img.width, img.height));
           const canvas = document.createElement('canvas');
           canvas.width = Math.round(img.width * scale);
@@ -155,7 +127,11 @@ export function SettingsPage() {
         img.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error('Image load failed')); };
         img.src = objectUrl;
       });
+      // saved at once: it must not depend on pressing Save profile afterwards, or a refresh would lose it
+      await updateProfile.mutateAsync({ avatar_url: dataUrl });
       setAvatarUrl(dataUrl);
+      setSavedMessage('Picture saved.');
+      setTimeout(() => setSavedMessage(null), 3000);
     } catch (err) {
       setSavedMessage(err instanceof Error ? err.message : 'Avatar read failed');
     } finally {
@@ -182,7 +158,7 @@ export function SettingsPage() {
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.message ?? 'Could not update department');
+        throw new Error(body?.error?.message ?? body?.message ?? 'Could not update department');
       }
 
       const resData = await res.json().catch(() => ({}));
@@ -200,7 +176,7 @@ export function SettingsPage() {
             setTokens(tokens.access_token, tokens.refresh_token);
           }
         } catch {
-          // Non-fatal â€” department is saved; user can reload to pick up new token.
+          // Non-fatal — department is saved; user can reload to pick up new token.
         }
       }
 
@@ -215,22 +191,88 @@ export function SettingsPage() {
     }
   }
 
+  const [picked, setTab] = useState<'profile' | 'alerts' | 'requests'>(() => (typeof window !== 'undefined' && window.location.hash === '#requests' ? 'requests' : 'profile'));
+  // (a link to the requests lands on the profile for somebody who has no requests page)
+  const tab = picked === 'requests' && !canAnswer ? 'profile' : picked;
+  // opened as /settings#requests (from the To answer badge or the assistant), also while this page is already open
+  const { hash: locationHash } = useLocation();
+  useEffect(() => { if (locationHash === '#requests') setTab('requests'); }, [locationHash]);
   const prefMap = new Map((preferences ?? []).map((p) => [`${p.type}:${p.channel}`, p.enabled]));
 
-  return (
-    <div className="max-w-3xl space-y-6 animate-fade-in">
-      <div>
-        <h1 className="text-2xl">Settings</h1>
-        <p className="text-sm mt-0.5" style={{ color: "var(--text-muted)" }}>Manage your profile, notifications & archived tasks</p>
-      </div>
+  const TABS = [
+    { key: 'profile', label: 'Profile', hint: 'Name, picture, department', icon: User, tone: 'blue' },
+    { key: 'alerts', label: 'Notifications', hint: 'Desktop alerts and email', icon: BellRing, tone: 'violet' },
+    { key: 'requests', label: 'Requests', hint: 'Waiting for your answer', icon: Shield, tone: 'amber' },
+  ] as const;
 
-      {/* Profile */}
-      <section className="neu-card">
-        <h2 className="mb-5 text-base font-bold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
-          <User className="w-4 h-4" style={{ color: "#2563EB" }} /> Profile
-        </h2>
+  return (
+    <div className="space-y-5 animate-fade-in">
+      {/* The person, as a banner */}
+      <section className="hero-card !py-5">
+        <div className="relative z-10 flex flex-wrap items-center gap-5">
+          <div className="relative">
+            {avatarUrl ? (
+              <img src={avatarUrl} alt="Avatar" className="h-20 w-20 rounded-3xl object-cover ring-4 ring-white/40" />
+            ) : (
+              <span className="flex h-20 w-20 items-center justify-center rounded-3xl text-3xl font-extrabold" style={{ background: 'rgba(255,255,255,0.25)', color: '#fff' }}>
+                {fullName.split(/\s+/).map((p) => p[0]).join('').toUpperCase().slice(0, 2)}
+              </span>
+            )}
+            <button type="button" onClick={() => fileRef.current?.click()} disabled={uploadingAvatar} className="absolute -bottom-1.5 -right-1.5 flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-50" style={{ background: '#fff', color: 'var(--ink-blue)' }} title="Upload a picture">
+              {uploadingAvatar ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
+            </button>
+            <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleAvatarFile} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-2xl font-extrabold leading-tight">{currentUser?.full_name}</p>
+            <p className="text-sm opacity-85 mt-0.5">
+              {departments?.find((d) => d.id === (currentUser as any)?.primary_department_id)?.name ?? 'Your department'}
+              {(currentUser as any)?.work_country ? ` · ${formatRegion((currentUser as any).work_country, (currentUser as any).work_state)}` : ''}
+            </p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {Array.from(new Set((currentUser?.roles ?? []).map((r: any) => (typeof r === 'string' ? r : r?.name)).filter(Boolean))).map((n: any, i: number) => (
+                <span key={n} className={`chip ${['chip-blue', 'chip-violet', 'chip-teal', 'chip-amber'][i % 4]}`}>{roleLabel(n)}</span>
+              ))}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="inline-flex items-center gap-1.5 rounded-full px-4 min-h-[2.3rem] text-sm font-bold" style={{ background: '#fff', color: 'var(--ink-blue)' }} onClick={() => openFeatureGuide()}>All features</button>
+          </div>
+        </div>
+      </section>
+
+      <div className="grid gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] items-start">
+        {/* Section menu */}
+        <nav className="neu-card !p-2" aria-label="Settings sections">
+          {TABS.filter((t) => t.key !== 'requests' || canAnswer).map((t) => {
+            const Icon = t.icon;
+            const on = tab === t.key;
+            return (
+              <button key={t.key} type="button" onClick={() => setTab(t.key)} className="list-row w-full text-left" style={on ? { background: 'var(--brand-soft)', boxShadow: 'inset 0 0 0 1px var(--brand-line)' } : undefined}>
+                <span className={`tile tile-${t.tone} !w-9 !h-9`}><Icon className="w-4 h-4" /></span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-bold" style={{ color: on ? 'var(--brand-ink)' : 'var(--ink)' }}>{t.label}</span>
+                  <span className="block text-[11px]" style={{ color: 'var(--ink-3)' }}>{t.hint}</span>
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="space-y-4 min-w-0">
+          {tab === 'profile' && (
+            <>
+              <section className="neu-card">
+                <div className="card-head"><h2>Your profile</h2>{savedMessage && <span className="chip chip-green">{savedMessage}</span>}</div>
         <form onSubmit={handleSaveProfile} className="space-y-4">
-          {/* Avatar */}
+          {/* picture: shown in the banner above */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => fileRef.current?.click()} disabled={uploadingAvatar} className="btn-neu !min-h-[2.1rem] !text-xs gap-1.5 disabled:opacity-50">
+              {uploadingAvatar ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />} {avatarUrl ? 'Change picture' : 'Add picture'}
+            </button>
+            {avatarUrl && <button type="button" onClick={removeAvatar} className="btn-danger !min-h-[2.1rem] !text-xs gap-1.5"><Trash2 className="w-3.5 h-3.5" /> Remove picture</button>}
+          </div>
+          {false && (
           <div className="flex items-center gap-4">
             <div className="relative">
               {avatarUrl ? (
@@ -238,7 +280,7 @@ export function SettingsPage() {
               ) : (
                 <span
                   className="flex h-16 w-16 items-center justify-center rounded-full text-2xl font-bold text-white"
-                  style={{ background: "linear-gradient(135deg, #2563EB, #1d4ed8)" }}
+                  style={{ background: "linear-gradient(135deg, #3d5bff, #3d5bff)" }}
                 >
                   {fullName.split(/\s+/).map((p) => p[0]).join('').toUpperCase().slice(0, 2)}
                 </span>
@@ -248,7 +290,7 @@ export function SettingsPage() {
                 onClick={() => fileRef.current?.click()}
                 disabled={uploadingAvatar}
                 className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full text-white disabled:opacity-50 transition-colors"
-                style={{ background: "linear-gradient(135deg,#2563EB,#1d4ed8)", boxShadow: "0 2px 8px rgba(37,99,235,0.4)" }}
+                style={{ background: "linear-gradient(135deg,#3d5bff,#3d5bff)", boxShadow: "0 2px 8px rgba(37,99,235,0.4)" }}
                 title="Upload avatar"
               >
                 {uploadingAvatar ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
@@ -257,33 +299,29 @@ export function SettingsPage() {
             </div>
             <div className="space-y-1">
               <p className="font-bold text-sm" style={{ color: "var(--text-primary)" }}>{currentUser?.full_name}</p>
+              {avatarUrl && <button type="button" onClick={removeAvatar} className="text-xs font-semibold underline" style={{ color: 'var(--text-muted)' }}>Remove picture</button>}
               <p className="text-xs" style={{ color: "var(--text-muted)" }}>{currentUser?.email}</p>
               {activeRoleName && (
-                <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-blue-600 shadow-2xs">
+                <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-[var(--surface)] text-[color:var(--ink)] border-2 border-blue-600 ">
                   <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
-                  {activeRoleName}
+                  {roleLabel(activeRoleName)}
                 </span>
               )}
             </div>
           </div>
 
+          )}
           {/* Full name */}
           <div>
             <label className="section-label">Full name</label>
             <input value={fullName} onChange={(e) => setFullName(e.target.value)} className="neu-input max-w-sm" />
           </div>
 
-          {/* Avatar URL */}
-          <div>
-            <label className="section-label">Avatar URL (or upload above)</label>
-            <input value={avatarUrl} onChange={(e) => setAvatarUrl(e.target.value)} placeholder="https://…" className="neu-input max-w-sm font-mono text-xs" />
-          </div>
-
           {(currentUser as any)?.work_country && (
             <div>
               <label className="section-label">Work location</label>
               <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-                {[(currentUser as any).work_state, (currentUser as any).work_country].filter(Boolean).join(', ')}
+                {formatRegion((currentUser as any).work_country, (currentUser as any).work_state)}
                 <span className="ml-2 text-xs" style={{ color: "var(--text-faint)" }}>(set by your Admin)</span>
               </p>
             </div>
@@ -293,15 +331,15 @@ export function SettingsPage() {
             <button type="submit" disabled={updateProfile.isPending} className="btn-primary">
               {updateProfile.isPending ? 'Saving…' : 'Save profile'}
             </button>
-            {savedMessage && <span className="text-xs font-medium" style={{ color: "#10b981" }}>{savedMessage}</span>}
+            {savedMessage && <span className="text-xs font-medium" style={{ color: "var(--t-green)" }}>{savedMessage}</span>}
           </div>
         </form>
-      </section>
-
-      {/* Department & Team */}
-      <section className="neu-card">
+              </section>
+      {DARK_THEME_ENABLED && <DarkToneCard />}
+      {canPickOwnDepartment ? (
+      <section className="neu-card !shadow-none">
         <h2 className="mb-1 text-base font-bold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
-          <Building2 className="w-4 h-4" style={{ color: "#2563EB" }} /> Department & Team
+          <Building2 className="w-4 h-4" /> Department & Team
         </h2>
         <p className="text-xs mb-4" style={{ color: "var(--text-muted)" }}>
           Your primary department determines which tasks and teammates are visible to you.
@@ -332,22 +370,54 @@ export function SettingsPage() {
           </div>
         </form>
       </section>
+      ) : (
+      <section className="neu-card !shadow-none">
+        <h2 className="mb-1 text-base font-bold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
+          <Building2 className="w-4 h-4" /> Department & Team
+        </h2>
+        <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+          {departments?.find((d) => d.id === (currentUser as any)?.primary_department_id)?.name ?? 'Your department'}
+          <span className="ml-2 text-xs" style={{ color: "var(--text-faint)" }}>(set by your Admin)</span>
+        </p>
+      </section>
+      )}
 
-      {/* Desktop Browser Notifications */}
+              <section className="neu-card flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-extrabold" style={{ color: 'var(--ink)' }}>Signed in on this device</h2>
+                  <p className="text-xs" style={{ color: 'var(--ink-2)' }}>Sign out to end the session.</p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-danger"
+                  onClick={async () => {
+                    await apiClient.auth.logout().catch(() => {});
+                    useSessionStore.getState().clear();
+                    window.location.href = '/login';
+                  }}
+                >
+                  Sign out
+                </button>
+              </section>
+            </>
+          )}
+
+          {tab === 'alerts' && (
+            <>
       <section className="neu-card">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <h2 className="text-base font-bold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
-              <BellRing className="w-4 h-4" style={{ color: "#2563EB" }} /> Desktop Notifications
+              <BellRing className="w-4 h-4" /> Desktop Notifications
               {desktopPerm === 'granted' && desktopEnabled
-                ? <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-emerald-600 shadow-2xs"><span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />Active</span>
+                ? <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-[var(--surface)] text-[color:var(--ink)] border-2 border-emerald-600 "><span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />Active</span>
                 : desktopPerm === 'denied'
-                ? <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-red-600 shadow-2xs"><span className="w-1.5 h-1.5 rounded-full bg-red-600" />Blocked</span>
+                ? <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-[var(--surface)] text-[color:var(--ink)] border-2 border-red-600 "><span className="w-1.5 h-1.5 rounded-full bg-red-600" />Blocked</span>
                 : !desktopEnabled
-                ? <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-slate-400 shadow-2xs"><span className="w-1.5 h-1.5 rounded-full bg-slate-400" />Disabled</span>
-                : <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-amber-500 shadow-2xs"><span className="w-1.5 h-1.5 rounded-full bg-amber-500" />Permission Required</span>}
+                ? <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-[var(--surface)] text-[color:var(--ink)] border-2 border-slate-400 "><span className="w-1.5 h-1.5 rounded-full bg-slate-400" />Disabled</span>
+                : <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-[var(--surface)] text-[color:var(--ink)] border-2 border-amber-500 "><span className="w-1.5 h-1.5 rounded-full bg-amber-500" />Permission Required</span>}
             </h2>
-            <p className="text-xs" style={{ color: "var(--text-muted)" }}>Receive live popup alerts for assignments, mentions, and updates even when Pulse runs in a background tab.</p>
+            <p className="text-xs" style={{ color: "var(--text-muted)" }}>Alerts even when Pulse is in the background.</p>
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
@@ -361,6 +431,7 @@ export function SettingsPage() {
                   const p = await requestDesktopNotificationPermission();
                   setDesktopPerm(p);
                 }
+                if (val) void subscribeWebPush();
               }}
               className={`neu-toggle ${desktopEnabled ? 'on' : ''}`}
               role="switch"
@@ -370,12 +441,12 @@ export function SettingsPage() {
         </div>
 
         {desktopPerm === 'denied' && (
-          <div className="mt-3 rounded-xl p-3 text-xs flex items-start gap-2" style={{ background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.2)", color: "#d97706" }}>
+          <div className="mt-3 rounded-xl p-3 text-xs flex items-start gap-2" style={{ background: "color-mix(in srgb, rgb(245,158,11) 17%, var(--surface))", border: "1px solid rgba(245,158,11,0.2)", color: "var(--t-amber)" }}>
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <div>
               <p className="font-semibold">Browser notifications are blocked in your browser settings</p>
               <p className="mt-0.5 text-amber-700 dark:text-amber-400">
-                To receive alerts, click the lock/settings icon next to the URL in your browser's address bar and set <strong>Notifications</strong> to <strong>Allow</strong>, then refresh.
+                Set <strong>Notifications</strong> to <strong>Allow</strong> from the lock icon, then refresh.
               </p>
             </div>
           </div>
@@ -389,190 +460,95 @@ export function SettingsPage() {
               setTestingNotif(true); setTestResult(null);
               try {
                 if (desktopPerm === 'default') { const p = await requestDesktopNotificationPermission(); setDesktopPerm(p); }
+                const registered = await subscribeWebPush();
+                if (registered) {
+                  const r = await apiClient.notifications.webPushTest();
+                  if (r.delivered > 0) { setTestResult({ success: true, text: `Test alert sent through the server to ${r.delivered} device${r.delivered === 1 ? '' : 's'}. Check your desktop.` }); return; }
+                }
                 const ok = await triggerTestNotification();
                 if (ok) { setTestResult({ success: true, text: 'Test notification sent! Check your desktop.' }); }
-                else { const currPerm = getDesktopNotificationPermission(); setDesktopPerm(currPerm); setTestResult({ success: false, text: currPerm === 'denied' ? 'Blocked by browser â€” allow in address bar.' : 'Could not dispatch. Check system settings.' }); }
+                else { const currPerm = getDesktopNotificationPermission(); setDesktopPerm(currPerm); setTestResult({ success: false, text: currPerm === 'denied' ? 'Blocked by browser — allow in address bar.' : 'Could not dispatch. Check system settings.' }); }
               } catch (err: any) { setTestResult({ success: false, text: err?.message || 'Error' }); }
               finally { setTestingNotif(false); setTimeout(() => setTestResult(null), 6000); }
             }}
             className="btn-neu text-xs gap-1.5"
           >
-            {testingNotif ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" style={{ color: "#2563EB" }} />}
-            {testingNotif ? 'Sendingâ€¦' : 'Send Test Notification'}
+            {testingNotif ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+            {testingNotif ? 'Sending…' : 'Send Test Notification'}
           </button>
           {testResult && <span className="text-xs font-medium" style={{ color: testResult.success ? '#10b981' : '#ef4444' }}>{testResult.text}</span>}
         </div>
       </section>
 
-      {/* Notification preferences */}
-      <section className="neu-card !p-0 overflow-hidden rounded-2xl shadow-sm">
-        <div className="px-5 py-4" style={{ borderBottom: "1px solid rgba(0,0,0,0.05)" }}>
-          <h2 className="text-base font-bold" style={{ color: "var(--text-primary)" }}>Notification Preferences</h2>
-          <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>Toggle which channels you receive each event on.</p>
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-lg">Notification preferences</h2>
+          <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+            The bell is always on. Choose where else each kind reaches you.
+          </p>
         </div>
-        <div className="overflow-x-auto p-5">
-          <table className="neu-table">
-            <thead>
-              <tr>
-                <th className="pl-2 text-left">Event</th>
-                {notificationChannels.map((channel) => <th key={channel} className="text-center">{CHANNEL_LABELS[channel]}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {notificationTypes.map((type) => (
-                <tr key={type}>
-                  <td className="pl-2 text-sm" style={{ color: "var(--text-primary)" }}>{TYPE_LABELS[type] ?? type}</td>
-                  {notificationChannels.map((channel) => {
-                    const enabled = prefMap.get(`${type}:${channel}`) ?? true;
+        <div className="space-y-2.5">
+          {NOTIFICATION_CATEGORIES.map((cat) => {
+            const stateOf = (channel: 'push' | 'email') => {
+              const values = cat.types.filter((t) => !(MANDATORY_ALERT_TYPES as string[]).includes(t)).map((t) => prefMap.get(`${t}:${channel}`) ?? true);
+              return values.every(Boolean) ? 'on' : values.some(Boolean) ? 'some' : 'off';
+            };
+            const toggle = (channel: 'push' | 'email') => {
+              const turnOn = stateOf(channel) !== 'on';
+              updatePreference.mutate(cat.types.filter((t) => !(MANDATORY_ALERT_TYPES as string[]).includes(t)).map((type) => ({ type, channel, enabled: turnOn })));
+            };
+            return (
+              <div key={cat.key} className="neu-card !p-4 flex flex-wrap items-center justify-between gap-4">
+                <div className="min-w-0 flex-1" style={{ minWidth: "14rem" }}>
+                  <p className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>{cat.label}</p>
+                  <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>{cat.hint}</p>
+                </div>
+                <div className="flex items-center gap-6 shrink-0">
+                  {([['push', 'Desktop alert'], ['email', 'Email']] as const).map(([channel, label]) => {
+                    const state = stateOf(channel);
                     return (
-                      <td key={channel} className="text-center">
-                        <input type="checkbox" checked={enabled} onChange={(e) => updatePreference.mutate({ type, channel, enabled: e.target.checked })} className="h-4 w-4 rounded accent-brand-500 cursor-pointer" />
-                      </td>
+                      <label key={channel} className="flex flex-col items-center gap-1 cursor-pointer select-none">
+                        <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--text-faint)" }}>{label}</span>
+                        <button type="button" role="switch" aria-checked={state === 'on'} aria-label={`${label}: ${cat.label}`} onClick={() => toggle(channel)} className={`neu-toggle ${state === 'on' ? 'on' : ''}`} style={state === 'some' ? { opacity: 0.6 } : undefined} />
+                        {state === 'some' && <span className="text-[10px]" style={{ color: "var(--text-faint)" }}>some on</span>}
+                      </label>
                     );
                   })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 
-      {/* Pending Archive & Delete Requests (Managers & Admins) */}
-      {isManagerOrAdmin && pendingRequests && pendingRequests.length > 0 && (
-        <section className="neu-card" style={{ borderLeft: "4px solid #f59e0b" }}>
-          <div className="flex items-center gap-3 mb-3">
-            <AlertTriangle className="w-5 h-5" style={{ color: "#f59e0b" }} />
-            <h2 className="text-base font-bold" style={{ color: "var(--text-primary)" }}>Pending Archive & Delete Requests</h2>
-            <span className="inline-flex items-center justify-center px-2 py-0.5 text-xs font-bold rounded-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-amber-500 shadow-2xs">{pendingRequests.length}</span>
-          </div>
-          <p className="text-xs mb-4" style={{ color: "var(--text-muted)" }}>Employee requests to archive or permanently delete tasks that require your review.</p>
-          <div className="overflow-x-auto">
-            <table className="neu-table">
-              <thead>
-                <tr>
-                  <th>Requester</th>
-                  <th>Task</th>
-                  <th>Action</th>
-                  <th>Reason</th>
-                  <th>Date</th>
-                  <th className="text-right">Decision</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pendingRequests.map((req) => (
-                  <tr key={req.id}>
-                    <td><span className="font-semibold text-sm break-words leading-snug" style={{ color: "var(--text-primary)" }}>{req.requester?.full_name ?? 'Team Member'}</span></td>
-                    <td><Link to={`/tasks/${req.task_id}`} className="font-semibold text-sm hover:underline break-words leading-snug" style={{ color: "#2563EB" }}>{req.task?.title ?? req.task_id}</Link></td>
-                    <td>
-                      <span className={`inline-flex items-center rounded-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-0.5 text-xs font-bold shadow-2xs border-2 ${req.action_type === 'archive' ? 'border-amber-500' : 'border-red-600'}`}>
-                        {req.action_type === 'archive' ? 'Archive' : 'Permanent Delete'}
-                      </span>
-                    </td>
-                    <td className="max-w-xs"><span className="text-sm break-words leading-snug" style={{ color: "var(--text-muted)" }}>{req.reason || <em style={{ color: "var(--text-faint)" }}>No reason</em>}</span></td>
-                    <td><span className="text-xs" style={{ color: "var(--text-faint)" }}>{fmtDate(req.created_at)}</span></td>
-                    <td className="text-right">
-                      <div className="inline-flex items-center gap-2">
-                        <button type="button" disabled={decideActionRequest.isPending} onClick={async () => { if (req.action_type === 'delete' && !window.confirm('Approve permanent deletion?')) return; await decideActionRequest.mutateAsync({ requestId: req.id, decision: 'approved' }); }} className="btn-primary !py-1 !px-2.5 !text-xs gap-1">
-                          <CheckCircle className="w-3 h-3" /> Approve
-                        </button>
-                        <button type="button" disabled={decideActionRequest.isPending} onClick={() => decideActionRequest.mutate({ requestId: req.id, decision: 'rejected' })} className="btn-neu !py-1 !px-2.5 !text-xs gap-1">
-                          <RotateCcw className="w-3 h-3" /> Reject
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+            </>
+          )}
 
-      {/* Archived Tasks Section */}
-      <section className="neu-card !p-0 overflow-hidden rounded-2xl shadow-sm">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4" style={{ borderBottom: "1px solid rgba(0,0,0,0.05)" }}>
-          <div className="flex items-center gap-2">
-            <Archive className="w-4 h-4" style={{ color: "#2563EB" }} />
-            <h2 className="text-base font-bold" style={{ color: "var(--text-primary)" }}>Archived Tasks</h2>
-            {archivedTasks && <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-blue-600 shadow-2xs">{archivedTasks.length}</span>}
-          </div>
+          {tab === 'requests' && canAnswer && (
+            <>
+              <RequestsToAnswer showEmpty />
+              <DeclinedRequests />
+            </>
+          )}
 
-          <div className="flex items-center gap-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "var(--text-faint)" }} />
-              <input type="text" value={archivedSearch} onChange={(e) => setArchivedSearch(e.target.value)} placeholder="Search archived…" className="neu-input pl-9 py-1.5 text-xs" style={{ minWidth: "12rem" }} />
-            </div>
-            <NeuSelect
-              value={archivedDeptId}
-              onChange={setArchivedDeptId}
-              options={[
-                { value: '', label: 'All Departments' },
-                ...(departments ?? []).map((d) => ({ value: d.id, label: d.name })),
-              ]}
-              compact
-              style={{ minWidth: '10rem' }}
-            />
-          </div>
         </div>
-
-        <p className="text-xs px-5 pb-4" style={{ color: "var(--text-muted)" }}>Archived tasks are hidden from active boards. Restore or permanently delete them here.</p>
-
-        {archivedLoading ? (
-          <div className="space-y-2 p-4">{[...Array(3)].map((_, i) => <div key={i} className="h-10 rounded-xl skeleton" />)}</div>
-        ) : !archivedTasks || archivedTasks.length === 0 ? (
-          <div className="py-12 text-center">
-            <Archive className="w-8 h-8 mx-auto mb-2" style={{ color: "var(--text-faint)", opacity: 0.5 }} />
-            <p className="text-sm font-semibold" style={{ color: "var(--text-muted)" }}>No archived tasks found</p>
-            <p className="text-xs mt-1" style={{ color: "var(--text-faint)" }}>Archived tasks will appear here.</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="neu-table">
-              <thead>
-                <tr>
-                  <th className="pl-5">Task Title</th>
-                  <th>Department</th>
-                  <th>Assignee</th>
-                  <th>Archived Date</th>
-                  <th className="text-right pr-5">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {archivedTasks.map((t) => (
-                  <tr key={t.id}>
-                    <td className="pl-5">
-                      <div className="flex items-center gap-2">
-                        <Link to={`/tasks/${t.id}`} className="font-semibold text-sm hover:underline break-words leading-snug" style={{ color: "var(--text-primary)" }}>{t.title}</Link>
-                        {t.status && (
-                          <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-slate-400 shadow-2xs shrink-0 whitespace-nowrap">
-                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0" />
-                            {t.status.label}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td><span className="text-sm break-words leading-snug" style={{ color: "var(--text-muted)" }}>{t.department?.name ?? '—'}</span></td>
-                    <td><span className="text-sm break-words leading-snug" style={{ color: "var(--text-muted)" }}>{t.assignee?.fullName ?? 'Unassigned'}</span></td>
-                    <td><span className="text-xs" style={{ color: "var(--text-faint)" }}>{t.deletedAt ? fmtDate(t.deletedAt) : '—'}</span></td>
-                    <td className="text-right pr-5">
-                      <div className="inline-flex items-center gap-2">
-                        <button type="button" disabled={unarchiveTask.isPending} onClick={() => unarchiveTask.mutate(t.id)} className="btn-neu !py-1 !px-2.5 !text-xs gap-1">
-                          <RotateCcw className="w-3 h-3" /> Unarchive
-                        </button>
-                        {isManagerOrAdmin && (
-                          <button type="button" disabled={permanentDeleteTask.isPending} onClick={() => { if (window.confirm(`Permanently delete "${t.title}"? This cannot be undone.`)) permanentDeleteTask.mutate(t.id); }} className="inline-flex items-center gap-1 rounded-lg bg-white dark:bg-slate-900 border-2 border-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 text-slate-900 dark:text-slate-100 !py-1 !px-2.5 !text-xs font-semibold shadow-2xs transition-colors">
-                            <Trash2 className="w-3 h-3 text-red-600" /> Delete
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      </div>
     </div>
+  );
+}
+
+
+/** The dark theme comes in two styles: deep blue (the default) and neutral near-black. Only visible in the dark theme. */
+function DarkToneCard() {
+  const { tone, choose } = useDarkTone();
+  return (
+    <section className="neu-card !shadow-none">
+      <h2 className="mb-1 text-base font-bold" style={{ color: 'var(--text-primary)' }}>Dark theme style</h2>
+      <p className="mb-3 text-sm" style={{ color: 'var(--ink-3)' }}>Used when the dark theme is on.</p>
+      <div className="seg">
+        <button type="button" aria-pressed={tone === 'navy'} onClick={() => choose('navy')} className="seg-btn">Deep blue</button>
+        <button type="button" aria-pressed={tone === 'graphite'} onClick={() => choose('graphite')} className="seg-btn">Near-black</button>
+      </div>
+    </section>
   );
 }

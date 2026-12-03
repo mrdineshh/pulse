@@ -14,6 +14,8 @@ export interface SLAPolicy {
   id: string;
   name: string;
   department_id: string | null;
+  /** null = every priority */
+  priority_id: string | null;
   response_time_minutes: number;
   resolution_time_minutes: number;
   escalation_rules: EscalationRule[];
@@ -25,6 +27,7 @@ export interface SLAPolicy {
 export const createSLAPolicySchema = z.object({
   name: z.string().min(1).max(200),
   department_id: z.string().uuid().nullable().default(null),
+  priority_id: z.string().uuid().nullable().default(null),
   response_time_minutes: z.number().int().min(1),
   resolution_time_minutes: z.number().int().min(1),
   escalation_rules: z.array(escalationRuleSchema).default([]),

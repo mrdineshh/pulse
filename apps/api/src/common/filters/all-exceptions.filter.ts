@@ -7,7 +7,9 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { Prisma } from '@prisma/client';
 import { ZodError } from 'zod';
+import { issueSink } from '../../system-health/issue-sink';
 
 /** Maps every thrown error onto the error envelope defined in docs/04-API-SPEC.md §1. */
 @Catch()
@@ -46,11 +48,62 @@ export class AllExceptionsFilter implements ExceptionFilter {
         const b = body as Record<string, unknown>;
         message = (b.message as string) ?? exception.message;
         details = typeof b.message === 'object' ? { validation: b.message } : undefined;
+        // A thrower may attach its own machine-readable code and details (the web app reacts to the code).
+        if (b.details && typeof b.details === 'object') details = b.details as Record<string, unknown>;
       }
-      code = defaultCodeForStatus(status);
+      code = typeof (body as Record<string, unknown>)?.code === 'string' ? ((body as Record<string, unknown>).code as string) : defaultCodeForStatus(status);
+    } else if (isDatabaseUnreachable(exception)) {
+      // The database is restarting or cannot be reached (maintenance, a failover). Say so plainly and tell the app to retry shortly,
+      // instead of a slow, unexplained 500.
+      this.logger.error(`Database unreachable: ${((exception as Error).message ?? '').trim().split(/\r?\n/).pop()}`);
+      status = HttpStatus.SERVICE_UNAVAILABLE;
+      code = 'SERVICE_UNAVAILABLE';
+      message = 'Pulse is reconnecting to its database. Please try again in a moment.';
+      response.setHeader('Retry-After', '5');
+    } else if (exception instanceof Prisma.PrismaClientKnownRequestError) {
+      // Translate the common database constraint failures into proper client errors instead of
+      // leaking a raw 500 with Prisma internals in the message.
+      switch (exception.code) {
+        case 'P2002':
+          status = HttpStatus.CONFLICT;
+          code = 'CONFLICT';
+          message = `That value already exists${exception.meta?.target ? ` (${String(exception.meta.target)})` : ''}.`;
+          break;
+        case 'P2025':
+          status = HttpStatus.NOT_FOUND;
+          code = 'NOT_FOUND';
+          message = 'The requested record was not found.';
+          break;
+        case 'P2003':
+          status = HttpStatus.CONFLICT;
+          code = 'CONFLICT';
+          message = 'This record is referenced by other data and cannot be changed or removed that way.';
+          break;
+        default:
+          this.logger.error(`${exception.code}: ${exception.message}`, exception.stack);
+          message = 'A database error occurred.';
+      }
     } else if (exception instanceof Error) {
+      // Never expose internal error text on a 500 — it is logged for operators instead.
       this.logger.error(exception.message, exception.stack);
-      message = exception.message;
+      message = 'An unexpected error occurred';
+    }
+
+    // Everything unexpected (a server error, an unreachable database) is written to the system health log, whoever hit it and whether or not
+    // they ever tell anyone. Ordinary refusals (not found, no access, bad input) are the app working as designed and are not recorded.
+    if (status >= 500) {
+      const req = ctx.getRequest<{ method?: string; route?: { path?: string }; originalUrl?: string; headers?: Record<string, unknown>; user?: { sub?: string } }>();
+      const real = exception instanceof Error ? exception : new Error(typeof exception === 'string' ? exception : message);
+      issueSink.report({
+        source: 'server',
+        message: isDatabaseUnreachable(exception) ? `Database unreachable: ${real.message}` : real.message || message,
+        stack: real.stack ?? null,
+        route: `${req?.method ?? 'GET'} ${req?.route?.path ?? (req?.originalUrl ?? '').split('?')[0]}`,
+        userId: req?.user?.sub ?? null,
+        requestId: String(req?.headers?.['x-request-id'] ?? ''),
+        statusCode: status,
+        context: { code },
+      });
     }
 
     response.status(status).json({ error: { code, message, details } });
@@ -74,4 +127,12 @@ function defaultCodeForStatus(status: number): string {
     default:
       return 'INTERNAL_SERVER_ERROR';
   }
+}
+
+/** Prisma errors that mean "cannot get a connection to the database right now" (not a problem with the request itself). */
+function isDatabaseUnreachable(e: unknown): boolean {
+  const codes = ['P1001', 'P1002', 'P1008', 'P1017', 'P2024'];
+  if (e instanceof Prisma.PrismaClientInitializationError) return true;
+  if (e instanceof Prisma.PrismaClientKnownRequestError) return codes.includes(e.code);
+  return false;
 }

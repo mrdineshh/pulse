@@ -11,10 +11,14 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
+  Max,
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
+  ArrayMaxSize,
 } from 'class-validator';
 
 export class CreateTaskDto {
@@ -43,9 +47,39 @@ export class CreateTaskDto {
   @IsUUID()
   assignee_id?: string | null;
 
+  /** Anyone: invite people to share this task and take turns on it. They join once they accept. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID(undefined, { each: true })
+  collaborator_ids?: string[];
+
+  /** Working days of each invited person's own part (by user id). Missing: as many as the task itself. */
+  @IsOptional()
+  @IsObject()
+  part_days?: Record<string, number>;
+
+  /** What the task's owner will do (their own part), when collaborators are invited at creation. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  my_part?: string;
+
+  /** Two or more people: a group project (one task they all work on together). There is no practical limit. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID(undefined, { each: true })
+  assignee_ids?: string[];
+
   @IsOptional()
   @IsUUID()
   parent_task_id?: string | null;
+
+  /** Both dates are already over and the work is done: save it as Completed straight away. */
+  @IsOptional()
+  @IsBoolean()
+  already_completed?: boolean;
 
   @IsOptional()
   @IsDateString()
@@ -64,27 +98,18 @@ export class CreateTaskDto {
   @IsIn(['hours', 'days'])
   estimate_unit?: EffortUnit | null;
 
+  /** Half a day of work on a single day (days-based, worth half a day). 'morning' or 'afternoon' says which half; 'half' leaves it open. */
+  @IsOptional()
+  @IsIn(['half', 'morning', 'afternoon'])
+  day_portion?: 'half' | 'morning' | 'afternoon' | null;
+
   @IsOptional()
   @IsObject()
   custom_field_values?: Record<string, unknown>;
 
-  @IsOptional()
-  @IsBoolean()
-  is_recurring?: boolean;
 
-  @IsOptional()
-  @IsString()
-  @MaxLength(500)
-  recurrence_rule?: string; // iCal RRULE, e.g. "FREQ=WEEKLY;BYDAY=MO"
 
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  recurrence_index?: number;
 
-  @IsOptional()
-  @IsUUID()
-  recurrence_parent_id?: string | null;
 
   @IsOptional()
   @IsUUID()
@@ -92,6 +117,12 @@ export class CreateTaskDto {
 }
 
 export class UpdateTaskDto {
+  /** Why the end date changed (shown in the task's end-date note). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  date_reason?: string;
+
   @IsOptional()
   @IsString()
   @MinLength(1)
@@ -136,34 +167,51 @@ export class UpdateTaskDto {
   @IsUUID()
   sla_policy_id?: string | null;
 
+  /** Admin only: put this task inside another task as a subtask, or null to take it out again. */
   @IsOptional()
-  @IsBoolean()
-  is_recurring?: boolean;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(500)
-  recurrence_rule?: string | null;
-
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  recurrence_index?: number;
-
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== null)
   @IsUUID()
-  recurrence_parent_id?: string | null;
+  parent_task_id?: string | null;
+
+
+
+
 }
 
 export class AssignTaskDto {
   @IsOptional()
   @IsUUID()
   assignee_id!: string | null;
+
+  /** Needed when the task is already past its end date: the new owner gets new dates, so they are never marked late for time before they had it. */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'new_due_date must be YYYY-MM-DD' })
+  new_due_date?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  date_reason?: string;
 }
 
 export class TransitionTaskDto {
   @IsUUID()
   to_status_id!: string;
+
+  /** Reopening a finished task, or sending an overdue task back to To Do, needs a new end date and the reason. */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'new_due_date must be YYYY-MM-DD' })
+  new_due_date?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  date_reason?: string;
+
+  /** When a finished task is reopened because the work was not right (the owner's marks are then reduced for rework). */
+  @IsOptional()
+  @IsBoolean()
+  is_rework?: boolean;
 
   // Required only when the target WorkflowStatus has requires_hold_reason=true
   // (docs/10-OPEN-DECISIONS.md §H1) — validated in the service, not here, since that's
@@ -171,6 +219,22 @@ export class TransitionTaskDto {
   @IsOptional()
   @IsUUID()
   on_hold_reason_id?: string;
+
+  /** Who or what the task is waiting on (shown on the task and in reminders). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  on_hold_note?: string;
+
+  /** Completing a task late: the day the work was really finished (YYYY-MM-DD). Reviewers are told. */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'finished_on must be YYYY-MM-DD' })
+  finished_on?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  finish_note?: string;
 }
 
 export class SubmitEstimateDto {
@@ -206,13 +270,20 @@ export class CreateCommentDto {
 }
 
 export class TaskListQueryDto {
+  /** Every task that was live in this month (planned, worked, finished or still open then), all in one answer. */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}$/, { message: 'month must be YYYY-MM' })
+  month?: string;
+
   @IsOptional()
   @IsUUID()
   department_id?: string;
 
+  // One stage or several (a comma-separated list): the list filter lets people pick more than one.
   @IsOptional()
-  @IsUUID()
-  status_id?: string;
+  @Transform(({ value }) => (typeof value === 'string' ? value.split(',').filter(Boolean) : value))
+  @IsUUID('all', { each: true })
+  status_id?: string[];
 
   // A single UUID (the common case) or a comma-separated list — the latter powers the "whole
   // team" drill-down links (docs/10-OPEN-DECISIONS.md §M5: a manager's aggregate Overdue/Over
@@ -223,9 +294,11 @@ export class TaskListQueryDto {
   @IsUUID('all', { each: true })
   assignee_id?: string[];
 
+  // One priority or several (a comma-separated list).
   @IsOptional()
-  @IsUUID()
-  priority_id?: string;
+  @Transform(({ value }) => (typeof value === 'string' ? value.split(',').filter(Boolean) : value))
+  @IsUUID('all', { each: true })
+  priority_id?: string[];
 
   @IsOptional()
   @IsUUID()
@@ -234,6 +307,11 @@ export class TaskListQueryDto {
   @IsOptional()
   @IsString()
   q?: string;
+
+  /** One stage of the workflow: todo, in_progress, in_review, blocked, on_hold, done or cancelled. Filtered by the server, over every task, not only the ones already loaded. */
+  @IsOptional()
+  @IsIn(['todo', 'in_progress', 'in_review', 'blocked', 'on_hold', 'done', 'cancelled'])
+  stage?: 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'on_hold' | 'done' | 'cancelled';
 
   // Drill-down filters (docs/10-OPEN-DECISIONS.md §M5) — same business-day-overdue / logged-vs-
   // estimated-budget definitions the team dashboard's stat counts already use, so clicking a
@@ -246,6 +324,12 @@ export class TaskListQueryDto {
   @IsBoolean()
   overdue?: boolean;
 
+  /** With a search: also list matching subtasks (each is marked with the main task it belongs to). */
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' || value === true)
+  @IsBoolean()
+  include_subtasks?: boolean;
+
   @IsOptional()
   @Transform(({ value }) => value === 'true' || value === true)
   @IsBoolean()
@@ -255,6 +339,20 @@ export class TaskListQueryDto {
   @Transform(({ value }) => value === 'true' || value === true)
   @IsBoolean()
   due_this_week?: boolean;
+
+  // Date filter: keep tasks whose chosen date falls on or between two calendar days (YYYY-MM-DD, inclusive;
+  // either end may be left out for "since" / "until").
+  @IsOptional()
+  @IsIn(['due', 'start', 'created', 'completed'])
+  date_field?: 'due' | 'start' | 'created' | 'completed';
+
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'date_from must be YYYY-MM-DD' })
+  date_from?: string;
+
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'date_to must be YYYY-MM-DD' })
+  date_to?: string;
 
   @IsOptional()
   @IsString()
@@ -276,6 +374,11 @@ export class CreateTimeLogDto {
   @Min(1)
   minutes!: number;
 
+  /** Whose time it is: the owner or a collaborator of the task. Left out, it is the owner's (or your own when you work on the task). */
+  @IsOptional()
+  @IsUUID()
+  user_id?: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(1000)
@@ -286,20 +389,12 @@ export class CreateTimeLogDto {
   logged_at?: string;
 }
 
-export class CreateTaskDependencyDto {
-  @IsUUID()
-  depends_on_task_id!: string;
-
-  @IsString()
-  type!: 'blocks' | 'relates_to';
-}
-
 export class BulkTaskActionDto {
   @IsUUID('all', { each: true })
   ids!: string[];
 
-  @IsIn(['reassign', 'transition', 'archive'])
-  action!: 'reassign' | 'transition' | 'archive';
+  @IsIn(['reassign', 'transition', 'archive', 'delete'])
+  action!: 'reassign' | 'transition' | 'archive' | 'delete';
 
   /** Required when action === 'reassign' — the assignee UUID to set (or null to unassign). */
   @IsOptional()
@@ -338,6 +433,16 @@ export class ReviewActionDto {
   @IsIn(['approve', 'request_changes'])
   action!: 'approve' | 'request_changes';
 
+  /** Sending an overdue task back needs new dates: the person is not to blame that the review took long. */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'new_due_date must be YYYY-MM-DD' })
+  new_due_date?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  date_reason?: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(5000)
@@ -358,13 +463,22 @@ export class ResubmitReviewDto {
 }
 
 export class CreateTaskActionRequestDto {
-  @IsIn(['archive', 'delete'])
-  action_type!: 'archive' | 'delete';
+  @IsIn(['archive', 'delete', 'convert_to_call', 'finish_date'])
+  action_type!: 'archive' | 'delete' | 'convert_to_call' | 'finish_date';
+
+  /** Finish date: the day the work was really finished (YYYY-MM-DD). */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'finished_on must be YYYY-MM-DD' })
+  finished_on?: string;
 
   @IsOptional()
   @IsString()
   @MaxLength(2000)
   reason?: string;
+
+  /** Archive or delete: the person asking says whether the marks for the work already done should stay. */
+  @IsOptional()
+  keep_marks?: boolean;
 }
 
 export class DecideTaskActionRequestDto {
@@ -375,5 +489,164 @@ export class DecideTaskActionRequestDto {
   @IsString()
   @MaxLength(2000)
   reviewer_note?: string;
+
+  /** Approving an archive request: keep the marks for the work already done. */
+  @IsOptional()
+  keep_marks?: boolean;
 }
 
+
+export class CreateTimeRequestDto {
+  @IsInt()
+  @Min(1)
+  minutes!: number;
+
+  @IsString()
+  @MinLength(3)
+  @MaxLength(1000)
+  note!: string;
+
+  @IsOptional()
+  @IsDateString()
+  logged_at?: string;
+}
+
+export class CreateOvertimeRequestDto {
+  /** The day the work was done, YYYY-MM-DD. */
+  @IsString()
+  @MaxLength(10)
+  day!: string;
+
+  /** Hours worked, in minutes. Left out for a day-based task claimed only for weekend or holiday days: each such day counts as a whole day. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  minutes?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  end_day?: string;
+
+  @IsString()
+  @MinLength(3)
+  @MaxLength(1000)
+  note!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  proof?: string;
+}
+
+export class DecideOvertimeDto {
+  @IsIn(['approved', 'rejected'])
+  decision!: 'approved' | 'rejected';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reviewer_note?: string;
+}
+
+export class DecideTimeRequestDto {
+  @IsIn(['approved', 'rejected'])
+  decision!: 'approved' | 'rejected';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  reviewer_note?: string;
+}
+
+/** A manager's decision on the marks of a task that was finished without work or entered for past dates. */
+export class DecideMarksDto {
+  @IsIn(['approved', 'rejected'])
+  decision!: 'approved' | 'rejected';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  note?: string;
+}
+
+/** Admin correction of a task's outcome: when it really finished, and how much time it really took. */
+export class AdjustTaskOutcomeDto {
+  /** YYYY-MM-DD the work really finished (the "days used" follow it). */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'completed_on must be YYYY-MM-DD' })
+  completed_on?: string;
+
+  /** Group project: whose total time is being corrected. */
+  @IsOptional()
+  @IsUUID()
+  user_id?: string;
+
+  /** The real total time spent, in minutes. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(60 * 24 * 90)
+  total_minutes?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+export class AddMembersDto {
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID(undefined, { each: true })
+  user_ids!: string[];
+}
+
+export class AddCollaboratorsDto {
+  /** Working days of each invited person's own part (by user id). */
+  @IsOptional()
+  @IsObject()
+  part_days?: Record<string, number>;
+
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID(undefined, { each: true })
+  user_ids!: string[];
+
+  /** The owner's own part, set at the same time (optional). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  my_part?: string;
+
+  /** A note for the invited people about the part you would like them to do (applied to everyone in this call). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  part_note?: string;
+}
+
+export class RespondCollaboratorDto {
+  @IsBoolean()
+  accept!: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  part_description?: string;
+}
+
+export class UpdateCollaboratorPartDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  part_description?: string;
+
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'planned_start must be YYYY-MM-DD' })
+  planned_start?: string | null;
+
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'planned_end must be YYYY-MM-DD' })
+  planned_end?: string | null;
+}

@@ -19,6 +19,8 @@ export interface Holiday {
   /** Date-only (no time component) — a holiday is a whole day, not an instant. */
   date: string;
   name: string;
+  /** 'auto' = synced from the Indian holiday calendar; 'custom' = added by an admin. */
+  source: 'auto' | 'custom';
 }
 
 export const createHolidayCalendarSchema = z.object({

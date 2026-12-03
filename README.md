@@ -37,7 +37,8 @@ Sign in locally via the "dev sign-in (mock)" field on the login page with any se
 (e.g. `admin@econz.net`) — this exercises the exact same auth flow real Google Sign-In will
 use once Firebase/GCP OAuth credentials are provided (see `apps/api/src/auth/providers/`).
 
-Seeded accounts: `admin@econz.net` (Admin), `manager.dev@econz.net` (Manager), `employee.dev@econz.net` / `employee.sales@econz.net` (Employee).
+The seed creates only the Admin account; invite further users (any role) from **Admin → Users**, or run the
+smoke tests in `apps/api/test/smoke` which create their own.
 
 ## Mobile
 
@@ -45,6 +46,11 @@ Seeded accounts: `admin@econz.net` (Admin), `manager.dev@econz.net` (Manager), `
 cd apps/mobile
 npm run start   # Expo dev server — scan with Expo Go, or run --ios / --android
 ```
+
+## Operations
+
+Production deployment, secrets, the Cloud Scheduler job tick, backups and the role/scope rules are documented in
+[`docs/11-OPERATIONS.md`](./docs/11-OPERATIONS.md).
 
 ## Status
 

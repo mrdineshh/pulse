@@ -13,11 +13,11 @@ export function Badge({
   color?: string | null;
   className?: string;
 }) {
-  const c = (color ?? '#2563eb').toLowerCase();
+  const c = (color ?? '#3d5bff').toLowerCase();
 
-  let borderColor = '#2563eb';
+  let borderColor = '#3d5bff';
   if (c.includes('3b82f6') || c.includes('2563eb') || c.includes('blue') || c.includes('0284c7')) {
-    borderColor = '#2563eb';
+    borderColor = '#3d5bff';
   } else if (c.includes('10b981') || c.includes('059669') || c.includes('emerald') || c.includes('green') || c.includes('14b8a6')) {
     borderColor = '#10b981';
   } else if (c.includes('f59e0b') || c.includes('d97706') || c.includes('amber') || c.includes('yellow') || c.includes('orange') || c.includes('eab308')) {
@@ -32,12 +32,11 @@ export function Badge({
     borderColor = color;
   }
 
+  // Solid pastel pill: the status colour mixed with white (opaque), a dot, and deep text of the same colour.
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold tracking-wide whitespace-nowrap shrink-0 transition-all select-none bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs ${className}`}
-      style={{
-        border: `2px solid ${borderColor}`,
-      }}
+      className={`solid-badge inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold tracking-wide whitespace-nowrap shrink-0 select-none ${className}`}
+      style={{ ['--bc' as any]: borderColor }}
     >
       <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: borderColor }} />
       {children ?? label}

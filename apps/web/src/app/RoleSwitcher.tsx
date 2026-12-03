@@ -1,4 +1,5 @@
 import { useSessionStore } from '../lib/auth/session-store';
+import { roleLabel } from '@taskapp/shared-types';
 import { useSetActiveRole } from '../features/settings/hooks';
 import { resolveActiveRoleName } from '../lib/auth/roles';
 import { NeuSelect } from '../components/NeuSelect';
@@ -17,20 +18,20 @@ export function RoleSwitcher({ collapsed }: { collapsed: boolean }) {
 
   if (collapsed) {
     return (
-      <div className="px-1 pb-2 flex justify-center" title={`Viewing as ${activeName}`}>
+      <div className="mb-4 flex justify-center" title={`Viewing as ${roleLabel(activeName)}`}>
         <div
           className="flex h-8 w-8 items-center justify-center rounded-xl text-xs font-bold"
-          style={{ background: 'rgba(37,99,235,0.12)', color: '#2563EB' }}
+          style={{ background: 'var(--brand-soft)', color: 'var(--brand)' }}
         >
-          {activeName?.[0] ?? '?'}
+          {roleLabel(activeName)?.[0] ?? '?'}
         </div>
       </div>
     );
   }
 
   return (
-    <div className="px-1 pb-2">
-      <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-faint)' }}>
+    <div className="mb-4 px-1">
+      <label className="mb-1.5 block px-3 text-[10px] font-bold uppercase tracking-widest" style={{ color: 'var(--text-faint)' }}>
         Viewing as
       </label>
       <NeuSelect
@@ -39,7 +40,7 @@ export function RoleSwitcher({ collapsed }: { collapsed: boolean }) {
         disabled={setActiveRole.isPending}
         options={currentUser.roles.map((role) => ({
           value: role.id,
-          label: role.name,
+          label: roleLabel(role.name),
         }))}
         compact
         style={{ width: '100%' }}

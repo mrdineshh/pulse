@@ -1,0 +1,225 @@
+# Pulse: handover for a new session
+
+Written 2026-12-02 by the previous session, just before a clean-up of old files and chats. **Read this file first, then the 16 notes in the memory folder (listed in section 14), then the rule pages `docs/12` to `docs/15`.** Nothing in here is a secret; no passwords, tokens or e-mail addresses are written down on purpose.
+
+---
+
+## 1. What Pulse is
+
+Pulse (code name TaskApp) is a task, calls and scoring app for one company (econz.net). People are in departments (for example GCP-Tech, GCP-Pre-sales). They create tasks and subtasks, log time, make calls (Pre-sales), and the app turns the work into **marks** and a **score out of 100** each month, with medals. Managers and heads review work and answer requests. There is an in-app AI assistant, e-mail and desktop notifications, reports, a timesheet, a timeline, a Kanban board, holidays and leave.
+
+- Live address: https://pulse.econz.cloud (web). API: Cloud Run service `taskapp-api` (url `https://taskapp-api-jnimlvkvmq-uc.a.run.app`).
+- The owner is the person talking to you. They are also the Admin ("Sujeeth" in the app). They test every screen themselves, as every role, and answer questions in the style "1-a, 2-b" or a numbered list with "your pick" for things you may decide.
+- The owner checks real data, not fake data (see section 10).
+
+## 2. The most important rules (from the owner; never break them)
+
+1. **Never deploy until the owner says "deploy"** (or "fix everything and deploy" etc.). Before saying "nothing is pending", re-read the whole discussion and list every promise.
+2. **Production data is only edited for a record the owner names**, as a one-off script outside the app code, in a transaction, reporting exactly what changed. The app itself must never do such edits on its own.
+3. **Scoring changes**: re-audit every task for every person and show before and after to the owner first. Scores are computed live, so a rule change moves every old month.
+4. **Never print tokens or credentials.** Do not put the owner's e-mail or other personal details into any outside service request.
+5. **Do not try to get around the Windows Smart App Control block** (section 10).
+6. **Do not change the owner's "Viewing as" role** in the app.
+7. **Nothing is committed to git or pushed** ("GitHub: not now", owner answer 2026-12-01). If you are ever asked to commit: end messages with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`; pull-request bodies end with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+8. Do not start sub-agents unless the owner asks.
+9. **What's new screen was removed (2026-12-01); do not bring it back.** Only "All features" stays (the guide in the profile menu and Settings). Keep it true: every change updates `apps/api/src/whats-new/features.content.ts` (no apostrophes inside its single-quoted strings).
+10. **Every deploy adds a short dated entry** (plain words, no symbols, no emojis, no apostrophes) at the top of `APP_UPDATES` in `apps/api/src/assistant/updates.content.ts`, and the assistant knowledge `apps/api/src/assistant/knowledge.ts` is kept current.
+11. The Gantt chart is set aside: `apps/web/src/pages/tasks/TimelineWithGantt.tsx` is imported by nothing and must not be linked or deleted until the owner asks. The **My team page was removed**; do not add it back. Nothing is pinned.
+12. Owner answers 2026-12-01: the Management role stays as it is; e-mails keep starting at 8:00.
+
+### Writing and look rules
+
+- Plain, simple English, one line of explanation is enough in a pop-up, form or page. No emojis. Say what happened and what to do.
+- All notification and mail words live in `apps/api/src/notifications/messages.ts`; the web app shows the server's words. Requests shown to managers, heads and admins must say who is asking, what they want, on which task and why. A reminder must never arrive for a task that is already completed (held mails are re-checked in `held-mail.ts`).
+- Show people by **first name** where space is tight (`<FirstName>` in `apps/web/src/components/ui/FirstName.tsx`, hook `useShortName` in `apps/web/src/lib/names.ts`). Full names stay on profiles, in people pickers and in the Admin console.
+- Use the shared **Avatar** (`apps/web/src/components/ui/Avatar.tsx`) wherever a person is shown, never hand-made initials.
+- Page addresses show names only (`/tasks/<name>`, `/tasks/<main>/<sub>`, `/reports/<name>`): never ids or serial numbers (the serial `task_number` exists only in the database).
+- Only the name of a task, report or person opens it, never the whole row. Close buttons are one small circle. Chips are small rounded rectangles (thin border). No text cut with dots. App blue is `#3d5bff`. No half-drawn pages; smooth transitions.
+- Every filter and date range keeps the person's last choice (`usePersistedState`); every page opens scrolled to the top.
+- Form fields share one look (`.pk-*` pickers, rounded inputs). New boxes use theme tokens (`--surface`, `--surface-2`, `--line`, `--ink*`), not raw Tailwind slate/white. Never use `animation-fill-mode: both` with transform on page wrappers or `filter` on containers (it traps position:fixed pop-ups).
+- Light and dark themes are both designed (dark = "Obsidian" palette at the end of `apps/web/src/styles/index.css`). Always check both themes before reporting a screen done.
+- Every number on the scorecard has a one-line plain explanation.
+
+## 3. Repository layout (npm workspaces + turbo)
+
+Root: `c:\Projects\Task Management` (Windows; Git Bash and PowerShell both work).
+
+```
+apps/api        NestJS + Prisma + PostgreSQL (the whole backend)
+apps/web        Vite + React + TypeScript + Tailwind + TanStack Query (the web app)
+packages/shared-types   types, Zod schemas and shared rules used by both (effort, workdays, scorecard, rbac ...)
+packages/api-client     typed client used by the web app
+packages/config         shared tsconfig/eslint settings
+infra/          Terraform for a fresh GCP set-up (written, NOT applied; production was built by hand)
+docs/           00 to 15 numbered pages (see section 13)
+```
+
+Back end modules under `apps/api/src`: `assistant` (AI helper, read only, Vertex), `audit`, `auth` (Google sign-in; mock "dev" sign-in locally), `bug-reports`, `calls`, `common` (guards, scope, business days, team utils, mail action tokens, view-only, kms crypto), `custom-fields`, `dashboards`, `declined-requests`, `departments`, `holiday-calendars`, `integration-settings` (SMTP settings, encrypted), `jobs` (the minute tick), `leave`, `monitoring` (used internally only), `notifications` (service, `messages.ts`, mail templates), `on-hold-reasons`, `organization`, `priorities`, `prisma`, `rbac`, `recognition`, `reminders`, `reports`, `scorecards`, `sla`, `stats`, `storage`, `system-health`, `tasks`, `timesheet`, `users`, `whats-new` (holds `features.content.ts`; the screen itself is gone), `workflows`.
+
+Web: `apps/web/src/{app (Shell, routes), components, features/{admin,auth,calls,reports,settings,tasks}, lib, pages/{admin,calls,dashboard,notifications,reports,scorecard,settings,tasks}, styles}`. Task page: `pages/tasks/TaskDetailPage.tsx`, new-task form `features/tasks/NewTaskForm.tsx`.
+
+Database: `apps/api/prisma/schema.prisma`, migrations in `apps/api/prisma/migrations` (about 60, the newest is `20261201000000_group_projects_and_parts`), seed `prisma/seed.ts` (creates only the Admin; additive and safe), `cleanup.ts` refuses to run without `CONFIRM_DESTRUCTIVE_CLEANUP=yes`.
+
+## 4. IMPORTANT: the git state
+
+Nothing from the last weeks was ever committed. `git status` shows about 474 changed paths: about 295 **untracked** (new source files, new migrations, new specs) and about 166 modified, on `main`, last commit "fix(tasks): resilient task creation ...". **The untracked files have no copy anywhere except this disk and the live deployed images.** Do not run `git clean`, `git checkout .` or `git stash -u`. Do not delete untracked source, migrations or specs. If the owner ever agrees to commit, do it in logical pieces and keep the migrations.
+
+## 5. Run, build, test (local)
+
+```bash
+npm install                      # root; postinstall runs patch-package (see section 15 note about patches)
+npx turbo run build              # builds shared-types, api-client, api, web
+cd apps/api && npx jest          # about 534 tests in 67 suites, all passing at last count (2026-12-01)
+cd apps/web && npx tsc -b        # web type check
+cd apps/api && npx tsc --noEmit -p tsconfig.json   # api type check
+```
+
+- A local PostgreSQL **cannot run on this computer** (section 10). So the usual "run the whole app locally with a database" is not possible. See section 10 for how real-data checks were done instead.
+- `apps/api/test/smoke/` holds end-to-end smoke scripts for a throwaway local Postgres and `post-deploy.mjs` which is run against live after each deploy.
+- Jest specs sit next to the code (`*.spec.ts`). The notification wording has a test that every notification type has an entry in `messages.ts`; the view-only guard is tested against every route.
+- When adding a rule, add a spec next to it (past specs: `scorecards/team-work.spec.ts`, `tasks/team-flows.spec.ts`, `notifications/project-notices.spec.ts`, `tasks/team-time.spec.ts`, `scorecards/today-so-far.spec.ts`).
+
+## 6. Cloud set-up (production)
+
+| Piece | Value |
+|---|---|
+| GCP project | `testing-sujeeth` (also hosts other apps: ai-interviewer, bfsi, healthai, hr-agent, crm; never touch them) |
+| Region | `us-central1` |
+| Web | Cloud Run `taskapp-web` (serve-handler through `apps/web/server.mjs`), domain pulse.econz.cloud |
+| API | Cloud Run `taskapp-api` |
+| Database | Cloud SQL Postgres 15, instance `taskapp-db`, database `taskmanagement` |
+| Files | bucket `taskapp-attachments-testing-sujeeth` |
+| Secrets | Secret Manager, all `taskapp-*`: `taskapp-database-url`, `taskapp-jwt-access`, `taskapp-jwt-refresh`, `taskapp-jobs-token`, `taskapp-secrets-key` (see `docs/11-OPERATIONS.md`) |
+| Background jobs | Cloud Scheduler `taskapp-jobs-tick` calls `POST /api/v1/internal/jobs/tick` every minute with header `x-jobs-token`; production runs with `RUN_INLINE_JOBS=false` |
+| Mail | SMTP settings are saved in the database (Admin, Integrations), the password encrypted with KMS/`SECRETS_ENCRYPTION_KEY`; mail goes out through Google Workspace SMTP; mails use one shared light template `notifications/mail/mail-template.ts` |
+| Auth | Google sign-in; the `dev` mock provider must never be on in production (the API refuses to start if it is) |
+
+Backup schedule: automatic daily backups with point-in-time recovery (21:00 UTC). The 4 AM IST Saturday maintenance window and moving the backup time are commands the **owner runs themselves** (you were blocked from changing them).
+
+## 7. How to deploy (only when the owner says "deploy")
+
+1. Add the dated entry in `updates.content.ts`; update `features.content.ts`, `knowledge.ts` and the docs for any changed rule.
+2. Build and run tests locally: `npx turbo run build`, `npx jest` in `apps/api`, `npx tsc -b` in web.
+3. Back up the database first (always):
+   `gcloud sql backups create --instance=taskapp-db --project=testing-sujeeth --description="before deploy ..."`
+4. Build both (run each in the background, they take several minutes):
+   `gcloud builds submit --config=apps/web/cloudbuild.yaml . --project=testing-sujeeth`
+   `gcloud builds submit --config=apps/api/cloudbuild.yaml . --project=testing-sujeeth`
+   The API container runs `prisma migrate deploy` when it starts, so migrations apply by themselves (advisory lock; safe). If a migration is risky, take the backup right before.
+5. Check the latest revisions of `taskapp-api` and `taskapp-web` are at 100% traffic (`gcloud run services describe ...` or `gcloud run revisions list`).
+6. Run the smoke test: `node apps/api/test/smoke/post-deploy.mjs https://pulse.econz.cloud https://taskapp-api-jnimlvkvmq-uc.a.run.app`.
+7. Check the error logs of the new revisions (`gcloud logging read` filtered to the new revision, severity>=ERROR).
+8. Tell the owner what changed, in plain words.
+
+`.gcloudignore` keeps node_modules, dist, .git, `.env*` out of the upload; `.dockerignore` keeps `docs`, `infra`, `apps/mobile`, tests data, `.env*` out of the image.
+
+### Release state at the time of writing (also in the memory note `release-state-2026-11-30`)
+
+- **Live: `taskapp-api-00169-rk2`, `taskapp-web-00161-k6g`** (released 2026-12-01 about 18:20 IST).
+- **Rollback point:** api `00168-vpb`, web `00160-5v9`; database backup `1796128764717` (taken before that release). Earlier backups: `1796124932353` (before the group-project deploy), `1796121783646` (before that migration), `1796107120407` (Viewer role).
+- Release history: 13 Nov (api 00131 / web 00125, new design), 16 Nov (00135/00129), 28 Nov (date counting rules live), 30 Nov evening (api 00166 / web 00158: new scoring), Viewer role (00167/00159), group projects (00168/00160), fixes (00169/00161).
+- Rollback = send traffic back to the old revisions (`gcloud run services update-traffic taskapp-api --to-revisions=taskapp-api-00168-vpb=100 --region us-central1`), and only restore the database from the backup if a migration must be undone (ask the owner first; it loses data after the backup).
+
+### One-off production changes done (all approved by the owner, scripts kept outside app code)
+
+- Task #208 estimate changed 1 to 2.
+- Two scorecard-crash system-health issues marked fixed.
+- Task #212 "Recruiter Agent" made a **group project** of the owner and Pardhesh from 30 Nov (no notice sent to Pardhesh); it shows worth 75 in total, 37.5 each.
+- A weekend overtime grant (`grant-weekend3`).
+- 12 Nov: four pending requests approved in the owner's name (3 back-dated tasks, 1 finish date).
+- Old one-offs: a subtask completed for the owner on 8 Nov (rule: never again unless asked).
+- The only group project on live is #212. No relay (collaborator) tasks of the new kind exist yet.
+
+## 8. Roles and access (see `docs/14-ROLES.md`, `docs/11-OPERATIONS.md`)
+
+Roles: Employee, Manager, Head of Department, Management (read-only, organisation-wide), Viewer (added 2026-12-01, see below), Admin. Employee/Manager/Head are per department; Management and Admin are organisation-wide. "Viewing as" lets a person with several roles pick the role they act as (`RoleSwitcher`). Permissions are checked by `PermissionGuard`/`RbacService`; `seesEveryone()` decides who sees all departments.
+
+- Manager or above = holds `task.delete`. Manager cannot approve their own work; Head, Management (read) and Admin can approve.
+- **Viewer**: sees everything outside the Admin console, changes nothing (guard `common/view-only.ts`, tested against every route), fixed permissions, stands alone (no other role, not scored, cannot be assigned work), given by an Admin from Admin, Users. 0 holders on live at last check.
+- A person's manager is chosen by an admin or set automatically (Head of the primary department, otherwise a Manager; flag `manager_is_auto`).
+- Per-user access: extra/blocked permissions, suspension, deactivation, permanent deletion of deactivated accounts (anonymised when history refers to them). The last active Admin cannot be removed.
+- Settings shows Requests only to people who hold `task.review` or `task.delete` in the role they are viewing as.
+- Task approval: a task done without any recorded work earns no marks until a higher role decides (approve or refuse with a reason, declined requests stay visible in Settings, Declined requests, and can be approved again; once approved it is final). A request waiting on a higher role can be reminded after 1 day, then once per 24h (in-app and desktop only, never e-mail).
+
+## 9. How marks and scores work (summary; the full text is `docs/12`, `docs/13`, `docs/15`)
+
+**Working day**: 8 hours, 9:30 to 18:30, lunch not counted; weekends, company holidays (one organisation-wide calendar, admin edits) and approved leave are not working days. Time zone India (IST); all date maths use IST.
+
+**A task** is counted in days or in hours-per-day (0.25 to 8 hours). Planned effort = working days between start and end (or days x hours a day). Worth = planned effort in days x the department's marks per day.
+
+- **85% daily / 15% finishing**: 85% of the worth is paid day by day while the task is In Progress (hours whole, every started hour counts, one person at most 8 hours a day; several tasks the same day share the 8 hours in whole hours: running clocks first, then work finished that day, then the rest). 15% is paid on finishing. A task running past a month gets each month's finishing share on that month's last working day and keeps it.
+- **Early finish** earns nothing extra; unused days are not paid. A day-based task of 3+ days finished using under 40% of its plan waits for a manager (marks 0 until decided; 5% underuse deduction).
+- **Late**: 5% of worth taken off once (10% if a manager gave it as high priority and it is late). Priority bonus (High 20%, Urgent/Critical 30%) only for work a manager gave to someone else.
+- **Over budget**: work beyond 25% over plan is credited at 85%. **Rework** after a 60 minute grace at 80%. **Cancelled** tasks keep the daily marks for days worked. **Subtasks** are work like any task (own marks and days; the main task gives up the same hours; it keeps a small share while subtasks run).
+- **+1 mark per finished task or subtask** (with work behind it).
+- **Overtime**: weekend/holiday/outside-hours work earns marks plus a **10% outside-hours bonus** (`outside_hours_bonus_pct`). Day tasks need a manager-approved request; weekend-only tasks count by themselves. Cap 4 hours/day for evenings.
+- **Calls** (Pre-sales and Tech): points per typical call (5), half for the customer once a day, half for length against the department's typical call (median of the last 90 days, kept between 15 and 60 minutes); at most 8 hours of calls a day.
+- **Score out of 100** = your marks / **full marks** x 100, never above 100; full marks = average marks of the **better half** of the team in that period (this month only, no locking, all months from October). Tech: calls recover up to 10% of the missing points. Pre-sales: tasks and calls weigh the same (50/50). A quiet period cannot hand out 100 (full marks never below 25% of a busy person). Gold/Silver/Bronze = top three in a department each month (ties share). Only Employees are scored; managers/heads get a leadership scorecard (answering requests, reviewing, team results...). Admin, Management, Viewer are not scored.
+- **Which month**: a task belongs to the month of its end date; marks split by days worked only if it runs into the end date's month. "Tasks finished" counts once, in the month it was completed or its end-date month if completed later.
+- **Today** counts only the hours passed since 9:30 over a person's whole day (a task finished today keeps its whole day).
+- **Leave**: days on approved leave earn nothing and do not count against the person; a leave hold never moves the end date.
+- **Holds and review**: waiting time earns nothing; the end date moves one working day for each working day the task is still waiting at 18:30 and has waited 3+ hours that day. A task not overdue when put on hold never shows a past end date.
+- **Dates** (`docs/13`): created / start / end / finished are four different things. A task may start up to **2 working days back**, no approval needed, the manager is told; only an admin can go further. The doer may move the end date later once by themselves (last 2 days, 1 to 3 working days, with a reason); other changes are requests. Finishing a late task: finish day at most 2 working days back.
+
+### Shared work (`docs/15-SHARED-WORK.md`, built 2026-12-01)
+
+`tasks.work_mode` is `group`, `relay` or empty.
+
+- **Group project (`group`)**: one task, one status, many people at once. People are added directly (no invitation) from the task's department, no limit, either while creating the task or later ("Add person"); the manager is told when an employee does it. Each person is a `task_collaborators` row with `joined_on`, `left_on`, `past_spans`, and their own clock `timer_started_at`. Everyone on it can move it (start, hold, review, complete) for all. Marks: each person earns **75% of a day's marks while 2 or more are on it (100% alone)** (`group_task_pct`), from their join day to the day before they leave, leave days excluded; late 5% for those on it at the end date; +1 for those still on at completion; a person taken off keeps earlier days (added and removed the same day = never counted). Time typed by hand or corrected on a group project must name the person (the "Whose time?" picker and the Admin "Adjust time or finish date" form). A manager on a group project is treated as doing own work, so cannot sign it off; admin or head can.
+- **Collaborators / relay (`relay`)**: one after another. Invited, join when they accept; each part has its own days and end date (`planned_start`, `planned_end`, `part_estimate`, helpers in `tasks/part-dates.ts`: `reflow`, `moveLaterParts`); the next person must have accepted before the current one can finish their part; finishing late shifts every later part; only a manager edits part dates; each person is scored on their own part as its own task. Tasks shared before 1 Dec 2026 keep the old "turns" behaviour.
+- Code: `common/team.util.ts` (`isGroupProject`, `staysOf`, `doersOf`, `onGroupProject` ...), `tasks/collaborators.service.ts`, `tasks/tasks.service.ts` (`createGroupProject`, per-member timers `bankMemberTimer`, `moveTimerToMember`, `sweepMemberTimers`), `scorecards/task-credit.ts`, `scorecards/team-view.ts` (one "view" per member so the existing scoring runs unchanged), `notifications/notifications.service.ts` (`TEAM_NOTICES` fan-out, `notifyOne`), `common/mail-action-token.ts` (`mailActionsFor`: mail buttons signed for the person who receives the mail).
+- Web: `features/tasks/{NewTaskForm,CollaboratorsWidget,GroupProject,CollaboratorInviteForm,SubtaskForm,TimeLogWidget,OutcomeAdjuster}.tsx`.
+- **Not tried against a real database yet**: creating, adding to, removing from and handing over shared tasks (automated tests and read-only live-data checks only). The owner was asked to try one test group project and one test collaborator task and tell you what they see. Expect small fixes.
+
+## 10. Testing on this machine (what works and what does not)
+
+- **Smart App Control (Windows) blocks `libpq.dll` of the `embedded-postgres` package**, so a local PostgreSQL cannot run. No PostgreSQL, Docker or WSL is installed. **Do not try to get around it** (owner's rule).
+- **Real-data checks that work**: start the Cloud SQL proxy `cloud-sql-proxy testing-sujeeth:us-central1:taskapp-db --address 127.0.0.1 --port 5497 --gcloud-auth` (port 5497; another project, HR Agent, listens on `[::1]:5499`; if gcloud says "Reauthentication failed" the owner must run `gcloud auth login`). Then run the built API (`apps/api/dist`) on port 3000 against the live database with the connection option `default_transaction_read_only=on`, `RUN_INLINE_JOBS=false`, `TZ=UTC`, mail and push stubbed, and a made-up `JWT_ACCESS_SECRET` to mint tokens per role. Allowed changes then fail at the database ("read-only transaction"). Queries take about 280 ms from here: keep the connection pool small (live limit 25), read in small batches.
+- Screen checks: Playwright (`playwright-core` with the installed Microsoft Edge at `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`) against `vite` on `http://localhost:5173` with `VITE_HIDE_DEV_LOGIN=true`, routing `/api/v1/**` through the read-only API and intercepting every write (captured, not passed on). Browser-side mocks can pretend a task is a group project. Always check light and dark.
+- Comparing scores between old and new code on live data: load holidays with `source != 'removed'`, score both versions at the same moment, run over every department and month (this found 0 differences for the group-project release across 30 scorecards).
+- If a local copy of production data is ever needed (not possible now): never copy `integration_settings` (SMTP secrets), `web_push_subscriptions`, `web_push_keys`; run with `RUN_INLINE_JOBS=false`; tell the owner it holds real data; delete it and stop the servers when they have checked.
+- Windows quirks: long here-documents can fail with ENAMETOOLONG; write patch scripts with the Write tool. On Git Bash use `MSYS_NO_PATHCONV=1` for URLs starting with `/`. gcloud on Windows prints the refresh secret's trailing newline as `\r\n`. VS Code chat does not run `!` commands. Signing in as other users needs the owner to run scripts in their own terminal.
+- Scratch files from the previous session lived in the session temp folder and have been deleted; the handful of one-off production scripts that were kept are listed in section 16.
+
+## 11. Notifications and mail
+
+- `NotificationsService.notify` creates in-app notices, may send mail and desktop push; for group projects it also tells the other members (`alsoOnProject`); `notifyOne` tells one person. Mail has a "What to do" box, a clear button and facts; "rejected" is written as "declined".
+- Reminder rules: a task left in To Do reminds only the assigned person (after 2 days, then every 2 days); reminders window 9:00 to 11:00; mail window starts 8:00; due-today mails for a finished task must never go out.
+- All words: `apps/api/src/notifications/messages.ts`. Notifications and desktop alerts show a subject; the full text is on click.
+
+## 12. Data model highlights (`apps/api/prisma/schema.prisma`)
+
+`users`, `departments`, `roles`/`user_roles` (department override), `tasks` (self-parent for subtasks, `work_mode`, `assignee_id`, estimate fields, `held_days`, `marks_status`), `task_collaborators` (relay and group members), `time_logs`, `task_activity`, `user_activity` (permanent admin log; DB triggers forbid UPDATE/DELETE/TRUNCATE on it and on `access_change_log`; never add a purge), `task_date_notes`, `task_action_requests`, `request_reminders`, `calls`, `leave`, `holidays` (org calendar, `source != 'removed'`), `notifications`, `web_push_*`, `integration_settings` (encrypted), `scorecard settings` (`variable_scoring`, `group_task_pct`, `outside_hours_bonus_pct`, `overdue_penalty_pct`, `subtask_*`), `system_health` issues, `bug_reports`, `announcements`, `access_grants`. Every subtask must have an owner (CHECK constraint `tasks_subtask_has_owner`). API responses are converted to snake_case by an interceptor (`snake-case-response.interceptor.ts`).
+
+## 13. Documentation that stays (in `docs/`)
+
+`00-OVERVIEW` `01-ARCHITECTURE` `02-DATA-MODEL` `03-RBAC-AUTH` `04-API-SPEC` `05-FEATURES` `06-FRONTEND-WEB` `08-INFRA-DEPLOYMENT` `09-TERRAFORM-IAC` `10-OPEN-DECISIONS` are the original design pages (written before many changes; parts are out of date, for example they mention a 6-hour day, a mobile app and Slack). The up-to-date pages are: `11-OPERATIONS` (runbook; its "6-hour day" and "Group tasks" paragraphs are old; section 9 here wins), `12-SCORING-RULES`, `13-DATE-AND-COUNTING-RULES`, `14-ROLES`, `15-SHARED-WORK`. Keep 12 to 15 current whenever a rule changes. `docs/07-FRONTEND-MOBILE.md` and the mobile app were removed in the clean-up (section 15).
+
+## 14. Memory notes (folder `C:\Users\GCP Intern 5\.claude\projects\c--Projects-Task-Management\memory\`)
+
+16 notes plus the index `MEMORY.md`. They are loaded automatically. In short: `past-entry-rules` (past-dated work, now without approval), `marks-approval-and-reminders` (marks wait for a manager; Remind button), `release-and-ui-rules`, `no-unrequested-data-edits`, `round3-decisions-2026-11-12` (8-hour day, overtime, medals, leave, Head visibility), `ui-redesign-2026-11` (design tokens and layouts, Obsidian dark), `assistant-updates-log`, `profile-pictures-everywhere`, `feedback-local-checks-use-prod-copy`, `date-counting-rules`, `gantt-and-my-team`, `release-state-2026-11-30` (live revisions and rollback; updated 2026-12-01), `new-scoring-idea` (live scoring rules and the owner's decisions), `message-wording-rules`, `local-database-blocked`, and a note pointing here. Some older notes describe features that were later removed (back-dated request flow, What's new, Monitor page, "How marks are given"): trust the docs and this file when they disagree.
+
+## 15. The clean-up of 2026-12-02 (what you will NOT find any more)
+
+At the owner's request the previous session deleted: the old planning/review documents (`PROJECT_MASTER_REVIEW.md`, `PULSE_PRODUCTION_UPGRADE_PLAN.md`, `SYSTEM_DOCUMENTATION.md`), `START_LOCAL.ps1`, the monthly `scorecard-2026-11.md/.csv` exports, `docs/Pulse-Complete-Documentation.pdf`, `docs/UI-INVENTORY.md`, `docs/SMTP-ARCHITECTURE-AND-OPERATIONS.md`, `docs/SMTP-INTEGRATION-GUIDE.md`, the **mobile app** (`apps/mobile`, `patches/`, `docs/07-FRONTEND-MOBILE.md`), build leftovers (`dist/`, `.turbo/`), the old scratch folders and the old chat transcripts. What they contained, in case you need it:
+
+- **Mobile app** (Expo React Native, `@taskapp/mobile`, about 32 files): a thin client that used `packages/api-client`. It was never part of production (the production images exclude it); it is recoverable from git history (it was tracked) if the owner ever wants it. `patches/` held 3 patch-package fixes for Expo and was only needed for it.
+- **SMTP docs** (written mid-November, partly out of date; the code is the truth): settings live in table `integration_settings` (key `smtp`, JSON `config` plus the password in `encrypted_config`, AES-256-GCM with key `SECRETS_ENCRYPTION_KEY` from secret `taskapp-secrets-key`; the API never returns the password). Admin edits them in Admin, Integrations (permission `integration_settings.manage`; the "Send test email" button mails the calling admin only). `MailService.send` (`apps/api/src/notifications/mail/mail.service.ts`) builds a new transport per send (so changed settings apply at once); port 587/25 = STARTTLS, 465 = implicit TLS; no username = no login (Google Workspace SMTP relay mode `smtp-relay.gmail.com:587`, which only works if the Cloud Run egress IP is allowed in Google Admin, Gmail, Routing, SMTP relay service; the egress IP was never confirmed to be fixed, so if mail suddenly fails with "relay access denied" check Cloud NAT / the egress address first); host resolved to IPv4 first; timeouts 15 s connect and 30 s socket; one retry on timeouts, none on auth failure or rejected recipient. With no settings saved, mail is only logged ("mock email"), never sent; a mail failure never rolls back a task action. In-app notices are always created; e-mail can be switched off per type by the user, except the mandatory reminder types. Recipients are internal only (sign-in restricted to the company domain). Reminder de-duplication, one-delivery-per-day report claims and job advisory locks stop double sends. Mails are now HTML (shared light template) although the old doc said plain text. Known gaps: no per-user daily cap, no bounce or complaint handling, no durable outbox (a mail is lost if SMTP is down; the in-app notice remains, `sentAt` stays empty), no List-Unsubscribe header. SPF, DKIM and DMARC for the sending domain are DNS and Google Admin settings outside the code (not verified from the repo).
+- **UI inventory**: a file-by-file list of web pages and components generated at the end of the redesign; the folder tree in section 3 and the code itself are the truth now.
+- **Old planning docs**: a master review of the beta (architecture, entities), a "beta to production" upgrade plan written for another agent (its items were done long ago: server-side job tick, runaway timers, Google sign-in on the login page...), and a system documentation page. All superseded by the docs 11 to 15 and this file.
+- Because `patches/` is gone, the root `package.json` `postinstall: patch-package` script and the `COPY patches/` lines of both Dockerfiles were removed in the same step. `patch-package` is still listed in root devDependencies and `package-lock.json` still lists the `apps/mobile` workspace on purpose (changing either would make `npm ci` complain; production builds already ran without `apps/mobile`). After these edits `npx turbo run build` passed locally and `npm ci --dry-run` accepted the lock. **A real Cloud Build has not run with the edited Dockerfiles yet: watch the `npm ci` step of the first deploy.** If it fails, run `npm install --package-lock-only` to refresh the lock, or ask the owner.
+- Run `npx turbo run build` once after cloning or cleaning: `dist/` folders (api, web, packages) were deleted and are needed by local scripts and type checks.
+
+## 16. Things a new session should do first
+
+1. Read this file, the memory notes, `docs/12` to `docs/15`.
+2. Run `git status` (do not clean anything), `cd apps/api && npx jest`, `npx turbo run build` to confirm everything is green.
+3. Ask the owner how their test of a **group project** and a **collaborator (relay) task** went; fix what they find; deploy only when told.
+4. Keep the open question list from the owner in mind: managers' and heads' own tasks earn no marks (options given earlier, not decided); the Gantt may come back; "GitHub: not now".
+5. Kept one-off scripts (they changed live data once each and must NOT be re-run): `apply-finish.cjs`, `apply-local.cjs`, `fix-208.cjs`, `grant-weekend3.cjs`, `fix-health-dec01.cjs`, `make-212-group.cjs`, `migrate-dec01.cjs`, in the session scratch folder (`%TEMP%\claude\7d81c61f753e0055\3d9c4d08-...\scratchpad`). They may be gone by the time you read this; they are examples of the style (one transaction, only the named record, report what changed).
+
+## 17. How the owner works with you
+
+- Answers in numbered form ("1-a, 2-b", "your pick"), pastes screenshots of what they see, checks every screen as every role. Wants fewer words on screen, plain English, and honest reports ("not tried against a real database" is a normal and welcome thing to say).
+- Wants the real picture of data and scores before and after any change to scoring.
+- Do not nag with questions you can decide yourself; do ask when a decision changes scores, data or the look in a way they have not chosen.

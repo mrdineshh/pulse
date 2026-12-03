@@ -61,9 +61,9 @@ export function BackButton({ fallbackTo, className = '', label = 'Back' }: BackB
       onClick={handleBack}
       title="Go back (Alt + ←)"
       aria-label="Go back to previous page"
-      className={`inline-flex items-center gap-1.5 btn-neu !py-1.5 !px-3 !text-xs !font-semibold shrink-0 ${className}`}
+      className={`btn-back ${className}`}
     >
-      <ArrowLeft className="w-3.5 h-3.5" />
+      <ArrowLeft className="w-4 h-4" />
       <span>{label}</span>
     </button>
   );

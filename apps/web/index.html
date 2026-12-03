@@ -2,30 +2,64 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Pulse</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/favicon.svg" />
-    <!-- Studio Desk direction (docs/10-OPEN-DECISIONS.md §M5): Fraunces for headings, Karla
-         for body/UI chrome. preconnect first since these block first paint otherwise. -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Karla:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <script>
-      // Applied before React mounts to avoid a flash of the wrong theme on load
-      // (docs/10-OPEN-DECISIONS.md §L) — mirrors the resolution logic in
-      // src/lib/theme/useTheme.ts exactly (localStorage 'taskapp.theme', falling back to the
-      // OS preference).
+      // The theme is set before anything draws, so there is no flash of the wrong one.
       (function () {
-        var pref = localStorage.getItem('taskapp.theme') || 'system';
+        var pref = localStorage.getItem('taskapp.theme') || 'light';
         var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        // the dark theme is switched off for now (see DARK_THEME_ENABLED in src/lib/theme/useTheme.ts): the page is always light
+        dark = false;
         if (dark) document.documentElement.classList.add('dark');
+        var tone = localStorage.getItem('taskapp.darkTone');
+        if (tone === 'graphite') document.documentElement.setAttribute('data-tone', 'graphite');
       })();
     </script>
+    <style>
+      /* shown the instant the page opens, before any script has arrived: the same mark the app uses while it loads, in the same spot */
+      #boot-splash { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; background: #f3f5fa; transition: opacity 0.35s ease; }
+      html.dark #boot-splash { background: #0e1932; }
+      #boot-splash.boot-splash-leave { opacity: 0; pointer-events: none; }
+      #boot-splash .pm { position: relative; width: 104px; height: 104px; display: flex; align-items: center; justify-content: center; }
+      #boot-splash .ring { position: absolute; inset: 0; border-radius: 50%;
+        -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3.3px), #000 calc(100% - 2.8px));
+        mask: radial-gradient(farthest-side, transparent calc(100% - 3.3px), #000 calc(100% - 2.8px)); }
+      #boot-splash .track { background: rgba(61, 91, 255, 0.12); }
+      #boot-splash .arc { background: conic-gradient(from 0deg, transparent 0deg, transparent 80deg, rgba(61, 91, 255, 0.35) 210deg, #3d5bff 360deg); animation: bootTurn 1.6s linear infinite; }
+      #boot-splash .head { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 50% 1.65px, #3d5bff 1.65px, transparent 2.25px); animation: bootTurn 1.6s linear infinite; }
+      #boot-splash svg { position: relative; overflow: visible; }
+      #boot-splash path { fill: none; stroke: #3d5bff; stroke-linecap: round; stroke-linejoin: round; }
+      #boot-splash .beat { position: relative; width: 64px; height: 46px; }
+      #boot-splash .beat svg { display: block; position: static; }
+      #boot-splash .rest { opacity: 0.16; }
+      #boot-splash .rest path { stroke-width: 2; }
+      #boot-splash .draw path { stroke-width: 2.4; }
+      #boot-splash .on { position: absolute; inset: -4px; overflow: hidden; animation: bootSlide 1.6s linear infinite; }
+      #boot-splash .still { position: absolute; inset: 0; padding: 4px; animation: bootCounter 1.6s linear infinite; }
+      @keyframes bootTurn { to { transform: rotate(360deg); } }
+      @keyframes bootSlide { 0% { transform: translateX(-100%); } 55%, 75% { transform: translateX(0); } 100% { transform: translateX(100%); } }
+      @keyframes bootCounter { 0% { transform: translateX(100%); } 55%, 75% { transform: translateX(0); } 100% { transform: translateX(-100%); } }
+      @media (prefers-reduced-motion: reduce) { #boot-splash .arc, #boot-splash .head, #boot-splash .on, #boot-splash .still { animation: none; } }
+    </style>
   </head>
   <body>
+    <div id="boot-splash" role="status" aria-label="Loading">
+      <div class="pm">
+        <span class="ring track"></span>
+        <span class="ring arc"></span>
+        <span class="head"></span>
+        <div class="beat" aria-hidden="true">
+          <svg class="rest" width="64" height="46" viewBox="1 5 30 22"><path d="M3 16h6.5l3.2-8 6.4 16 3.2-8H29" /></svg>
+          <div class="on"><div class="still"><svg class="draw" width="64" height="46" viewBox="1 5 30 22"><path d="M3 16h6.5l3.2-8 6.4 16 3.2-8H29" /></svg></div></div>
+        </div>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

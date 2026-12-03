@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
@@ -42,10 +42,18 @@ export class OnHoldReasonsController {
   async remove(@Param('id') id: string) {
     const existing = await this.prisma.onHoldReason.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('On-hold reason not found');
-    // Soft-deactivate, not a hard delete — tasks may still reference this reason (Task.onHoldReasonId
-    // is ON DELETE SET NULL, but preserving history in existing tasks' activity logs matters more
-    // than allowing true deletion; same reasoning as Department/PriorityDefinition's is_active flag).
+    // Putting a task on hold needs a reason to pick, so the last active one stays.
+    if (existing.isActive && (await this.prisma.onHoldReason.count({ where: { isActive: true } })) <= 1) {
+      throw new BadRequestException('This is the last active reason. Add another one first, because a task on hold needs a reason to pick.');
+    }
+    // A reason that no task has ever used is deleted for good. One that tasks still point to is switched off instead,
+    // so the history on those tasks keeps its wording.
+    const used = await this.prisma.task.count({ where: { onHoldReasonId: id } });
+    if (used === 0) {
+      await this.prisma.onHoldReason.delete({ where: { id } });
+      return { success: true, mode: 'deleted' as const };
+    }
     await this.prisma.onHoldReason.update({ where: { id }, data: { isActive: false } });
-    return { success: true };
+    return { success: true, mode: 'deactivated' as const, used_by_tasks: used };
   }
 }

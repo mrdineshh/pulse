@@ -1,6 +1,16 @@
 import { PrismaClient } from '@prisma/client';
 
-const DATABASE_URL = process.env.DATABASE_URL || 'postgresql://postgres:TaskAppSecureDb2026!@104.154.250.83:5432/taskmanagement?sslmode=disable';
+/** Dev scripts never fall back to a hardcoded database — point DATABASE_URL at the target explicitly. */
+function requireDatabaseUrl(): string {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    console.error('DATABASE_URL is required.');
+    process.exit(1);
+  }
+  return url;
+}
+
+const DATABASE_URL = requireDatabaseUrl();
 
 const prisma = new PrismaClient({
   datasources: {

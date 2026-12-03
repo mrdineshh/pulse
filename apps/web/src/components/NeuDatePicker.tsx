@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { holidayName } from '../lib/holidays/useOrgHolidays';
 import { createPortal } from 'react-dom';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, X } from 'lucide-react';
 
@@ -30,7 +31,7 @@ function formatDisplay(iso: string): string {
   const d = Number(parts[2]);
   if (isNaN(y) || isNaN(m) || isNaN(d)) return iso;
   const dt = new Date(y, m, d);
-  return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  return dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 function toIso(y: number, m: number, d: number): string {
@@ -89,8 +90,8 @@ export function NeuDatePicker({
     const rect = containerRef.current.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return;
 
-    const calendarWidth = 288; // 18rem
-    const calendarHeight = 330;
+    const calendarWidth = 330; // 23rem at this app size
+    const calendarHeight = 392;
 
     let left = rect.left;
     if (left + calendarWidth > window.innerWidth - 12) {
@@ -183,6 +184,8 @@ export function NeuDatePicker({
   function selectToday() {
     const today = new Date();
     const iso = toIso(today.getFullYear(), today.getMonth(), today.getDate());
+    // "Today" must respect the allowed range (e.g. a due date can't be before the start date).
+    if ((min && iso < min) || (max && iso > max)) return;
     onChange(iso);
     setOpen(false);
   }
@@ -258,173 +261,109 @@ export function NeuDatePicker({
     });
   }
 
-  const py = compact ? '0.375rem' : '0.5rem';
-  const px = compact ? '0.75rem' : '0.875rem';
-  const fs = compact ? '0.75rem' : '0.875rem';
-
   return (
     <div
       ref={containerRef}
       className={`relative inline-flex flex-col ${className}`}
       style={style}
     >
-      {/* Trigger Button */}
+      {/* Trigger */}
       <button
         type="button"
         disabled={disabled}
         onClick={toggleOpen}
-        className="flex items-center justify-between gap-2 text-left transition-all w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 shadow-2xs"
-        style={{
-          padding: `${py} ${px}`,
-          fontSize: fs,
-          borderRadius: '0.625rem',
-          color: value ? 'var(--text-primary)' : 'var(--text-faint)',
-          boxShadow: open ? '0 0 0 3px rgba(37,99,235,0.15)' : undefined,
-          outline: 'none',
-          cursor: disabled ? 'not-allowed' : 'pointer',
-          opacity: disabled ? 0.5 : 1,
-          fontFamily: '"Inter", ui-sans-serif, system-ui, sans-serif',
-        }}
+        aria-expanded={open}
+        className={`pk-trigger ${compact ? 'compact' : ''}`}
       >
-        <span className="truncate">{value ? formatDisplay(value) : placeholder}</span>
-        <div className="flex items-center gap-1 shrink-0">
+        <span className={`min-w-0 break-words ${value ? '' : 'pk-ph'}`}>{value ? formatDisplay(value) : placeholder}</span>
+        <span className="flex items-center gap-1 shrink-0">
           {value && !disabled && (
             <span
               role="button"
               tabIndex={0}
               onClick={clearDate}
               onKeyDown={(e) => e.key === 'Enter' && clearDate()}
-              className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
+              className="pk-x"
               title="Clear date"
             >
               <X className="w-3 h-3" />
             </span>
           )}
-          <CalendarIcon
-            className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 transition-transform duration-200"
-            style={{ transform: open ? 'scale(1.1)' : 'scale(1)' }}
-          />
-        </div>
+          <CalendarIcon className="pk-ico" />
+        </span>
       </button>
 
-      {/* Calendar Portal Popover */}
+      {/* Calendar */}
       {open &&
         createPortal(
           <div
             ref={popoverRef}
-            className="p-3 animate-pop-in select-none border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl"
+            data-keep-open="true"
+            className="pk-pop cal animate-pop-in select-none"
             style={{
-              position: 'fixed',
               left: `${coords.left}px`,
               top: coords.top !== undefined ? `${coords.top}px` : undefined,
               bottom: coords.bottom !== undefined ? `${coords.bottom}px` : undefined,
-              width: '18rem',
-              borderRadius: '1rem',
-              zIndex: 999999,
-              fontFamily: '"Inter", ui-sans-serif, system-ui, sans-serif',
             }}
           >
-            {/* Header: Month / Year with Prev & Next buttons */}
-            <div className="flex items-center justify-between mb-2.5 px-1">
-              <span className="text-xs font-bold tracking-tight text-slate-800 dark:text-slate-100">
-                {MONTH_NAMES[viewMonth]} {viewYear}
-              </span>
+            <div className="cal-head">
+              <span className="cal-title">{MONTH_NAMES[viewMonth]} {viewYear}</span>
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={prevMonth}
-                  className="p-1 rounded-lg hover:bg-slate-200/60 dark:hover:bg-slate-700/60 text-slate-600 dark:text-slate-300 transition-colors"
-                  title="Previous month"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={nextMonth}
-                  className="p-1 rounded-lg hover:bg-slate-200/60 dark:hover:bg-slate-700/60 text-slate-600 dark:text-slate-300 transition-colors"
-                  title="Next month"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
+                <button type="button" onClick={prevMonth} className="cal-nav" title="Previous month"><ChevronLeft className="w-4 h-4" /></button>
+                <button type="button" onClick={nextMonth} className="cal-nav" title="Next month"><ChevronRight className="w-4 h-4" /></button>
               </div>
             </div>
 
-            {/* Weekday headers */}
-            <div className="grid grid-cols-7 gap-1 mb-1 text-center">
-              {WEEKDAY_NAMES.map((w) => (
-                <span
-                  key={w}
-                  className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 py-0.5"
-                >
-                  {w}
-                </span>
-              ))}
+            <div className="cal-grid cal-dow">
+              {WEEKDAY_NAMES.map((w) => <span key={w}>{w}</span>)}
             </div>
 
-            {/* Days grid */}
-            <div className="grid grid-cols-7 gap-1">
+            <div className="cal-grid">
               {days.map((d, idx) => {
-                if (d.isDisabled) {
-                  return (
-                    <span
-                      key={idx}
-                      className="flex items-center justify-center h-7 text-xs text-slate-300 dark:text-slate-700 cursor-not-allowed opacity-30"
-                    >
-                      {d.dayNum}
-                    </span>
-                  );
-                }
-
-                if (d.isSelected) {
-                  return (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => selectDate(d.dateStr)}
-                      className="flex items-center justify-center h-7 text-xs font-bold rounded-lg bg-brand-600 text-white shadow-sm shadow-brand-500/40 transition-all scale-105"
-                    >
-                      {d.dayNum}
-                    </button>
-                  );
-                }
-
+                if (d.isDisabled) return <span key={idx} className="cal-day off">{d.dayNum}</span>;
+                const holiday = holidayName(d.dateStr);
+                const dow = new Date(`${d.dateStr}T00:00:00`).getDay();
+                const isWeekend = dow === 0 || dow === 6;
+                const cls = ['cal-day', d.isSelected ? 'on' : '', !d.isCurrentMonth ? 'out' : '', holiday && !d.isSelected ? 'hol' : '', isWeekend && !holiday ? 'wkd' : '', d.isToday ? 'today' : ''].filter(Boolean).join(' ');
                 return (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => selectDate(d.dateStr)}
-                    className={`flex items-center justify-center h-7 text-xs rounded-lg transition-colors ${
-                      d.isCurrentMonth
-                        ? 'text-slate-700 dark:text-slate-200 hover:bg-brand-50 dark:hover:bg-brand-950/60 hover:text-brand-600 dark:hover:text-brand-400 font-medium'
-                        : 'text-slate-400 dark:text-slate-600 hover:bg-slate-200/40 dark:hover:bg-slate-800/40'
-                    } ${d.isToday ? 'border border-brand-500/40 font-bold' : ''}`}
-                  >
+                  <button key={idx} type="button" onClick={() => selectDate(d.dateStr)} title={holiday ?? (isWeekend ? 'Weekend' : undefined)} className={cls}>
                     {d.dayNum}
                   </button>
                 );
               })}
             </div>
 
-            {/* Footer action bar */}
-            <div className="mt-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between px-1 text-xs">
-              <button
-                type="button"
-                onClick={() => clearDate()}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
-              >
-                Clear
-              </button>
-              <button
-                type="button"
-                onClick={selectToday}
-                className="font-semibold text-brand-600 dark:text-brand-400 hover:underline"
-              >
-                Today
-              </button>
+            <div className="cal-foot">
+              <span className="cal-key"><i /> Holiday</span>
+              <span className="flex items-center gap-1.5">
+                <button type="button" onClick={() => clearDate()} className="cal-link muted">Clear</button>
+                <button type="button" onClick={selectToday} className="cal-link">Today</button>
+              </span>
             </div>
           </div>,
           document.body
         )}
+    </div>
+  );
+}
+
+/** A date and a time of day (to the second) as one field: the value is "YYYY-MM-DDTHH:mm:ss" or "". */
+export function NeuDateTimePicker({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const [day, time = ''] = value ? value.split('T') : ['', ''];
+  const clock = time || '00:00:00';
+  const withSeconds = (t: string) => (t.length === 5 ? `${t}:00` : t);
+  return (
+    <div className="flex items-center gap-2">
+      <NeuDatePicker value={day} onChange={(d) => onChange(d ? `${d}T${withSeconds(clock)}` : '')} style={{ flex: 1, minWidth: 0 }} />
+      <input
+        type="time"
+        step={1}
+        value={clock}
+        disabled={!day}
+        onChange={(e) => onChange(day ? `${day}T${withSeconds(e.target.value || '00:00:00')}` : '')}
+        className="pk-time"
+        aria-label="Time of day"
+      />
     </div>
   );
 }

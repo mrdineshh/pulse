@@ -1,150 +1,172 @@
+import { atMost } from '../../lib/utils/atMost';
+import { taskPath } from '../../lib/utils/taskPath';
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCreateTask, useDepartments, usePriorities, useUsers } from './hooks';
-import { apiClient } from '../../lib/api-client/client';
-import { Calendar } from 'lucide-react';
+import { ArrowRight, CalendarDays, Check, Clock, FileText, Plus, SunMedium, Timer, Users, X } from 'lucide-react';
+import { countPlannedDays, countWorkingDays, estimateTotalMinutes } from '@taskapp/shared-types';
+import { RichTextEditor } from '../../components/RichTextEditor';
+import { todayLocalISO } from '../../lib/utils/dates';
 import { Spinner } from '../../components/Spinner';
 import { NeuSelect } from '../../components/NeuSelect';
 import { NeuDatePicker } from '../../components/NeuDatePicker';
-import { useSessionStore } from '../../lib/auth/session-store';
+import { useRoleScope } from '../../lib/permissions/useRoleScope';
 import { usePermission } from '../../lib/permissions/usePermission';
+import { earliestPastDate } from './backdate';
+import { PickMenu } from '../../components/ui/PickMenu';
+import { Avatar } from '../../components/ui/Avatar';
+import { FirstName } from '../../components/ui/FirstName';
+import { useShortName } from '../../lib/names';
 
 export function NewTaskForm({ onDone }: { onDone: () => void }) {
   const { data: departments } = useDepartments();
-  const currentUser = useSessionStore((s) => s.currentUser);
-  const canDelete = usePermission('task.delete');
-  const canManageUsers = usePermission('user.manage');
-  const isManagerOrAdmin = canDelete || canManageUsers || currentUser?.roles?.some((r: any) => r.name === 'Admin' || r.name === 'Manager' || r.name === 'Head');
+  const shortName = useShortName();
+  const {
+    currentUser,
+    isManagerOrAdmin,
+    hasOrgWideAccess,
+    ownDeptIds,
+    effectiveDeptId,
+  } = useRoleScope();
+  // Admins may back-date tasks; everyone else starts today or later.
+  const isAdminUser = usePermission('role.manage');
 
-  const defaultDeptId = (currentUser as any)?.primary_department_id ?? '';
+  const defaultDeptId = effectiveDeptId(undefined) ?? '';
   const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
   const [departmentId, setDepartmentId] = useState(defaultDeptId);
   const [priorityId, setPriorityId] = useState('');
-  const [assigneeId, setAssigneeId] = useState(isManagerOrAdmin ? '' : (currentUser?.id ?? ''));
+  // The people on the task, the first being the owner (an employee is always the owner of what they create). With two or more, they either work
+  // together (a group project: added at once, one task for all) or one after another (collaborators: invited, each with their own days).
+  const [people, setPeople] = useState<string[]>(currentUser?.id ? [currentUser.id] : []);
+  const { data: everyone } = useUsers(undefined, true);
+  const [sharing, setSharing] = useState<'group' | 'relay'>('group');
+  const isGroup = people.length >= 2 && sharing === 'group';
+  const isRelay = people.length >= 2 && sharing === 'relay';
+  /** Working days of each invited person's own part. */
+  const [partDays, setPartDays] = useState<Record<string, string>>({});
+  const daysOfPart = (id: string) => Number(partDays[id] ?? 2);
   const [startDate, setStartDate] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [estimateValue, setEstimateValue] = useState('');
   const [estimateUnit, setEstimateUnit] = useState<'hours' | 'days'>('hours');
+  // Half a day on one day (4 hours)
+  const [halfDay, setHalfDay] = useState(false);
+  const [validationError, setValidationError] = useState('');
   const { data: priorities } = usePriorities(departmentId || undefined);
   // fetchAll=true for managers/admins so they see all team members (not restricted to department).
   const { data: members } = useUsers(departmentId || undefined, isManagerOrAdmin);
   const createTask = useCreateTask();
   const navigate = useNavigate();
 
-  const userDeptIds: string[] = useMemo(() => {
-    return (currentUser as any)?.department_ids?.length
-      ? (currentUser as any).department_ids
-      : (currentUser as any)?.primary_department_id
-        ? [(currentUser as any).primary_department_id]
-        : [];
-  }, [currentUser]);
-
+  // Available departments: org-wide users can pick any; scoped users only see their own depts
   const availableDepartments = useMemo(() => {
     return (departments ?? []).filter((d) =>
-      isManagerOrAdmin ? true : userDeptIds.length > 0 ? userDeptIds.includes(d.id) : true,
+      hasOrgWideAccess ? true : ownDeptIds.length > 0 ? ownDeptIds.includes(d.id) : true,
     );
-  }, [departments, isManagerOrAdmin, userDeptIds]);
+  }, [departments, hasOrgWideAccess, ownDeptIds]);
 
   useEffect(() => {
+    // (an admin sees every department: their own is chosen to begin with, so people can be added straight away)
+    const mine = availableDepartments.find((d) => d.id === currentUser?.primary_department_id)?.id;
     if (!departmentId && defaultDeptId) {
       setDepartmentId(defaultDeptId);
-    } else if (!departmentId && availableDepartments.length === 1) {
-      setDepartmentId(availableDepartments[0].id);
+    } else if (!departmentId && (mine || availableDepartments.length === 1)) {
+      setDepartmentId(mine ?? availableDepartments[0].id);
     }
-    if (!assigneeId && !isManagerOrAdmin && currentUser?.id) {
-      setAssigneeId(currentUser.id);
+    if (people.length === 0 && currentUser?.id) {
+      setPeople([currentUser.id]);
     }
   }, [defaultDeptId, currentUser?.id, isManagerOrAdmin, departmentId, availableDepartments]);
 
   function handleDepartmentChange(id: string) {
     setDepartmentId(id);
-    if (isManagerOrAdmin) {
-      setAssigneeId(''); // last department's member likely isn't in the new one
-    } else {
-      setAssigneeId(currentUser?.id ?? '');
-    }
+    setPeople(currentUser?.id ? [currentUser.id] : []); // the last department's people are not in the new one: start with yourself
   }
 
-  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+  const todayStr = useMemo(() => todayLocalISO(), []);
+  // Dates that have already started are simply recorded (up to two days back): no request, no approval. A manager is told. Older cannot be added.
+  const pastRecorded = !!startDate && !!dueDate && dueDate < todayStr; // both dates already over: never overdue
+  const pastRunning = !!startDate && startDate < todayStr && !!dueDate && dueDate >= todayStr; // started in the past, still running: overdue if it runs past its end date
+  // both dates over and the work done: the person can save it as Completed at once (not for one task per person)
+  const [alreadyDone, setAlreadyDone] = useState(false);
+  // A task can start today or up to two days back. The picker does not offer earlier days (an admin can still pick any day).
+  const backdateFloor = useMemo(() => earliestPastDate(), []);
   const durationDays = useMemo(() => {
+    // Working days only; a task planned wholly on a weekend or holiday counts each of those days.
     if (!startDate || !dueDate) return 1;
-    const start = new Date(startDate).getTime();
-    const end = new Date(dueDate).getTime();
-    if (isNaN(start) || isNaN(end) || end < start) return 1;
-    return Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1);
+    return countPlannedDays(startDate, dueDate);
   }, [startDate, dueDate]);
 
   function handleStartDateChange(val: string) {
     setStartDate(val);
-    if (dueDate && val && dueDate < val) {
+    if (halfDay && val) {
+      setDueDate(val);
+    } else if (dueDate && val && dueDate < val) {
       setDueDate(val);
     }
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setValidationError('');
     if (!title.trim() || !departmentId) return;
 
     const parsedHours = parseFloat(estimateValue);
-    const estVal = estimateUnit === 'hours' ? parsedHours : durationDays;
 
-    // Regular employees creating their own tasks must provide Start Date, Due Date, and Estimate
-    if (!isManagerOrAdmin) {
+    // Regular employees creating their own tasks must provide Start Date, Due Date, and Estimate (and so must a task shared one after another)
+    if (!isManagerOrAdmin || isRelay) {
       if (!startDate) {
-        alert('Please specify a Start Date.');
+        setValidationError('Please specify a Start Date.');
         return;
       }
       if (!dueDate) {
-        alert('Please specify a Due Date.');
+        setValidationError('Please specify a Due Date.');
         return;
       }
       if (estimateUnit === 'hours' && (!estimateValue || isNaN(parsedHours) || parsedHours <= 0)) {
-        alert('Please specify expected hours per day.');
+        setValidationError('Please specify expected hours per day (e.g. 8).');
+        return;
+      }
+      if (estimateUnit === 'hours' && (parsedHours < 0.25 || parsedHours > 8)) {
+        setValidationError('Hours a day must be 0.25 to 8.');
         return;
       }
     }
 
-    const finalEstVal = estimateUnit === 'hours'
+    // Hours/day is optional for managers (the assignee can scope it later); day-based estimates
+    // are derived from the schedule.
+    const finalEstVal = halfDay ? 0.5 : estimateUnit === 'hours'
       ? (!isNaN(parsedHours) && parsedHours > 0 ? parsedHours : undefined)
       : durationDays;
 
     let taskId = '';
     try {
       const task = await createTask.mutateAsync({
-        title,
+        title: title.trim(),
+        description: description && description !== '<p></p>' ? description : undefined,
         department_id: departmentId,
         priority_id: priorityId || undefined,
-        assignee_id: assigneeId || undefined,
+        assignee_id: isGroup ? undefined : (isManagerOrAdmin ? people[0] : currentUser?.id) || undefined,
+        collaborator_ids: isRelay ? people.slice(1) : undefined,
+        part_days: isRelay ? Object.fromEntries(people.slice(1).map((id) => [id, daysOfPart(id)])) : undefined,
+        assignee_ids: isGroup ? people : undefined,
         start_date: startDate ? new Date(startDate).toISOString() : undefined,
         due_date: dueDate ? new Date(dueDate).toISOString() : undefined,
         estimate_value: finalEstVal,
-        estimate_unit: estimateUnit,
+        estimate_unit: finalEstVal ? (halfDay ? 'days' : estimateUnit) : undefined,
+        day_portion: halfDay ? 'half' : undefined,
+        already_completed: pastRecorded && !isRelay && alreadyDone ? true : undefined,
       });
-      taskId = (task as { id: string }).id;
-    } catch (err: any) {
-      if (
-        err?.message?.includes('estimate_value should not exist') ||
-        err?.message?.includes('estimate_unit should not exist')
-      ) {
-        const task = await createTask.mutateAsync({
-          title,
-          department_id: departmentId,
-          priority_id: priorityId || undefined,
-          assignee_id: assigneeId || undefined,
-          start_date: startDate ? new Date(startDate).toISOString() : undefined,
-          due_date: dueDate ? new Date(dueDate).toISOString() : undefined,
-        });
-        taskId = (task as { id: string }).id;
-      } else {
-        throw err;
-      }
+      taskId = (task as any)?.id ?? '';
+    } catch {
+      // The error toast comes from useCreateTask / the global mutation handler, and the inline
+      // message below shows createTask.error — nothing more to do here.
+      return;
     }
 
-    if (finalEstVal && finalEstVal > 0 && taskId) {
-      await apiClient.tasks.submitEstimate(taskId, finalEstVal, estimateUnit).catch(() => {});
-    }
     onDone();
-    navigate(`/tasks/${taskId}`);
+    if (taskId) navigate(taskPath({ id: taskId, title: title.trim() }), { state: { taskId } });
   }
 
   const deptOptions = [
@@ -152,18 +174,17 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
     ...availableDepartments.map((d) => ({ value: d.id, label: d.name })),
   ];
 
-  const assigneeOptions = isManagerOrAdmin
-    ? [
-        { value: '', label: 'Unassigned' },
-        ...((members as { id: string; full_name: string }[] | undefined) ?? []).map((m) => ({
-          value: m.id,
-          label: m.full_name,
-        })),
-      ]
-    : [
-        { value: currentUser?.id ?? '', label: currentUser?.full_name ? `Assigned to me (${currentUser.full_name})` : 'Assign to me' },
-        { value: '', label: 'Unassigned' },
-      ];
+  // who can be added with the + button: a group project takes people of the department; collaborators can be anyone active
+  const nameOf = (id: string) => {
+    if (id === currentUser?.id) return currentUser?.full_name ?? 'Me';
+    return ([...((members as { id: string; full_name: string }[] | undefined) ?? []), ...((everyone as { id: string; full_name: string }[] | undefined) ?? [])]).find((m) => m.id === id)?.full_name ?? 'Member';
+  };
+  const addOptions = (() => {
+    const pool = sharing === 'relay' ? ((everyone as { id: string; full_name: string; is_active?: boolean }[] | undefined) ?? []) : ((members as { id: string; full_name: string; is_active?: boolean }[] | undefined) ?? []);
+    const list = pool.filter((m) => m.is_active !== false && !people.includes(m.id)).map((m) => ({ value: m.id, label: m.id === currentUser?.id ? `${m.full_name} (me)` : m.full_name }));
+    if (isManagerOrAdmin && currentUser?.id && !people.includes(currentUser.id) && !list.some((o) => o.value === currentUser.id)) list.unshift({ value: currentUser.id, label: `${currentUser.full_name ?? 'Me'} (me)` });
+    return list;
+  })();
 
   const priorityOptions = [
     { value: '', label: 'Priority (default)' },
@@ -171,192 +192,207 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
   ];
 
   const parsedEst = parseFloat(estimateValue) || 0;
-  const totalHoursCalculated = estimateUnit === 'hours' ? (parsedEst * durationDays).toFixed(1) : (durationDays * 6).toFixed(0);
+  // Same budget math the server uses (working days x hours/day, or days x a standard working day)
+  const budgetMinutes = estimateTotalMinutes({
+    value: estimateUnit === 'hours' ? parsedEst : durationDays,
+    unit: estimateUnit,
+    startDate: startDate || undefined,
+    dueDate: dueDate || undefined,
+  });
+  const totalHoursCalculated = ((budgetMinutes ?? 0) / 60).toFixed(1).replace(/\.0$/, '');
+  const workingDays = estimateUnit === 'hours' && parsedEst > 0 && budgetMinutes ? Math.round(budgetMinutes / 60 / parsedEst) : durationDays;
+
+  // what is still needed before it can be created, said in one line (a manager may leave the dates and the hours for later, except on a shared task)
+  const needsDates = !isManagerOrAdmin || people.length >= 2;
+  const missing = [
+    !title.trim() && 'a title',
+    !departmentId && 'a department',
+    needsDates && !startDate && 'a start date',
+    needsDates && !dueDate && 'an end date',
+    (!isManagerOrAdmin || isRelay) && !halfDay && estimateUnit === 'hours' && !(parsedEst > 0) && 'hours a day',
+    isRelay && people.slice(1).some((id) => !Number.isInteger(daysOfPart(id)) || daysOfPart(id) < 1) && 'the days of each part',
+  ].filter(Boolean);
+
+  // the three ways a task is counted, as cards like the "Next step" cards of a task
+  const choices = [
+    { key: 'hours', tone: 'tone-blue', icon: <Clock className="h-4 w-4" />, title: 'Hours a day', hint: isGroup ? 'Each uses their own clock' : 'You clock in and out', on: estimateUnit === 'hours' && !halfDay, off: false, why: '', pick: () => { setEstimateUnit('hours'); setHalfDay(false); } },
+    { key: 'days', tone: 'tone-violet', icon: <CalendarDays className="h-4 w-4" />, title: 'Full days', hint: 'No clock needed', on: estimateUnit === 'days' && !halfDay, off: false, why: '', pick: () => { setEstimateUnit('days'); setHalfDay(false); } },
+    { key: 'half', tone: 'tone-teal', icon: <SunMedium className="h-4 w-4" />, title: 'Half day', hint: '4 hours, one day', on: halfDay, off: isRelay, why: 'Collaborators are counted in days or hours a day', pick: () => { setEstimateUnit('days'); setHalfDay(true); if (startDate) setDueDate(startDate); } },
+  ];
+
+  const star = <span style={{ color: 'var(--t-coral)' }}>*</span>;
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 neu-card !p-5">
-      <div>
-        <label className="block text-[10px] uppercase font-bold mb-1 text-slate-700 dark:text-slate-300 tracking-wider">
-          Task Title <span className="text-red-500">*</span>
-        </label>
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="e.g. Implement client CRM integration"
-          className="w-full neu-input text-sm"
-          required
-        />
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-        <div>
-          <label className="block text-[10px] uppercase font-semibold mb-1" style={{ color: "var(--text-faint)" }}>
-            Department <span className="text-red-500">*</span>
-          </label>
-          <NeuSelect
-            value={departmentId}
-            onChange={handleDepartmentChange}
-            options={deptOptions}
-            placeholder="Department…"
-            compact
-            style={{ width: '100%' }}
+    <form onSubmit={handleSubmit} noValidate className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_19rem]">
+      <div className="min-w-0 space-y-4">
+        {/* what it is: the title as large as on the task page */}
+        <section className="neu-card">
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Name the task…"
+            aria-label="Task title"
+            className="new-title bg-transparent"
+            style={{ background: 'transparent' }}
+            maxLength={300}
+            autoFocus
+            required
           />
-        </div>
-        <div>
-          <label className="block text-[10px] uppercase font-semibold mb-1" style={{ color: "var(--text-faint)" }}>Assignee</label>
-          <NeuSelect
-            value={assigneeId}
-            onChange={setAssigneeId}
-            options={assigneeOptions}
-            placeholder="Assignee…"
-            disabled={!departmentId}
-            compact
-            style={{ width: '100%' }}
-          />
-        </div>
-        <div>
-          <label className="block text-[10px] uppercase font-semibold mb-1" style={{ color: "var(--text-faint)" }}>Priority</label>
-          <NeuSelect
-            value={priorityId}
-            onChange={setPriorityId}
-            options={priorityOptions}
-            placeholder="Priority (default)"
-            compact
-            style={{ width: '100%' }}
-          />
-        </div>
-        <div>
-          <label className="block text-[10px] uppercase font-semibold mb-1" style={{ color: "var(--text-faint)" }}>
-            Start Date {!isManagerOrAdmin && <span className="text-red-500">*</span>}
-          </label>
-          <NeuDatePicker
-            value={startDate}
-            min={todayStr}
-            onChange={handleStartDateChange}
-            placeholder="Start date"
-            compact
-            style={{ width: '100%' }}
-          />
-        </div>
-        <div>
-          <label className="block text-[10px] uppercase font-semibold mb-1" style={{ color: "var(--text-faint)" }}>
-            Due Date {!isManagerOrAdmin && <span className="text-red-500">*</span>}
-          </label>
-          <NeuDatePicker
-            value={dueDate}
-            min={startDate || todayStr}
-            onChange={setDueDate}
-            placeholder="Due date"
-            compact
-            style={{ width: '100%' }}
-          />
-        </div>
-      </div>
-
-      {/* Effort Estimation & Daily Timer Allocation */}
-      <div className="rounded-xl border-2 border-amber-500/80 bg-white dark:bg-slate-900 p-4 shadow-neu-sm space-y-2.5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <label className="block text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
-              Time Estimation &amp; Daily Work Allocation {!isManagerOrAdmin && <span className="text-red-500">*</span>}
-            </label>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {isManagerOrAdmin
-                ? 'Specify expected effort, or allow assignee to scope it before starting work.'
-                : 'Required: Define your daily work budget. The timer will run up to this daily limit and automatically pause.'}
-            </p>
+          <div className="mt-3 border-t pt-3" style={{ borderColor: 'var(--line)' }}>
+            <p className="mb-2 flex items-center gap-2 text-xs font-bold" style={{ color: 'var(--ink-3)' }}><FileText className="h-3.5 w-3.5" /> Details (optional)</p>
+            <RichTextEditor
+              content={description}
+              onChange={setDescription}
+              placeholder="What needs to be done?"
+              members={(members as { id: string; full_name: string }[] | undefined) ?? []}
+            />
           </div>
-          {startDate && dueDate && (
-            <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold bg-white dark:bg-slate-900 border-2 border-blue-600 text-slate-900 dark:text-slate-100 shadow-2xs shrink-0">
-              <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-              <span>Duration: {durationDays} day{durationDays > 1 ? 's' : ''}</span>
-            </span>
-          )}
-        </div>
+        </section>
 
-        <div className="flex flex-wrap items-center gap-3 pt-1">
-          {/* Unit Toggle Pill Group with curved blue border on active item */}
-          <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 gap-1 text-xs font-semibold shrink-0">
-            <button
-              type="button"
-              onClick={() => setEstimateUnit('hours')}
-              className={`rounded-lg px-3.5 py-1.5 transition-all text-xs font-semibold ${
-                estimateUnit === 'hours'
-                  ? 'bg-white dark:bg-slate-900 border-2 border-blue-600 text-blue-600 dark:text-blue-400 font-bold shadow-xs'
-                  : 'border-2 border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              Hours / Day
-            </button>
-            <button
-              type="button"
-              onClick={() => setEstimateUnit('days')}
-              className={`rounded-lg px-3.5 py-1.5 transition-all text-xs font-semibold ${
-                estimateUnit === 'days'
-                  ? 'bg-white dark:bg-slate-900 border-2 border-blue-600 text-blue-600 dark:text-blue-400 font-bold shadow-xs'
-                  : 'border-2 border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              Days
-            </button>
+        {/* how it is counted */}
+        <section className="neu-card">
+          <div className="card-head">
+            <h2 className="flex items-center gap-2.5"><span className="tile tile-blue !h-8 !w-8 !rounded-xl"><Timer className="h-4 w-4" /></span> How is it counted? {!isManagerOrAdmin && star}</h2>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-3" role="group" aria-label="How is it counted">
+            {choices.map((c) => (
+              <button key={c.key} type="button" disabled={c.off} title={c.off ? c.why : undefined} aria-pressed={c.on} onClick={c.pick} className={`step-card step-choice ${c.tone} ${c.on ? 'is-on' : ''}`}>
+                <span className="step-ico">{c.on ? <Check className="h-4 w-4" /> : c.icon}</span>
+                <span className="min-w-0"><b>{c.title}</b><small>{c.hint}</small></span>
+              </button>
+            ))}
           </div>
 
-          {/* Input field only shown for Hours / Day */}
-          {estimateUnit === 'hours' && (
-            <div className="flex items-center gap-1.5">
+          {estimateUnit === 'hours' && !halfDay && (
+            <div className="mt-3 flex flex-wrap items-center gap-2.5">
               <input
                 type="number"
                 min="0.25"
-                max="24"
+                max="8"
                 step="any"
+                inputMode="decimal"
                 value={estimateValue}
-                onChange={(e) => setEstimateValue(e.target.value)}
-                placeholder="e.g. 6"
-                className="w-20 neu-input text-sm font-semibold rounded-lg text-center"
-                required={!isManagerOrAdmin}
+                onChange={(e) => setEstimateValue(atMost(e.target.value, 8))}
+                placeholder="e.g. 3"
+                aria-label="Hours a day"
+                className="neu-input !w-24 text-center text-sm font-bold"
               />
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">hrs / day</span>
+              <span className="text-xs font-semibold" style={{ color: 'var(--ink-3)' }}>hours a day{parsedEst > 0 && startDate && dueDate ? ` · ${totalHoursCalculated} hours in all` : ''}</span>
             </div>
           )}
-
-          {/* Live allocation preview */}
-          <div className="text-xs font-medium text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 rounded-lg px-3 py-1.5 border border-slate-200 dark:border-slate-700 flex-1 min-w-[240px]">
-            {estimateUnit === 'hours' ? (
-              parsedEst > 0 ? (
-                <span>
-                  ⏱️ <strong>{durationDays} day{durationDays > 1 ? 's' : ''}</strong> × <strong>{parsedEst} hrs/day</strong> = <strong>{totalHoursCalculated} total hrs</strong> budget. <em>Timer runs {parsedEst}h daily and automatically pauses.</em>
-                </span>
+          {estimateUnit === 'days' && !halfDay && startDate && dueDate && (
+            <p className="mt-3 text-xs font-semibold" style={{ color: 'var(--ink-3)' }}>{workingDays} {startDate && dueDate && countWorkingDays(startDate, dueDate) === 0 ? 'weekend or holiday' : 'working'} day{workingDays === 1 ? '' : 's'} · {workingDays * 8} hours in all</p>
+          )}
+          {(pastRecorded || pastRunning) && (
+            <div className="new-past mt-3">
+              {pastRecorded ? (
+                <>
+                  <p><strong>Past dates:</strong> no approval needed. Marks are given once Completed.</p>
+                  {!isRelay && (
+                    <label className="mt-2 flex cursor-pointer items-center gap-2 font-bold" style={{ color: 'var(--ink)' }}>
+                      <input type="checkbox" className="h-4 w-4 rounded" checked={alreadyDone} onChange={(e) => setAlreadyDone(e.target.checked)} />
+                      Already completed: save it as Completed now
+                    </label>
+                  )}
+                </>
               ) : (
-                <span className="text-slate-400">Enter daily hours (e.g. 6) — timer will automatically pause after {estimateValue || 6} hours each day.</span>
-              )
-            ) : (
-              <span>
-                ⏱️ <strong>{durationDays} day{durationDays > 1 ? 's' : ''} allocated</strong>. <em>Standard daily timer runs up to 6 hours/day and automatically pauses. Total budget: {totalHoursCalculated}h.</em>
-              </span>
-            )}
-          </div>
-        </div>
+                <p><strong>Started earlier:</strong> those days count once it is In Progress or Completed.</p>
+              )}
+            </div>
+          )}
+        </section>
       </div>
 
-      {createTask.isError && <p className="text-sm text-red-600 dark:text-red-400 font-semibold">{(createTask.error as Error).message}</p>}
-      <div className="flex items-center gap-3 pt-1">
-        <button
-          type="submit"
-          disabled={
-            createTask.isPending ||
-            (!isManagerOrAdmin && (!startDate || !dueDate || (estimateUnit === 'hours' && (!estimateValue || parseFloat(estimateValue) <= 0))))
-          }
-          className="inline-flex items-center gap-2 rounded-lg bg-white dark:bg-slate-900 border-2 border-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-slate-900 dark:text-slate-100 px-5 py-2 text-sm font-bold shadow-2xs transition-all disabled:opacity-50"
-        >
-          {createTask.isPending && <Spinner className="h-4 w-4" />}
-          {createTask.isPending ? 'Creating…' : 'Create Task'}
-        </button>
-        {!isManagerOrAdmin && (!startDate || !dueDate || (estimateUnit === 'hours' && !estimateValue)) && (
-          <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">
-            * Start Date, Due Date, and Effort Estimate are required to create this task.
-          </span>
-        )}
-      </div>
+      {/* who and when: the same side panel as on a task */}
+      <aside className="min-w-0 space-y-4">
+        <section className="neu-card space-y-3.5">
+          <div>
+            <label className="section-label">{people.length > 1 ? 'People' : isManagerOrAdmin ? 'Assigned to' : 'Owner'}</label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {people.map((id, i) => {
+                const fixed = !isManagerOrAdmin && i === 0;
+                const label = id === currentUser?.id ? `${shortName(nameOf(id))} (me)` : shortName(nameOf(id));
+                return (
+                  <span key={id} className="new-person">
+                    <Avatar name={nameOf(id)} userId={id} size={24} />
+                    <span className="min-w-0 break-words">{label}</span>
+                    {!fixed && people.length > 1 && (
+                      <button type="button" onClick={() => setPeople((p) => p.filter((x) => x !== id))} aria-label={`Remove ${nameOf(id)}`} title="Remove" className="rounded-full p-0.5 hover:bg-[var(--surface-2)]"><X className="h-3 w-3" /></button>
+                    )}
+                  </span>
+                );
+              })}
+              <PickMenu options={addOptions} onPick={(v) => setPeople((p) => (p.includes(v) ? p : [...p, v]))} disabled={!departmentId} heading="Add a person to this task" title={departmentId ? 'Add another person' : 'Choose a department first'}>
+                <span className={`inline-flex h-8 w-8 items-center justify-center rounded-full ${departmentId ? '' : 'opacity-40'}`} style={{ background: 'var(--brand)', color: 'var(--on-brand)' }}><Plus className="h-4 w-4" /></span>
+              </PickMenu>
+            </div>
+            {!departmentId && <p className="mt-1.5 text-[11px] font-semibold" style={{ color: 'var(--t-amber)' }}>Choose a department to add people.</p>}
+          </div>
+          {people.length > 1 && (
+            <div>
+              <label className="section-label">How do they work?</label>
+              <div className="grid gap-2" role="group" aria-label="How the people share the task">
+                {([
+                  { key: 'group', tone: 'tone-blue', icon: <Users className="h-4 w-4" />, title: 'Group project', hint: 'All together, one status' },
+                  { key: 'relay', tone: 'tone-violet', icon: <ArrowRight className="h-4 w-4" />, title: 'Collaborators', hint: 'One after another' },
+                ] as const).map((c) => (
+                  <button key={c.key} type="button" aria-pressed={sharing === c.key} onClick={() => { setSharing(c.key); if (c.key === 'relay') setHalfDay(false); }} className={`step-card step-choice ${c.tone} ${sharing === c.key ? 'is-on' : ''}`}>
+                    <span className="step-ico">{sharing === c.key ? <Check className="h-4 w-4" /> : c.icon}</span>
+                    <span className="min-w-0"><b>{c.title}</b><small>{c.hint}</small></span>
+                  </button>
+                ))}
+              </div>
+              {isGroup && <p className="mt-1.5 text-[11px] font-semibold" style={{ color: 'var(--ink-3)' }}>Added at once. Each earns 75% of the marks.</p>}
+              {isRelay && (
+                <ul className="mt-2 space-y-1.5">
+                  {people.slice(1).map((id, i) => (
+                    <li key={id} className="part-pick">
+                      <Avatar name={nameOf(id)} userId={id} size={22} />
+                      <span className="min-w-0 flex-1 break-words text-xs font-semibold" style={{ color: 'var(--ink)' }}>Part {i + 2}: <FirstName name={nameOf(id)} /></span>
+                      <input type="number" min={1} max={250} step={1} inputMode="numeric" value={partDays[id] ?? '2'} onChange={(e) => setPartDays((d) => ({ ...d, [id]: atMost(e.target.value, 250) }))} aria-label={`Working days for ${nameOf(id)}`} className="neu-input !min-h-0 !w-14 !py-1 text-center text-xs font-bold" />
+                      <span className="pr-1 text-[11px] font-semibold" style={{ color: 'var(--ink-3)' }}>days</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {isRelay && <p className="mt-1.5 text-[11px] font-semibold" style={{ color: 'var(--ink-3)' }}>The dates above are the first part. They join when they accept.</p>}
+            </div>
+          )}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
+            <div>
+              <label className="section-label">Start {needsDates && star}</label>
+              <NeuDatePicker value={startDate} min={isAdminUser ? undefined : backdateFloor} onChange={handleStartDateChange} placeholder="Start date" compact style={{ width: '100%' }} />
+            </div>
+            <div>
+              <label className="section-label">End {needsDates && star}</label>
+              <NeuDatePicker value={dueDate} min={startDate || (isAdminUser ? undefined : backdateFloor)} onChange={(v) => setDueDate(halfDay && startDate ? startDate : v)} placeholder="End date" compact style={{ width: '100%' }} />
+            </div>
+            <div>
+              <label className="section-label">Priority</label>
+              <NeuSelect value={priorityId} onChange={setPriorityId} options={priorityOptions} placeholder="Priority (default)" compact style={{ width: '100%' }} />
+            </div>
+            <div>
+              <label className="section-label">Department {star}</label>
+              <NeuSelect value={departmentId} onChange={handleDepartmentChange} options={deptOptions} placeholder="Department…" compact style={{ width: '100%' }} />
+            </div>
+          </div>
+        </section>
+
+        <section className="neu-card space-y-2.5">
+          {validationError && <p className="text-xs font-semibold" style={{ color: 'var(--t-coral)' }}>{validationError}</p>}
+          {createTask.isError && <p className="text-xs font-semibold" style={{ color: 'var(--t-coral)' }}>{(createTask.error as Error).message}</p>}
+          <button
+            type="submit"
+            disabled={createTask.isPending || missing.length > 0}
+            className="btn-primary w-full justify-center gap-2 disabled:opacity-50"
+          >
+            {createTask.isPending ? <Spinner className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+            {createTask.isPending ? 'Saving…' : 'Create task'}
+          </button>
+          <button type="button" onClick={onDone} className="btn-ghost w-full justify-center">Cancel</button>
+          {missing.length > 0 && <p className="text-center text-[11px] font-semibold" style={{ color: 'var(--t-amber)' }}>Needed: {missing.join(', ')}.</p>}
+        </section>
+      </aside>
     </form>
   );
 }

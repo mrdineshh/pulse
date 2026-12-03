@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { roleLabel } from '@taskapp/shared-types';
 import type { ReportExportFormat, ReportFrequency } from '@taskapp/shared-types';
 import { useCreateReportSchedule, useDeleteReportSchedule, useReportSchedules, useUpdateReportSchedule } from './hooks';
 import { useRoles } from '../admin/hooks';
@@ -9,6 +10,15 @@ const FORMATS: ReportExportFormat[] = ['csv', 'xlsx', 'pdf'];
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /** Scheduled email delivery for a SavedReport (docs/05-FEATURES.md §3.4) — owner/admin only. */
+/** Half-hour slots across the 8 AM to 8 PM sending window (a time saved earlier outside it is still listed). */
+function sendTimes(current: string) {
+  const label = (t: string) => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+  const out: { value: string; label: string }[] = [];
+  for (let m = 8 * 60; m <= 20 * 60; m += 30) { const t = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; out.push({ value: t, label: label(t) }); }
+  if (current && !out.some((o) => o.value === current)) out.unshift({ value: current, label: label(current) });
+  return out;
+}
+
 export function ReportScheduleSection({ reportId }: { reportId: string }) {
   const { data: schedules } = useReportSchedules(reportId);
   const { data: roles } = useRoles();
@@ -17,7 +27,7 @@ export function ReportScheduleSection({ reportId }: { reportId: string }) {
   const deleteSchedule = useDeleteReportSchedule(reportId);
 
   const [frequency, setFrequency] = useState<ReportFrequency>('weekly');
-  const [sendAt, setSendAt] = useState('09:00');
+  const [sendAt, setSendAt] = useState('09:30');
   const [dayOfWeek, setDayOfWeek] = useState('1');
   const [dayOfMonth, setDayOfMonth] = useState('1');
   const [exportFormat, setExportFormat] = useState<ReportExportFormat>('pdf');
@@ -39,13 +49,13 @@ export function ReportScheduleSection({ reportId }: { reportId: string }) {
 
   return (
     <div className="neu-card !p-4">
-      <h2 className="mb-3 text-sm font-medium text-slate-700 dark:text-slate-300">Scheduled delivery</h2>
+      <h2 className="mb-3 text-sm font-medium text-[color:var(--ink-2)]">Scheduled delivery</h2>
 
       <div className="mb-4 space-y-2">
         {schedules?.map((s) => (
-          <div key={s.id} className="flex items-center justify-between rounded-md border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm">
-            <span className="text-slate-700 dark:text-slate-300">
-              {s.frequency} at {s.send_at} UTC
+          <div key={s.id} className="flex items-center justify-between rounded-xl border border-[color:var(--line)] bg-[var(--surface-2)] px-3 py-2 text-sm">
+            <span className="text-[color:var(--ink-2)]">
+              {s.frequency} at {s.send_at} (organisation time)
               {s.frequency === 'weekly' && s.day_of_week !== null ? ` (${WEEKDAYS[s.day_of_week]})` : ''}
               {s.frequency === 'monthly' && s.day_of_month !== null ? ` (day ${s.day_of_month})` : ''} · {s.export_format.toUpperCase()} ·{' '}
               {s.recipient_role_ids.length} role(s)
@@ -63,12 +73,12 @@ export function ReportScheduleSection({ reportId }: { reportId: string }) {
             </div>
           </div>
         ))}
-        {schedules?.length === 0 && <p className="text-xs text-slate-400 dark:text-slate-500">No scheduled delivery configured.</p>}
+        {schedules?.length === 0 && <p className="text-xs text-[color:var(--ink-3)]">No scheduled delivery configured.</p>}
       </div>
 
-      <form onSubmit={handleCreate} className="flex flex-wrap items-end gap-3 border-t border-slate-100 dark:border-slate-800 pt-3">
+      <form onSubmit={handleCreate} className="flex flex-wrap items-end gap-3 border-t border-[color:var(--line)] pt-3">
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">Frequency</label>
+          <label className="mb-1 block text-xs font-medium text-[color:var(--ink-3)]">Frequency</label>
           <NeuSelect
             value={frequency}
             onChange={(v) => setFrequency(v as ReportFrequency)}
@@ -78,12 +88,13 @@ export function ReportScheduleSection({ reportId }: { reportId: string }) {
           />
         </div>
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">Send at (UTC)</label>
-          <input type="time" value={sendAt} onChange={(e) => setSendAt(e.target.value)} className="neu-input !py-1 text-xs" />
+          <label className="mb-1 block text-xs font-medium text-[color:var(--ink-3)]">Send at (organisation time)</label>
+          <NeuSelect compact value={sendAt} onChange={setSendAt} options={sendTimes(sendAt)} style={{ minWidth: '9rem' }} />
+          <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>Sent between 8:00 AM and 8:00 PM</span>
         </div>
         {frequency === 'weekly' && (
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">Day</label>
+            <label className="mb-1 block text-xs font-medium text-[color:var(--ink-3)]">Day</label>
             <NeuSelect
               value={dayOfWeek}
               onChange={setDayOfWeek}
@@ -95,7 +106,7 @@ export function ReportScheduleSection({ reportId }: { reportId: string }) {
         )}
         {frequency === 'monthly' && (
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">Day of month</label>
+            <label className="mb-1 block text-xs font-medium text-[color:var(--ink-3)]">Day of month</label>
             <input
               type="number"
               min={1}
@@ -107,7 +118,7 @@ export function ReportScheduleSection({ reportId }: { reportId: string }) {
           </div>
         )}
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">Format</label>
+          <label className="mb-1 block text-xs font-medium text-[color:var(--ink-3)]">Format</label>
           <NeuSelect
             value={exportFormat}
             onChange={(v) => setExportFormat(v as ReportExportFormat)}
@@ -117,7 +128,7 @@ export function ReportScheduleSection({ reportId }: { reportId: string }) {
           />
         </div>
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">Recipient roles</label>
+          <label className="mb-1 block text-xs font-medium text-[color:var(--ink-3)]">Recipient roles</label>
           <div className="flex flex-wrap gap-1 max-w-xs pt-0.5">
             {roles?.map((r) => {
               const isSelected = roleIds.includes(r.id);
@@ -130,14 +141,14 @@ export function ReportScheduleSection({ reportId }: { reportId: string }) {
                   }}
                   className={`text-[11px] px-2 py-0.5 rounded-lg transition-all font-medium ${
                     isSelected
-                      ? "border-2 border-blue-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-neu-sm"
+                      ? "border-2 border-blue-600 bg-[var(--surface)] text-[color:var(--ink)] "
                       : "bg-[var(--neu-bg)] text-[var(--text-muted)] hover:bg-[rgba(37,99,235,0.06)] border-2 border-transparent"
                   }`}
                   style={!isSelected ? {
                     boxShadow: "1px 1px 3px var(--neu-dark), -1px -1px 3px var(--neu-light)",
                   } : undefined}
                 >
-                  {r.name}
+                  {roleLabel(r.name)}
                 </button>
               );
             })}

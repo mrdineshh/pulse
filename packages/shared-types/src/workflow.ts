@@ -132,7 +132,7 @@ export const SEED_WORKFLOW_STATUSES: CreateWorkflowStatusInput[] = [
   },
   {
     key: 'done',
-    label: 'Done',
+    label: 'Completed',
     category: 'done',
     display_order: 5,
     color: '#22c55e',

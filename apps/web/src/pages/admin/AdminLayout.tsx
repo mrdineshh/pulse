@@ -1,93 +1,76 @@
-import { NavLink, Outlet, Navigate } from "react-router-dom";
-import {
-  LayoutGrid, Building2, Shield, Users, Sliders, Target,
-  Clock, BarChart3, Plug, Bug,
-} from "lucide-react";
+import { Link, Outlet, Navigate, useLocation } from "react-router-dom";
+import { LayoutGrid, ShieldCheck } from "lucide-react";
 import { usePermission } from "../../lib/permissions/usePermission";
 import { useSessionStore } from "../../lib/auth/session-store";
+import { PageHeader } from "../../components/ui/PageHeader";
+import { PageStage } from "../../components/ui/PageStage";
+import { ADMIN_GROUPS, ADMIN_SECTIONS, sectionForPath } from "./adminSections";
 
-const sections = [
-  { to: "",                   label: "Overview",            icon: LayoutGrid,   end: true },
-  { to: "departments",        label: "Departments",         icon: Building2 },
-  { to: "roles",              label: "Roles & Permissions", icon: Shield },
-  { to: "users",              label: "Users",               icon: Users },
-  { to: "workflows",          label: "Workflows",           icon: Sliders },
-  { to: "priorities",         label: "Priorities & Fields", icon: Target },
-  { to: "sla",                label: "SLA Policies",        icon: Clock },
-  { to: "scorecard-weights",  label: "Scorecard Weights",   icon: BarChart3 },
-  { to: "integrations",       label: "Integrations",        icon: Plug },
-  { to: "bug-reports",        label: "Bug Reports",         icon: Bug },
-];
 
-/** Neumorphic Admin area layout with scrollable left sidebar sub-navigation. */
+/**
+ * Admin area layout. The overview shows every area as a tile. Inside an area, a menu of all areas sits on the left (so you can move
+ * between them in one click) and the area itself fills the right.
+ */
 export function AdminLayout() {
   const canAdmin = usePermission('department.manage');
   const bootstrapped = useSessionStore((s) => s.bootstrapped);
+  const location = useLocation();
 
-  // Wait for session to load before making access decisions.
   if (!bootstrapped) return null;
-  // Frontend UX guard — non-admins get sent home (backend enforces 403 anyway).
   if (!canAdmin) return <Navigate to="/" replace />;
 
-  return (
-    <div className="animate-fade-in">
-      <div className="mb-4">
-        <h1 className="text-2xl font-bold" style={{ color: "var(--text-primary)" }}>Admin Console</h1>
-        <p className="text-sm mt-0.5" style={{ color: "var(--text-muted)" }}>
-          Manage your organisation settings, users, and workflows
-        </p>
-      </div>
+  const isOverview = location.pathname.replace(/\/+$/, '') === '/admin';
+  const section = sectionForPath(location.pathname);
+  const Icon = section?.icon;
 
-      <div className="flex gap-6 items-start">
-        {/* Admin Navigation Sidebar — sticky, independently scrollable */}
-        <nav
-          className="w-56 shrink-0 neu-card !p-2 space-y-0.5 sticky top-0 overflow-y-auto"
-          style={{
-            maxHeight: "calc(100vh - 7rem)",
-            overscrollBehavior: "contain",
-          }}
-          aria-label="Admin Navigation"
-        >
-          {sections.map((s) => {
-            const Icon = s.icon;
-            return (
-              <NavLink
-                key={s.to}
-                to={s.to}
-                end={s.end}
-                className={({ isActive }) =>
-                  `flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm transition-all ${
-                    isActive
-                      ? "font-semibold"
-                      : "hover:bg-[rgba(37,99,235,0.06)]"
-                  }`
-                }
-                style={({ isActive }) =>
-                  isActive
-                    ? {
-                        background: "#ffffff",
-                        border: "2px solid #2563EB",
-                        color: "#0f172a",
-                        boxShadow: "0 2px 6px rgba(37,99,235,0.12)",
-                      }
-                    : { color: "var(--text-muted)", border: "2px solid transparent" }
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? "text-blue-600" : ""}`} />
-                    <span className="truncate">{s.label}</span>
-                  </>
-                )}
-              </NavLink>
-            );
-          })}
-        </nav>
-
-        {/* Content Area */}
-        <div className="flex-1 min-w-0 animate-fade-in">
-          <Outlet />
+  if (isOverview) {
+    return (
+      <PageStage pageKey={location.pathname}>
+        <div className="space-y-5">
+          <PageHeader title="Admin Console" subtitle="Manage your organisation settings, users, and workflows" icon={<ShieldCheck className="w-5 h-5" />} />
+          <div className="min-w-0 admin-page"><Outlet /></div>
         </div>
+      </PageStage>
+    );
+  }
+
+  return (
+    <div className="grid gap-5 xl:grid-cols-[14.5rem_minmax(0,1fr)] items-start">
+      {/* every admin area, one click away */}
+      <nav className="neu-card !p-2 hidden xl:block" aria-label="Admin areas">
+        <Link to="/admin" className="admin-nav-row !font-bold">
+          <span className="tile tile-blue !w-7 !h-7 !rounded-lg"><LayoutGrid className="w-3.5 h-3.5" /></span> All areas
+        </Link>
+        <div className="my-1.5 mx-2 h-px" style={{ background: 'var(--line)' }} />
+        {ADMIN_GROUPS.map((g) => (
+          <div key={g.title} className="mb-1">
+            <p className="px-3 pt-2 pb-1 text-[10px] font-extrabold uppercase tracking-[0.12em]" style={{ color: 'var(--ink-3)' }}>{g.title}</p>
+            {ADMIN_SECTIONS.filter((s) => s.group === g.title).map((s) => {
+              const SIcon = s.icon;
+              const on = section?.to === s.to;
+              return (
+                <Link key={s.to} to={s.to} className={`admin-nav-row ${on ? 'is-on' : ''}`}>
+                  <span className={`tile tile-${s.tone} !w-7 !h-7 !rounded-lg`}><SIcon className="w-3.5 h-3.5" /></span>
+                  <span className="min-w-0 break-words">{s.title}</span>
+                </Link>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
+
+      <div className="min-w-0">
+        <PageStage pageKey={`${location.pathname}|${new URLSearchParams(location.search).get('part') ?? ''}`}>
+          <div key={location.pathname} className="space-y-5 min-w-0">
+            <PageHeader
+              title={section?.title ?? 'Admin'}
+              subtitle={section?.description}
+              icon={Icon ? <Icon className="w-5 h-5" /> : <ShieldCheck className="w-5 h-5" />}
+              actions={<Link to="/admin" className="btn-neu xl:hidden"><LayoutGrid className="w-4 h-4" /> All areas</Link>}
+            />
+            <div className="min-w-0 admin-page"><Outlet /></div>
+          </div>
+        </PageStage>
       </div>
     </div>
   );

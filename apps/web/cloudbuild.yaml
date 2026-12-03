@@ -41,7 +41,9 @@ substitutions:
   _IMAGE: us-central1-docker.pkg.dev/testing-sujeeth/taskapp-repo/web:latest
   _API_URL: https://taskapp-api-jnimlvkvmq-uc.a.run.app
   _FIREBASE_API_KEY: 'AIzaSyCA6Sgz5QUV9eWgeKTXwaXDXrvU7jJAfOg'
-  _FIREBASE_AUTH_DOMAIN: 'testing-sujeeth.firebaseapp.com'
+  # The address Google shows while signing in: our own, so the project name is not shown. server.mjs passes the sign-in pages through,
+  # and https://pulse.econz.cloud/__/auth/handler is an "Authorized redirect URI" of the OAuth web client (added 28 Nov 2026).
+  _FIREBASE_AUTH_DOMAIN: 'pulse.econz.cloud'
   _FIREBASE_PROJECT_ID: 'testing-sujeeth'
   _FIREBASE_APP_ID: '1:430674734301:web:e666a95e788e8d6d5e7f34'
   _ALLOWED_EMAIL_DOMAIN: econz.net

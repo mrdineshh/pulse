@@ -28,7 +28,7 @@ export default defineConfig({
           // DnD kit — used by Kanban.
           'vendor-dnd': ['@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],
           // Firebase auth + messaging.
-          'vendor-firebase': ['firebase/app', 'firebase/auth', 'firebase/messaging'],
+          'vendor-firebase': ['firebase/app', 'firebase/auth'],
           // Charts / UI utilities.
           'vendor-misc': ['tippy.js'],
         },
@@ -39,9 +39,11 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: process.env.VITE_PROXY_TARGET || 'https://taskapp-api-430674734301.us-central1.run.app',
+        // The local web server talks to the local API (apps/api, port 3000). To point it at another API, set
+        // VITE_PROXY_TARGET — never at production by default, where local sign-in is off and data is real.
+        target: process.env.VITE_PROXY_TARGET || 'http://127.0.0.1:3000',
         changeOrigin: true,
-        secure: true,
+        secure: false,
       },
     },
   },

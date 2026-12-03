@@ -1,344 +1,255 @@
-import { useState } from 'react';
-import { AlertTriangle, Loader2, Shield, ShieldAlert, ShieldCheck, Trash2, UserPlus, X } from 'lucide-react';
-import {
-  useAssignRole,
-  useDeleteUser,
-  useDepartmentsAdmin,
-  useInviteUser,
-  useRemoveRole,
-  useRoles,
-  useUpdateUser,
-  useUsersAdmin,
-} from '../../features/admin/hooks';
+import { useMemo, useState } from 'react';
+import { Crown, UserPlus, X } from 'lucide-react';
+import { SearchBox } from '../../components/ui/FilterBar';
+import { usePersistedState } from '../../lib/utils/usePersisted';
+import { roleLabel } from '@taskapp/shared-types';
+import { useTableSort, SortChips } from '../../components/SortableTable';
+import { Avatar } from '../../components/ui/Avatar';
 import { CountryStateSelect } from '../../components/CountryStateSelect';
+import { FilterMenu, FilterField } from '../../components/ui/FilterMenu';
 import { NeuSelect } from '../../components/NeuSelect';
-import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { formatRegion } from '../../lib/utils/region';
+import { useSessionStore } from '../../lib/auth/session-store';
+import { useAllUsersAdmin, useDepartmentsAdmin, useInviteUser, useRoles } from '../../features/admin/hooks';
+import { UserAccessDrawer } from '../../features/admin/UserAccessDrawer';
+import { ContentLoader } from '../../components/ui/ContentLoader';
+import { Portal } from '../../components/ui/Portal';
 
-export function UsersAdminPage() {
-  const { data: users, isLoading } = useUsersAdmin();
+const ORG_ROLES = ['Admin', 'Management', 'Viewer'];
+const LADDER = ['Employee', 'Manager', 'Head'];
+
+/**
+ * What to show in the Roles column: organisation-wide roles (Admin / Management) first, then the highest
+ * role held in each department — so Sujeeth reads "Admin" + "Employee · Development".
+ */
+function roleLevels(u: any, deptName: (id: string) => string) {
+  const out: { key: string; label: string; dept?: string; org: boolean }[] = [];
+  const roles: any[] = u.roles ?? [];
+  for (const r of roles.filter((x) => ORG_ROLES.includes(x.name))) out.push({ key: `org-${r.name}`, label: roleLabel(r.name), org: true });
+  const byDept = new Map<string, string>();
+  for (const r of roles) {
+    if (!LADDER.includes(r.name) || !r.department_id) continue;
+    const cur = byDept.get(r.department_id);
+    if (!cur || LADDER.indexOf(r.name) > LADDER.indexOf(cur)) byDept.set(r.department_id, r.name);
+  }
+  for (const [deptId, name] of byDept) out.push({ key: `${deptId}-${name}`, label: roleLabel(name), dept: deptName(deptId), org: false });
+  return out;
+}
+
+function InviteModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const { data: departments } = useDepartmentsAdmin();
   const { data: roles } = useRoles();
-  const inviteUser = useInviteUser();
-  const updateUser = useUpdateUser();
-  const deleteUser = useDeleteUser();
-  const assignRole = useAssignRole();
-  const removeRole = useRemoveRole();
-  const [userToDelete, setUserToDelete] = useState<{ id: string; fullName: string } | null>(null);
-  const [deletedIds, setDeletedIds] = useState<string[]>([]);
-
-  const displayUsers = (users as any[])?.filter(
-    (u) => u.is_active !== false && !deletedIds.includes(u.id)
-  ) ?? [];
-
-  const [editingId, setEditingId] = useState<string | undefined>(undefined);
-  const [editName, setEditName] = useState('');
-  const [editCountry, setEditCountry] = useState('');
-  const [editState, setEditState] = useState('');
-
-  function startEdit(u: { id: string; full_name: string; work_country: string; work_state: string }) {
-    setEditingId(u.id);
-    setEditName(u.full_name);
-    setEditCountry(u.work_country);
-    setEditState(u.work_state);
-  }
-
-  async function saveEdit(id: string) {
-    if (!editName.trim() || !editCountry || !editState) return;
-    await updateUser.mutateAsync({ id, data: { full_name: editName, work_country: editCountry, work_state: editState } });
-    setEditingId(undefined);
-  }
-
-  const [email, setEmail] = useState('');
+  const invite = useInviteUser();
   const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
   const [departmentId, setDepartmentId] = useState('');
-  const [workCountry, setWorkCountry] = useState('');
-  const [workState, setWorkState] = useState('');
-  const [managerId, setManagerId] = useState('');
-  const [inviteRoleId, setInviteRoleId] = useState('');
-  const [roleToAssign, setRoleToAssign] = useState<Record<string, string>>({});
+  const [roleId, setRoleId] = useState('');
+  const [country, setCountry] = useState('India');
+  const [state, setState] = useState('Karnataka');
 
-  const managerOptions = displayUsers.filter((u) => u.primary_department_id === departmentId);
-  const adminRole = roles?.find((r) => r.name === 'Admin');
-
-  async function handleInvite(e: React.FormEvent) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!email.trim() || !fullName.trim() || !departmentId || !workCountry.trim() || !workState.trim()) return;
-    await inviteUser.mutateAsync({
+    if (!fullName.trim() || !email.trim() || !departmentId || !country || !state) return;
+    const created: any = await invite.mutateAsync({
       email,
       full_name: fullName,
       primary_department_id: departmentId,
-      work_country: workCountry,
-      work_state: workState,
-      manager_id: managerId || undefined,
-      role_ids: inviteRoleId ? [inviteRoleId] : undefined,
+      work_country: country,
+      work_state: state,
+      role_ids: roleId ? [roleId] : undefined,
     });
-    setEmail('');
-    setFullName('');
-    setWorkCountry('');
-    setWorkState('');
-    setManagerId('');
-    setInviteRoleId('');
+    onClose();
+    if (created?.id) onCreated(created.id);
   }
 
-  const selCls = 'neu-input text-sm cursor-pointer appearance-none';
+  return (
+    <Portal><div className="fixed inset-0 z-[9000] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+      <form onSubmit={submit} className="w-full max-w-lg neu-card space-y-4 animate-pop-in">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>Invite a user</h2>
+          <button type="button" onClick={onClose} className="rounded-xl p-1 text-[color:var(--ink-3)] hover:text-slate-600" aria-label="Close"><X className="h-4 w-4" /></button>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Full name</label>
+            <input value={fullName} onChange={(e) => setFullName(e.target.value)} className="neu-input w-full" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Email</label>
+            <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@econz.net" className="neu-input w-full" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Primary department</label>
+            <NeuSelect value={departmentId} onChange={setDepartmentId} options={(departments ?? []).filter((d) => d.is_active !== false).map((d) => ({ value: d.id, label: d.name }))} placeholder="Choose…" style={{ width: '100%' }} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Starting role</label>
+            <NeuSelect
+              value={roleId}
+              onChange={setRoleId}
+              options={[{ value: '', label: 'Employee' }, ...(roles ?? []).filter((r) => r.name !== 'Employee').map((r) => ({ value: r.id, label: roleLabel(r.name) }))]}
+              style={{ width: '100%' }}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Work location</label>
+            <CountryStateSelect country={country} state={state} onCountryChange={setCountry} onStateChange={setState} />
+          </div>
+        </div>
+        <p className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
+          Add more from their access panel after.
+        </p>
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn-neu !py-1.5 !px-3 !text-xs">Cancel</button>
+          <button type="submit" disabled={invite.isPending} className="btn-primary !py-1.5 !px-4 !text-xs gap-1.5 disabled:opacity-50">
+            <UserPlus className="h-3.5 w-3.5" /> Invite
+          </button>
+        </div>
+      </form>
+    </div></Portal>
+  );
+}
+
+/**
+ * Users: a compact directory. Everything about a person — departments, the role they hold in each,
+ * head of department, extra or blocked permissions, suspension — lives in their access panel.
+ */
+export function UsersAdminPage() {
+  const { data: users, isLoading } = useAllUsersAdmin();
+  const { data: departments } = useDepartmentsAdmin();
+  const myId = useSessionStore((s) => s.currentUser?.id);
+  const [showInactive, setShowInactive] = usePersistedState('users.showInactive', false);
+  const [deptFilter, setDeptFilter] = usePersistedState('users.deptFilter', '');
+  const [roleFilter, setRoleFilter] = usePersistedState('users.roleFilter', '');
+  const [query, setQuery] = usePersistedState('users.query', '');
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [inviting, setInviting] = useState(false);
+
+  const deptName = (id: string) => departments?.find((d) => d.id === id)?.name ?? '—';
+  const headOf = useMemo(() => {
+    const m = new Map<string, string[]>();
+    (departments ?? []).forEach((d: any) => {
+      if (d.head_user_id) m.set(d.head_user_id, [...(m.get(d.head_user_id) ?? []), d.id]);
+    });
+    return m;
+  }, [departments]);
+
+  const all = (users as any[]) ?? [];
+  const q = query.trim().toLowerCase();
+  const rows = all.filter(
+    (u) =>
+      (showInactive || u.is_active !== false) &&
+      (!q || `${u.full_name} ${u.email}`.toLowerCase().includes(q)) &&
+      (!deptFilter || u.primary_department_id === deptFilter || (u.departments ?? []).some((d: any) => (d.department_id ?? d.id) === deptFilter)) &&
+      (!roleFilter || (u.roles ?? []).some((r: any) => r.name === roleFilter)),
+  );
+  const roleNames = [...new Set(all.flatMap((u) => (u.roles ?? []).map((r: any) => r.name as string)))].sort();
+  const inactiveCount = all.filter((u) => u.is_active === false).length;
+  const managerName = (id: string | null) => all.find((m) => m.id === id)?.full_name;
+
+  const { sorted, sort } = useTableSort<any>(rows, {
+    name: (u) => u.full_name,
+    departments: (u) => deptName(u.primary_department_id),
+    roles: (u) => (u.roles ?? []).filter((r: any) => r.name !== 'Employee').map((r: any) => roleLabel(r.name)).join(', '),
+    manager: (u) => managerName(u.manager_id),
+    status: (u) => (u.is_suspended ? 'Suspended' : u.is_active ? 'Active' : 'Deactivated'),
+  });
 
   return (
-    <div className="space-y-5">
-      {/* Invite form */}
-      <form onSubmit={handleInvite} className="neu-card !p-4 flex flex-wrap gap-2 items-end">
-        <div className="flex-1 min-w-[160px]">
-          <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-muted)" }}>Full Name</label>
-          <input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Full name" className="neu-input" />
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-1 items-center gap-3">
+          <SearchBox value={query} onChange={setQuery} placeholder="Search name or email…" />
+          {inactiveCount > 0 && (
+            <button type="button" aria-pressed={showInactive} onClick={() => setShowInactive(!showInactive)} className={`pill ${showInactive ? 'active' : ''}`} style={{ padding: '0.32rem 0.8rem', fontSize: '0.78rem' }}>
+              Show deactivated ({inactiveCount})
+            </button>
+          )}
+          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>{rows.length} user{rows.length === 1 ? '' : 's'}</span>
+          <FilterMenu activeCount={(showInactive ? 1 : 0) + (deptFilter ? 1 : 0) + (roleFilter ? 1 : 0) + (query ? 1 : 0)} onReset={() => { setShowInactive(false); setDeptFilter(''); setRoleFilter(''); setQuery(''); }} sort={sort} sortOptions={[{ key: 'name', label: 'User' }, { key: 'departments', label: 'Departments' }, { key: 'roles', label: 'Roles' }, { key: 'manager', label: 'Reports to' }, { key: 'status', label: 'Status' }]}>
+            <FilterField label="Department">
+              <NeuSelect value={deptFilter} onChange={setDeptFilter} options={[{ value: '', label: 'All departments' }, ...(departments ?? []).map((d: any) => ({ value: d.id, label: d.name }))]} style={{ width: '100%' }} />
+            </FilterField>
+            <FilterField label="Role">
+              <NeuSelect value={roleFilter} onChange={setRoleFilter} options={[{ value: '', label: 'Any role' }, ...roleNames.map((r) => ({ value: r, label: roleLabel(r) }))]} style={{ width: '100%' }} />
+            </FilterField>
+            {inactiveCount > 0 && (
+              <label className="inline-flex cursor-pointer select-none items-center gap-2 text-sm" style={{ color: 'var(--text-muted)' }}>
+                <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} className="accent-brand-500" />
+                Show {inactiveCount} deactivated
+              </label>
+            )}
+          </FilterMenu>
         </div>
-        <div className="flex-1 min-w-[200px]">
-          <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-muted)" }}>Email</label>
-          <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@econz.net" className="neu-input" />
-        </div>
-        <div className="min-w-[150px]">
-          <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-muted)" }}>Department</label>
-          <NeuSelect
-            value={departmentId}
-            onChange={(v) => { setDepartmentId(v); setManagerId(''); }}
-            options={[...(departments ?? [])].map((d) => ({ value: d.id, label: d.name }))}
-            placeholder="Department…"
-            style={{ width: '100%' }}
-          />
-        </div>
-        <div className="min-w-[140px]">
-          <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-muted)" }}>Role</label>
-          <NeuSelect
-            value={inviteRoleId}
-            onChange={setInviteRoleId}
-            options={[...(roles ?? [])].map((r) => ({ value: r.id, label: r.name }))}
-            placeholder="Employee (default)…"
-            style={{ width: '100%' }}
-          />
-        </div>
-        <div className="min-w-[200px]">
-          <CountryStateSelect country={workCountry} state={workState} onCountryChange={setWorkCountry} onStateChange={setWorkState} />
-        </div>
-        <div className="min-w-[150px]">
-          <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-muted)" }}>Reports to</label>
-          <NeuSelect
-            value={managerId}
-            onChange={setManagerId}
-            options={managerOptions.map((u: any) => ({ value: u.id, label: u.full_name }))}
-            placeholder="Reports to (optional)…"
-            disabled={!departmentId}
-            style={{ width: '100%' }}
-          />
-        </div>
-        <button type="submit" className="btn-primary shrink-0 gap-2">
-          <UserPlus className="w-4 h-4" />
-          Invite
+        <button type="button" onClick={() => setInviting(true)} className="btn-primary !py-1.5 !px-4 !text-xs gap-1.5">
+          <UserPlus className="h-3.5 w-3.5" /> Invite user
         </button>
-      </form>
-
-      {/* Users table */}
-      <div className="neu-card !p-0 overflow-hidden rounded-2xl shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm" style={{ tableLayout: "auto", borderCollapse: "collapse" }}>
-          <thead>
-            <tr style={{ borderBottom: "1px solid var(--neu-dark)" }}>
-              {["Name", "Email", "Region", "Reports to", "Roles", "Admin Access", "Assign Role", "Status", ""].map((h) => (
-                <th key={h} className="px-4 py-3 text-left whitespace-nowrap text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--text-faint)", background: "var(--neu-bg)" }}>
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {isLoading && (
-              <tr>
-                <td colSpan={9} className="px-4 py-8 text-center text-sm" style={{ color: "var(--text-faint)" }}>
-                  Loading…
-                </td>
-              </tr>
-            )}
-            {!isLoading && displayUsers.length === 0 && (
-              <tr>
-                <td colSpan={9} className="px-4 py-8 text-center text-sm" style={{ color: "var(--text-faint)" }}>
-                  No active users found.
-                </td>
-              </tr>
-            )}
-            {displayUsers.map((u) => {
-              const isEditing = editingId === u.id;
-              const hasAdminRole = u.roles?.some((r: any) => r.name === 'Admin');
-              const adminRoleObj = u.roles?.find((r: any) => r.name === 'Admin');
-
-              return (
-                <tr key={u.id} style={{ borderBottom: "1px solid var(--neu-dark)" }} className="hover:bg-[rgba(37,99,235,0.03)] transition-colors">
-                  {/* Name */}
-                  <td className="px-4 py-3 font-semibold min-w-[130px]" style={{ color: "var(--text-primary)" }}>
-                    {isEditing ? (
-                      <input value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full neu-input !py-1 text-sm" />
-                    ) : (
-                      <span className="break-words leading-snug">{u.full_name}</span>
-                    )}
-                  </td>
-
-                  {/* Email */}
-                  <td className="px-4 py-3 min-w-[170px]" style={{ color: "var(--text-muted)" }}>
-                    <span className="break-all text-xs">{u.email}</span>
-                  </td>
-
-                  {/* Region */}
-                  <td className="px-4 py-3 min-w-[120px]" style={{ color: "var(--text-muted)" }}>
-                    {isEditing ? (
-                      <CountryStateSelect country={editCountry} state={editState} onCountryChange={setEditCountry} onStateChange={setEditState} />
-                    ) : (
-                      <span className="text-xs">{u.work_country}{u.work_state ? `, ${u.work_state}` : ''}</span>
-                    )}
-                  </td>
-
-                  {/* Reports to */}
-                  <td className="px-4 py-3 min-w-[110px]" style={{ color: "var(--text-muted)" }}>
-                    <span className="text-xs break-words leading-snug">{(users as any[])?.find((m) => m.id === u.manager_id)?.full_name ?? '—'}</span>
-                  </td>
-
-                  {/* Roles */}
-                  <td className="px-4 py-3 min-w-[100px]">
-                    <div className="flex flex-wrap gap-1">
-                      {u.roles?.map((r: any) => {
-                        const isAdmin = r.name === 'Admin';
-                        return (
-                          <span
-                            key={r.id}
-                            className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs"
-                            style={isAdmin
-                              ? { border: "2px solid #2563EB" }
-                              : { border: "2px solid #cbd5e1" }}
-                          >
-                            {isAdmin && <ShieldCheck className="w-3 h-3 text-blue-600" />}
-                            {r.name}
-                            <button onClick={() => removeRole.mutate({ userId: u.id, roleId: r.id })} className="ml-0.5 hover:text-red-500" title={`Remove ${r.name}`}>
-                              <X className="w-2.5 h-2.5" />
-                            </button>
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </td>
-
-                  {/* Admin Access */}
-                  <td className="px-4 py-3 min-w-[120px]">
-                    {hasAdminRole ? (
-                      <button
-                        type="button"
-                        onClick={() => adminRoleObj && removeRole.mutate({ userId: u.id, roleId: adminRoleObj.id })}
-                        disabled={removeRole.isPending}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-white dark:bg-slate-900 border-2 border-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 text-slate-900 dark:text-slate-100 !py-1 !px-2.5 !text-xs font-semibold shadow-2xs transition-colors disabled:opacity-50"
-                      >
-                        <ShieldAlert className="w-3.5 h-3.5 text-red-600" />
-                        Revoke Admin
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => adminRole && assignRole.mutate({ userId: u.id, roleId: adminRole.id })}
-                        disabled={assignRole.isPending || !adminRole}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-white dark:bg-slate-900 border-2 border-purple-600 hover:bg-purple-50 dark:hover:bg-purple-950/40 text-slate-900 dark:text-slate-100 !py-1 !px-2.5 !text-xs font-semibold shadow-2xs transition-colors disabled:opacity-50"
-                      >
-                        <Shield className="w-3.5 h-3.5 text-purple-600" />
-                        Grant Admin
-                      </button>
-                    )}
-                  </td>
-
-                  {/* Assign Role */}
-                  <td className="px-4 py-3 min-w-[200px]">
-                    <div className="flex items-center gap-2">
-                      <NeuSelect
-                        value={roleToAssign[u.id] ?? ''}
-                        onChange={(v) => setRoleToAssign((prev) => ({ ...prev, [u.id]: v }))}
-                        options={(roles ?? []).map((r) => ({ value: r.id, label: r.name }))}
-                        placeholder="Select role…"
-                        compact
-                        style={{ minWidth: '120px', flex: 1 }}
-                      />
-                      <button
-                        onClick={() => {
-                          const selectedRoleId = roleToAssign[u.id];
-                          if (!selectedRoleId) return;
-                          const roleObj = roles?.find((r) => r.id === selectedRoleId);
-                          const isSelectedAdmin = roleObj?.name === 'Admin';
-                          assignRole.mutate({
-                            userId: u.id,
-                            roleId: selectedRoleId,
-                            departmentId: isSelectedAdmin ? undefined : u.primary_department_id,
-                          });
-                          setRoleToAssign((prev) => ({ ...prev, [u.id]: '' }));
-                        }}
-                        className="btn-primary !py-1 !px-2.5 !text-xs shrink-0"
-                      >
-                        Assign
-                      </button>
-                    </div>
-                  </td>
-
-
-                  {/* Status */}
-                  <td className="px-4 py-3 min-w-[130px]">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs"
-                        style={u.is_active
-                          ? { border: "2px solid #10b981" }
-                          : { border: "2px solid #cbd5e1" }}
-                      >
-                        <span className={`w-1.5 h-1.5 rounded-full ${u.is_active ? 'bg-emerald-600' : 'bg-slate-400'}`} />
-                        {u.is_active ? 'Active' : 'Inactive'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setUserToDelete({ id: u.id, fullName: u.full_name })}
-                        disabled={deleteUser.isPending}
-                        className="text-xs font-medium disabled:opacity-50 hover:underline flex items-center gap-1"
-                        style={{ color: "#ef4444" }}
-                        title={`Delete ${u.full_name}`}
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        Delete
-                      </button>
-                    </div>
-                  </td>
-
-                  {/* Edit */}
-                  <td className="px-4 py-3 min-w-[80px] text-right">
-                    {isEditing ? (
-                      <div className="flex justify-end gap-2">
-                        <button onClick={() => saveEdit(u.id)} disabled={updateUser.isPending} className="text-xs font-semibold disabled:opacity-50" style={{ color: "#2563EB" }}>Save</button>
-                        <button onClick={() => setEditingId(undefined)} className="text-xs" style={{ color: "var(--text-faint)" }}>Cancel</button>
-                      </div>
-                    ) : (
-                      <button onClick={() => startEdit(u)} className="text-xs font-semibold hover:underline" style={{ color: "#2563EB" }}>Edit</button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        </div>
       </div>
 
-      {/* Delete User Confirmation Modal */}
-      {userToDelete && (
-        <ConfirmDialog
-          title="Delete User"
-          message={`Are you sure you want to permanently delete "${userToDelete.fullName}"? All tasks created by this user will be preserved and reassigned, assigned tasks will be unassigned, and this user account will be permanently removed. This action cannot be undone.`}
-          confirmLabel={deleteUser.isPending ? "Deleting…" : "Delete User"}
-          variant="danger"
-          onConfirm={async () => {
-            const id = userToDelete.id;
-            setDeletedIds((prev) => [...prev, id]);
-            setUserToDelete(null);
-            await deleteUser.mutateAsync(id);
-          }}
-          onCancel={() => setUserToDelete(null)}
-        />
-      )}
+      <div className="min-w-0 space-y-3">
+        <SortChips always sort={sort} className="px-1" />
+        {isLoading && <ContentLoader compact />}
+        {!isLoading && sorted.length === 0 && <p className="neu-card text-center text-sm" style={{ color: 'var(--ink-3)' }}>No users match.</p>}
+        {sorted.length > 0 && (
+          <div className="neu-card !p-0 overflow-x-auto">
+            <table className="neu-table admin-list w-full">
+              <thead>
+                <tr>
+                  <th>Person</th>
+                  <th>Departments</th>
+                  <th>Roles</th>
+                  <th>Reports to</th>
+                  <th>Status</th>
+                  <th aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody>
+                {sorted.map((u) => {
+                  const deptIds: string[] = [...new Set([u.primary_department_id, ...(u.department_ids ?? [])])];
+                  const levels = roleLevels(u, deptName);
+                  const heads = headOf.get(u.id) ?? [];
+                  const state = !u.is_active ? { label: 'Deactivated', chip: '' } : u.is_suspended ? { label: 'Suspended', chip: 'chip-amber' } : { label: 'Active', chip: 'chip-green' };
+                  return (
+                    <tr key={u.id} style={{ opacity: u.is_active ? 1 : 0.65 }}>
+                      <td>
+                        <span className="flex items-center gap-3">
+                          <Avatar name={u.full_name} size={34} />
+                          <span className="min-w-0">
+                            <button type="button" onClick={() => setOpenId(u.id)} className="block text-left font-extrabold hover:underline" style={{ color: 'var(--ink)' }}>{u.full_name}</button>
+                            <span className="block text-xs" style={{ color: 'var(--ink-3)' }}>{u.email} · {formatRegion(u.work_country, u.work_state)}</span>
+                          </span>
+                        </span>
+                      </td>
+                      <td>
+                        <span className="flex flex-wrap gap-1">
+                          {deptIds.map((d) => (
+                            <span key={d} className="chip">{heads.includes(d) && <Crown className="h-3 w-3" style={{ color: 'var(--t-amber)' }} />}{deptName(d)}{d === u.primary_department_id && deptIds.length > 1 && <span className="opacity-70">· main</span>}</span>
+                          ))}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="flex flex-wrap gap-1">
+                          {levels.map((l) => (
+                            <span key={l.key} className={`chip chip-wrap ${l.org ? 'chip-violet' : 'chip-blue'}`}>{l.label}{l.dept && <span className="opacity-75">· {l.dept}</span>}</span>
+                          ))}
+                        </span>
+                      </td>
+                      <td className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>{managerName(u.manager_id) ?? 'Nobody'}{u.manager_id && u.manager_is_auto ? ' (auto)' : ''}</td>
+                      <td><span className={`chip ${state.chip}`}>{state.label}</span></td>
+                      <td className="text-right">
+                        <button type="button" onClick={() => setOpenId(u.id)} className="btn-neu !min-h-0 !py-1.5 !px-3 !text-xs whitespace-nowrap">Manage access</button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {inviting && <InviteModal onClose={() => setInviting(false)} onCreated={setOpenId} />}
+      {openId && <UserAccessDrawer userId={openId} myId={myId} onClose={() => setOpenId(null)} />}
     </div>
   );
 }

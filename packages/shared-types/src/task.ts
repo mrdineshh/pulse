@@ -3,6 +3,8 @@ import type { ISODateString } from './common';
 
 export interface Task {
   id: string;
+  /** Short number used in the readable page URL (/tasks/<title-slug>-<number>). */
+  task_number?: number;
   title: string;
   description: string | null;
   department_id: string;
@@ -15,14 +17,11 @@ export interface Task {
   due_date: ISODateString | null;
   start_date: ISODateString | null;
   completed_at: ISODateString | null;
-  is_recurring: boolean; // v1.1
-  recurrence_rule: string | null; // v1.1, iCal RRULE
-  recurrence_index?: number;
-  recurrence_parent_id?: string | null;
   // Phase 2 (docs/10-OPEN-DECISIONS.md §H1/§H2)
   on_hold_reason_id: string | null;
   estimate_value: number | null;
   estimate_unit: 'hours' | 'days' | null;
+  day_portion?: 'half' | 'morning' | 'afternoon' | null;
   estimate_submitted_at: ISODateString | null;
   estimate_submitted_by_id: string | null;
   estimate_minutes?: number | null;
@@ -83,7 +82,17 @@ export const createTaskSchema = z.object({
   start_date: z.string().datetime().nullable().optional(),
   estimate_value: z.number().nullable().optional(),
   estimate_unit: z.enum(['hours', 'days']).nullable().optional(),
+  /** Half a day on one day: 'morning' or 'afternoon' (or 'half' when the part of the day is left open). */
+  day_portion: z.enum(['half', 'morning', 'afternoon']).nullable().optional(),
+  /** Both dates already over and done: create it as Completed. */
+  already_completed: z.boolean().optional(),
   custom_field_values: z.record(z.string(), z.unknown()).optional(),
+  /** Anyone can invite people to share the task and take turns on it. */
+  collaborator_ids: z.array(z.string().uuid()).max(500).optional(),
+  /** Working days of each invited person's own part, by user id. */
+  part_days: z.record(z.string().uuid(), z.number().int().min(1).max(250)).optional(),
+  /** What the owner will do (their own part) when collaborators are invited at creation. */
+  my_part: z.string().max(2000).optional(),
 });
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 
@@ -130,7 +139,7 @@ export interface OnHoldReason {
   updated_at: ISODateString;
 }
 
-export type TaskActionType = 'archive' | 'delete';
+export type TaskActionType = 'archive' | 'delete' | 'convert_to_call' | 'finish_date';
 export type TaskActionRequestStatus = 'pending' | 'approved' | 'rejected';
 
 export interface TaskActionRequest {
@@ -151,6 +160,8 @@ export interface TaskActionRequest {
   } | null;
   status: TaskActionRequestStatus;
   reason: string | null;
+  /** Archive or delete: the requester asked for the marks for the work already done to stay. */
+  keep_marks?: boolean;
   reviewer_note: string | null;
   created_at: ISODateString;
   decided_at: ISODateString | null;
@@ -164,7 +175,7 @@ export interface TaskActionRequest {
 }
 
 export const createTaskActionRequestSchema = z.object({
-  action_type: z.enum(['archive', 'delete']),
+  action_type: z.enum(['archive', 'delete', 'convert_to_call']),
   reason: z.string().max(2000).optional(),
 });
 export type CreateTaskActionRequestInput = z.infer<typeof createTaskActionRequestSchema>;

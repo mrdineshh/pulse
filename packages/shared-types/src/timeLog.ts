@@ -8,6 +8,8 @@ export interface TimeLog {
   minutes: number;
   note: string | null;
   logged_at: ISODateString;
+  /** When the entry was created (drives the 30-minute self-edit window). */
+  created_at: ISODateString;
 }
 
 export const createTimeLogSchema = z.object({

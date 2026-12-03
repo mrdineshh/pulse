@@ -1,33 +1,49 @@
+import { Navigate } from 'react-router-dom';
 import { useEffect, useState } from "react";
+import { roleLabel } from '@taskapp/shared-types';
 import { useNavigate, useParams } from "react-router-dom";
 import type { ReportChartType, ReportConfig, ReportDateRange, ReportDimension, ReportMetricKey, SavedReport } from "@taskapp/shared-types";
 import { reportChartTypes, reportDimensions } from "@taskapp/shared-types";
-import { useCreateReport, useReport, useReportMetrics, usePreviewReport, useUpdateReport } from "../../features/reports/hooks";
+import { useCreateReport, useReport, useReportMetrics, usePreviewReport, useUpdateReport, useExportPreview, triggerBlobDownload } from "../../features/reports/hooks";
 import { ReportChart } from "../../features/reports/ReportChart";
 import { useDepartments } from "../../features/tasks/hooks";
 import { useRoles } from "../../features/admin/hooks";
+import { usePermission } from "../../lib/permissions/usePermission";
 import { DateRangePicker, resolvePreset, type DateRangeResult } from "../../components/DateRangePicker";
 import { NeuSelect } from "../../components/NeuSelect";
 import { reportDrillHref } from "../../features/reports/drill";
-import { BarChart3, Loader2, Play, Save, BarChart2, AlertCircle } from "lucide-react";
+import { useReportRef } from "../../features/tasks/useRefs";
+import { reportPath, reportState } from "../../lib/utils/refs";
+import { localYmd } from "../../lib/utils/dates";
+import { BarChart3, Loader2, Play, Save, BarChart2, AlertCircle, Download } from "lucide-react";
 
 function defaultDateRange(): DateRangeResult {
   const { start, end } = resolvePreset("this_month");
-  return { preset: "this_month", start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+  return { preset: "this_month", start: localYmd(start), end: localYmd(end) };
 }
 
 export function ReportBuilderPage() {
-  const { id } = useParams<{ id: string }>();
-  const isEditing = Boolean(id);
+  // building or changing a report needs that right; a person who only looks is taken to the reports
+  return usePermission('report.create') ? <ReportBuilderBody /> : <Navigate to="/reports" replace />;
+}
+
+function ReportBuilderBody() {
+  const { id: ref } = useParams<{ id: string }>();
+  const { id } = useReportRef(ref, '/edit');
+  const isEditing = Boolean(ref);
   const navigate  = useNavigate();
 
   const { data: existing }    = useReport(id);
   const { data: catalog }     = useReportMetrics();
   const { data: departments } = useDepartments();
-  const { data: roles }       = useRoles();
+  // only a role manager may list roles: asking otherwise is refused by the server
+  const canListRoles          = usePermission('role.manage');
+  const { data: roles }       = useRoles(canListRoles);
   const createReport  = useCreateReport();
   const updateReport  = useUpdateReport();
   const previewReport = usePreviewReport();
+  const exportPreview = useExportPreview();
+  const [exportingFormat, setExportingFormat] = useState<string | null>(null);
 
   const [name, setName]               = useState("");
   const [metrics, setMetrics]         = useState<ReportMetricKey[]>([]);
@@ -46,7 +62,7 @@ export function ReportBuilderPage() {
     const existingRange = existing.config?.date_range;
     if (existingRange && "preset" in existingRange) {
       const { start, end } = resolvePreset(existingRange.preset);
-      setDateRange({ preset: existingRange.preset, start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) });
+      setDateRange({ preset: existingRange.preset, start: localYmd(start), end: localYmd(end) });
     } else if (existingRange && "start" in existingRange && "end" in existingRange) {
       setDateRange({ preset: null, start: existingRange.start.slice(0, 10), end: existingRange.end.slice(0, 10) });
     }
@@ -72,22 +88,33 @@ export function ReportBuilderPage() {
     if (metrics.length === 0) return;
     await previewReport.mutateAsync(buildConfig());
   }
+  /** Download what the preview shows (CSV, Excel or PDF) without saving the report first. */
+  async function handleExportPreview(format: "csv" | "xlsx" | "pdf") {
+    if (metrics.length === 0) return;
+    setExportingFormat(format);
+    try {
+      const blob = await exportPreview.mutateAsync({ config: buildConfig(), format });
+      triggerBlobDownload(blob, `${(name.trim() || "report").replace(/[^\w-]+/g, "_")}.${format}`);
+    } finally {
+      setExportingFormat(null);
+    }
+  }
   async function handleSave() {
     if (!name.trim() || metrics.length === 0) return;
     const data = { name, config: buildConfig(), visibility, shared_with_role_ids: visibility === "shared_roles" ? sharedRoleIds : [] };
     const saved = isEditing && id ? await updateReport.mutateAsync({ id, data }) : await createReport.mutateAsync(data);
-    navigate(`/reports/${saved.id}`);
+    navigate(reportPath(saved), { state: reportState(saved) });
   }
 
   return (
     <div className="space-y-5 animate-fade-in">
-      <div className="flex items-center gap-3">
-        <div className="icon-box-brand"><BarChart3 className="w-5 h-5" /></div>
+      <div className="page-banner"><div className="flex items-center gap-3.5">
+        <span className="page-banner-ico"><BarChart3 className="w-5 h-5" /></span>
         <div>
-          <h1 className="text-2xl">{isEditing ? "Edit Report" : "New Report"}</h1>
-          <p className="text-sm" style={{ color: "var(--text-muted)" }}>Configure metrics, dimensions, and chart type.</p>
+          <h1>{isEditing ? "Edit Report" : "New Report"}</h1>
+          <p className="text-sm" style={{ color: "var(--ink-2)" }}>Configure metrics, dimensions, and chart type.</p>
         </div>
-      </div>
+      </div></div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* Config panel */}
@@ -102,9 +129,9 @@ export function ReportBuilderPage() {
           {/* Metrics */}
           <div>
             <label className="section-label">Metrics</label>
-            <div className="space-y-2">
-              {catalog?.metrics.map((m) => (
-                <label key={m.key} className="flex items-start gap-3 cursor-pointer p-2.5 rounded-xl transition-colors hover:bg-[rgba(37,99,235,0.04)]">
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {catalog?.metrics.map((m, mi) => (
+                <label key={m.key} className={`metric-pick tone-${["blue", "violet", "teal", "amber", "rose", "green", "sky", "coral"][mi % 8]} ${metrics.includes(m.key) ? "is-on" : ""}`}>
                   <input
                     type="checkbox"
                     checked={metrics.includes(m.key)}
@@ -112,8 +139,8 @@ export function ReportBuilderPage() {
                     className="mt-1 h-4 w-4 rounded accent-brand-500 cursor-pointer"
                   />
                   <span>
-                    <span className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>{m.label}</span>
-                    <span className="block text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>{m.description}</span>
+                    <span className="text-sm font-bold">{m.label}</span>
+                    <span className="block text-xs mt-0.5 opacity-80">{m.description}</span>
                   </span>
                 </label>
               ))}
@@ -127,15 +154,9 @@ export function ReportBuilderPage() {
               {reportDimensions.map((dim) => {
                 const isSelected = dimensions.includes(dim);
                 return (
-                  <label
-                    key={dim}
-                    className="flex items-center gap-2 cursor-pointer px-3 py-1.5 rounded-xl text-sm font-semibold transition-all select-none"
-                    style={isSelected
-                      ? { background: "#ffffff", border: "2px solid #2563EB", color: "#0f172a", boxShadow: "0 2px 8px rgba(37,99,235,0.15)" }
-                      : { background: "var(--neu-bg)", border: "2px solid transparent", boxShadow: "3px 3px 6px var(--neu-dark), -3px -3px 6px var(--neu-light)", color: "var(--text-muted)" }}
-                  >
+                  <label key={dim} className={`chip cursor-pointer select-none !py-1.5 !px-3 !text-xs capitalize ${isSelected ? "chip-blue" : ""}`}>
                     <input type="checkbox" checked={isSelected} onChange={() => toggleDimension(dim)} className="sr-only" />
-                    {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />}
+                    {isSelected && <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: "currentColor" }} />}
                     {dim.replace("_", " ")}
                   </label>
                 );
@@ -151,16 +172,11 @@ export function ReportBuilderPage() {
             </div>
             <div>
               <label className="section-label">Chart Type</label>
-              <NeuSelect
-                value={chartType}
-                onChange={(v) => setChartType(v as ReportChartType)}
-                options={reportChartTypes.map((c) => ({
-                  value: c,
-                  label: c.charAt(0).toUpperCase() + c.slice(1),
-                }))}
-                compact
-                style={{ width: "100%" }}
-              />
+              <div className="seg w-full">
+                {reportChartTypes.map((c) => (
+                  <button key={c} type="button" aria-pressed={chartType === c} onClick={() => setChartType(c as ReportChartType)} className="seg-btn flex-1 capitalize">{c}</button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -187,7 +203,7 @@ export function ReportBuilderPage() {
                 onChange={(v) => setVisibility(v as SavedReport["visibility"])}
                 options={[
                   { value: "private", label: "Private" },
-                  { value: "shared_roles", label: "Shared with roles" },
+                  ...(canListRoles || visibility === "shared_roles" ? [{ value: "shared_roles", label: "Shared with roles" }] : []),
                   { value: "shared_org", label: "Org-wide" },
                 ]}
                 compact
@@ -212,16 +228,9 @@ export function ReportBuilderPage() {
                           ? sharedRoleIds.filter((id) => id !== r.id)
                           : [...sharedRoleIds, r.id]);
                       }}
-                      className={`text-xs px-2.5 py-1 rounded-xl transition-all font-medium ${
-                        isSelected
-                          ? "border-2 border-blue-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-neu-sm"
-                          : "bg-[var(--neu-bg)] text-[var(--text-muted)] hover:bg-[rgba(37,99,235,0.06)] border-2 border-transparent"
-                      }`}
-                      style={!isSelected ? {
-                        boxShadow: "2px 2px 5px var(--neu-dark), -2px -2px 5px var(--neu-light)",
-                      } : undefined}
+                      className={`chip !py-1 !px-2.5 !text-xs ${isSelected ? "chip-violet" : ""}`}
                     >
-                      {r.name}
+                      {roleLabel(r.name)}
                     </button>
                   );
                 })}
@@ -230,13 +239,13 @@ export function ReportBuilderPage() {
           )}
 
           {/* Actions */}
-          <div className="flex gap-3 pt-3" style={{ borderTop: "1px solid rgba(0,0,0,0.05)" }}>
+          <div className="flex gap-3 pt-3" style={{ borderTop: "1px solid var(--line)" }}>
             <button onClick={handlePreview} disabled={metrics.length === 0 || previewReport.isPending} className="btn-neu gap-2 text-sm disabled:opacity-50">
-              {previewReport.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" style={{ color: "#2563EB" }} />}
+              {previewReport.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
               Preview
             </button>
             <button onClick={handleSave} disabled={!name.trim() || metrics.length === 0} className="btn-primary gap-2 text-sm disabled:opacity-50">
-              <Save className="w-3.5 h-3.5" /> Save Report
+              <Save className="w-3.5 h-3.5" /> Save report
             </button>
           </div>
         </div>
@@ -244,16 +253,27 @@ export function ReportBuilderPage() {
         {/* Preview panel */}
         <div className="space-y-4">
           {previewReport.isError && (
-            <div className="neu-card flex items-center gap-3" style={{ borderLeft: "4px solid #ef4444" }}>
-              <AlertCircle className="w-5 h-5 text-red-500 shrink-0" />
-              <p className="text-sm" style={{ color: "#ef4444" }}>{(previewReport.error as Error)?.message ?? "Preview failed."}</p>
+            <div className="neu-card flex items-center gap-3 tone-coral" style={{ background: "var(--tone-soft)" }}>
+              <AlertCircle className="w-5 h-5 shrink-0" />
+              <p className="text-sm font-semibold">{(previewReport.error as Error)?.message ?? "Preview failed."}</p>
+            </div>
+          )}
+          {previewReport.data && previewReport.data.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold uppercase tracking-wide" style={{ color: "var(--text-muted)" }}>Download this preview</span>
+              {(["csv", "xlsx", "pdf"] as const).map((format) => (
+                <button key={format} type="button" onClick={() => handleExportPreview(format)} disabled={exportingFormat !== null} className="btn-neu text-xs gap-1.5 uppercase disabled:opacity-50">
+                  {exportingFormat === format ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                  {format}
+                </button>
+              ))}
             </div>
           )}
           {previewReport.data?.map((result) => (
             <div key={result.metric} className="neu-card space-y-3">
-              <div className="flex items-center gap-2">
-                <BarChart2 className="w-4 h-4 shrink-0" style={{ color: "#2563EB" }} />
-                <h2 className="font-bold text-sm" style={{ color: "var(--text-primary)" }}>{result.metric.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}</h2>
+              <div className="flex items-center gap-2.5">
+                <span className="tile tile-blue !w-8 !h-8 !rounded-xl"><BarChart2 className="w-4 h-4" /></span>
+                <h2 className="font-extrabold text-sm" style={{ color: "var(--ink)" }}>{result.metric.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}</h2>
               </div>
               <ReportChart
                 result={result}
@@ -265,7 +285,7 @@ export function ReportBuilderPage() {
           ))}
           {!previewReport.data && (
             <div className="neu-card flex flex-col items-center py-14 text-center">
-              <BarChart3 className="w-10 h-10 mb-3" style={{ color: "var(--text-faint)", opacity: 0.5 }} />
+              <span className="tile tile-violet !w-14 !h-14 !rounded-2xl mb-3"><BarChart3 className="w-7 h-7" /></span>
               <p className="text-sm font-semibold" style={{ color: "var(--text-muted)" }}>Pick metrics and click Preview</p>
               <p className="text-xs mt-1" style={{ color: "var(--text-faint)" }}>Your report data will appear here.</p>
             </div>

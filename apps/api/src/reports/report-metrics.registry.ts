@@ -92,6 +92,20 @@ export const REPORT_METRIC_DEFINITIONS: ReportMetricDefinition[] = [
     requires_v11_data: true,
   },
   {
+    key: 'calls_by_person',
+    label: 'Customer Calls',
+    description: 'Number of customer calls logged per person, last 30 days.',
+    supported_dimensions: ['department'],
+    requires_v11_data: false,
+  },
+  {
+    key: 'call_minutes_by_person',
+    label: 'Time on Calls',
+    description: 'Minutes spent on customer calls per person, last 30 days (shown beside task time, not added to it).',
+    supported_dimensions: ['department'],
+    requires_v11_data: false,
+  },
+  {
     key: 'completion_throughput',
     label: 'Completion Throughput',
     description: 'Number of tasks completed per day.',

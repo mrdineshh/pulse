@@ -7,8 +7,8 @@ export function useReportMetrics() {
   return useQuery({ queryKey: ['report-metrics'], queryFn: () => apiClient.reportMetrics.list() });
 }
 
-export function useReports() {
-  return useQuery({ queryKey: ['reports'], queryFn: () => apiClient.reports.list() });
+export function useReports(enabled = true) {
+  return useQuery({ queryKey: ['reports'], queryFn: () => apiClient.reports.list(), enabled });
 }
 
 export function useReport(id?: string) {

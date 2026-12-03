@@ -1,4 +1,6 @@
+import { wrapLabel } from '../../lib/utils/wrapLabel';
 import { useState } from 'react';
+import { SortTh, useTableSort, SortChips } from '../../components/SortableTable';
 import {
   Bar,
   BarChart,
@@ -16,24 +18,17 @@ import {
 import type { ReportChartType, ReportMetricKey, ReportRunResult } from '@taskapp/shared-types';
 
 // Curated categorical palette for rich visual distinction
-const COLORS = [
-  '#2563eb', // royal blue
-  '#10b981', // emerald green
-  '#8b5cf6', // purple
-  '#f59e0b', // amber
-  '#06b6d4', // cyan
-  '#ec4899', // pink
-  '#6366f1', // indigo
-  '#14b8a6', // teal
-  '#f97316', // orange
-  '#84cc16', // lime
-];
+const COLORS = ['#2f6bf2', '#2255a6', '#7cabf6', '#3b81f2', '#4c88e8', '#6f9fec', '#5b6ee1', '#326bc6', '#4b8af0', '#356fcd'];
+const AXIS = { fontSize: 12, fill: 'var(--text-muted)' } as const;
+const GRID = 'var(--line)';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const USER_KEYED_METRICS = new Set<ReportMetricKey>([
   'task_counts_by_assignee',
   'workload_distribution',
   'time_tracked_minutes',
+  'calls_by_person',
+  'call_minutes_by_person',
 ]);
 
 function toTitleCase(str: string): string {
@@ -99,24 +94,14 @@ export function formatAxisTick(label: string): string {
   return toTitleCase(label);
 }
 
-/** Custom SVG tick that renders rotated labels cleanly without ever overlapping adjacent ticks */
-function CustomizedAxisTick(props: { x?: number; y?: number; payload?: { value: string } }) {
-  const { x = 0, y = 0, payload } = props;
-  const raw = String(payload?.value ?? '');
-  const display = formatAxisTick(raw);
-
+/** Axis tick that shows the whole name on up to three lines: never slanted, shortened with dots or overlapping its neighbours. */
+function CustomizedAxisTick(props: { x?: number; y?: number; payload?: { value: string }; crowded?: boolean }) {
+  const { x = 0, y = 0, payload, crowded } = props;
+  const lines = wrapLabel(String(payload?.value ?? ''), crowded ? 9 : 16, 3);
   return (
     <g transform={`translate(${x},${y})`}>
-      <text
-        x={0}
-        y={0}
-        dy={12}
-        dx={-6}
-        textAnchor="end"
-        transform="rotate(-40)"
-        className="text-[11px] fill-slate-500 dark:fill-slate-400 font-medium select-none"
-      >
-        {display}
+      <text x={0} y={0} textAnchor="middle" style={{ fontSize: 12, fontWeight: 600, fill: 'var(--text-muted)' }}>
+        {lines.map((ln, i) => <tspan key={i} x={0} dy={i === 0 ? 16 : 13}>{ln}</tspan>)}
       </text>
     </g>
   );
@@ -146,6 +131,10 @@ export function getMetricLabel(metric: ReportMetricKey): string {
       return 'Open Tasks';
     case 'time_tracked_minutes':
       return 'Time Logged';
+    case 'calls_by_person':
+      return 'Calls';
+    case 'call_minutes_by_person':
+      return 'Time on Calls';
     case 'completion_throughput':
       return 'Tasks Completed';
     default:
@@ -165,7 +154,7 @@ export function getDimensionColumnHeader(metric: ReportMetricKey): string {
 
 /** Formats a numeric metric value with appropriate unit (hours, minutes, percent, or integer count) */
 export function formatMetricValue(value: number, metric: ReportMetricKey): string {
-  if (metric === 'time_tracked_minutes') {
+  if (metric === 'time_tracked_minutes' || metric === 'call_minutes_by_person') {
     const hours = Math.floor(value / 60);
     const mins = Math.round(value % 60);
     if (hours === 0) return `${mins}m`;
@@ -198,12 +187,8 @@ function CustomReportTooltip({ active, payload, label, metric }: CustomTooltipPr
 
   return (
     <div
-      className="px-3.5 py-2.5 rounded-xl text-xs font-medium neu-card shadow-lg"
-      style={{
-        background: 'var(--neu-bg, #ffffff)',
-        boxShadow: '4px 4px 12px var(--neu-dark, rgba(0,0,0,0.12)), -4px -4px 12px var(--neu-light, rgba(255,255,255,0.9))',
-        border: '1px solid rgba(0, 0, 0, 0.06)',
-      }}
+      className="px-3.5 py-2.5 rounded-2xl text-xs font-medium"
+      style={{ background: 'var(--pop-bg)', boxShadow: 'var(--shadow-pop)', border: '1px solid var(--line)' }}
     >
       <div className="font-semibold text-slate-800 dark:text-slate-100 mb-1 flex items-center gap-1.5">
         <span>{cleanName}</span>
@@ -214,7 +199,7 @@ function CustomReportTooltip({ active, payload, label, metric }: CustomTooltipPr
         )}
       </div>
       <div className="flex items-center gap-2">
-        <span className="w-2.5 h-2.5 rounded-full inline-block shrink-0" style={{ background: p.color || '#2563eb' }} />
+        <span className="w-2.5 h-2.5 rounded-full inline-block shrink-0" style={{ background: p.color || '#3d5bff' }} />
         <span className="text-slate-500 dark:text-slate-400">{metricLabel}:</span>
         <span className="font-bold text-slate-900 dark:text-slate-100">{formattedVal}</span>
       </div>
@@ -262,6 +247,8 @@ export function ReportChart({ result, chartType, drillHref, onDrill }: Props) {
     return 0;
   });
 
+  const { sorted: tableRows, sort: tableSort } = useTableSort<any>(data, { name: (d) => d.name, value: (d) => d.value });
+
   if (data.length === 0) {
     return <p className="py-8 text-center text-sm text-slate-400 dark:text-slate-500">No data for the selected range.</p>;
   }
@@ -269,28 +256,30 @@ export function ReportChart({ result, chartType, drillHref, onDrill }: Props) {
   const hasNA = data.some((d) => d.isNA);
   const anyDrillable = data.some((d) => d.href);
   const allIntegers = data.every((d) => Number.isInteger(d.value));
+  const crowded = data.length > 7;
 
   return (
     <div className="space-y-3">
       {/* Table Chart */}
       {chartType === 'table' && (
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="border-b border-slate-200 dark:border-slate-800 text-left text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">
+          <SortChips sort={tableSort} className="sticky left-0 px-4 py-2" />
+          <table className="neu-table">
+            <thead>
               <tr>
-                <th className="px-3 py-2.5">{getDimensionColumnHeader(result.metric)}</th>
-                <th className="px-3 py-2.5 text-right">{getMetricLabel(result.metric)}</th>
-                {anyDrillable && <th className="px-3 py-2.5 w-10" />}
+                <SortTh label={getDimensionColumnHeader(result.metric)} sortKey="name" sort={tableSort} className="px-3" />
+                <SortTh label={getMetricLabel(result.metric)} sortKey="value" sort={tableSort} align="right" className="px-3 text-right" />
+                {anyDrillable && <th className="px-3 w-10" />}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-              {data.map((d, i) => (
+            <tbody>
+              {tableRows.map((d: any, i: number) => (
                 <tr
                   key={`${d.name}-${i}`}
                   onClick={() => d.href && onDrill?.(d.href)}
                   className={`transition-colors ${d.href ? 'cursor-pointer hover:bg-blue-50/50 dark:hover:bg-slate-800/40' : ''}`}
                 >
-                  <td className="px-3 py-2.5 text-slate-700 dark:text-slate-200 font-medium break-words leading-snug">
+                  <td className="px-3 text-slate-700 dark:text-slate-200 font-medium break-words leading-snug">
                     <div className="flex items-center gap-2">
                       <span
                         className="w-2 h-2 rounded-full shrink-0"
@@ -304,11 +293,11 @@ export function ReportChart({ result, chartType, drillHref, onDrill }: Props) {
                       )}
                     </div>
                   </td>
-                  <td className="px-3 py-2.5 text-right font-bold text-slate-900 dark:text-slate-100">
+                  <td className="px-3 text-right font-bold text-slate-900 dark:text-slate-100">
                     {formatMetricValue(d.value, result.metric)}
                   </td>
                   {anyDrillable && (
-                    <td className="px-3 py-2.5 text-right text-brand-600 dark:text-brand-400 font-bold">
+                    <td className="px-3 text-right text-brand-600 dark:text-brand-400 font-bold">
                       {d.href && '→'}
                     </td>
                   )}
@@ -369,82 +358,44 @@ export function ReportChart({ result, chartType, drillHref, onDrill }: Props) {
         </div>
       )}
 
-      {/* Line Chart with Non-Overlapping Angled Ticks */}
+      {/* Line chart */}
       {chartType === 'line' && (
         <ResponsiveContainer width="100%" height={320}>
-          <LineChart data={data} margin={{ top: 15, right: 20, left: -10, bottom: 55 }}>
-            <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
-            <XAxis
-              dataKey="name"
-              interval={0}
-              height={65}
-              tick={<CustomizedAxisTick />}
-            />
-            <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted, #64748b)' }} allowDecimals={!allIntegers} />
-            <Tooltip content={<CustomReportTooltip metric={result.metric} />} />
-            <Line
-              type="monotone"
-              dataKey="value"
-              stroke="#2563eb"
-              strokeWidth={2.5}
-              dot={{ r: 4, fill: '#2563eb' }}
-              activeDot={{ r: 6 }}
-            />
+          <LineChart data={data} margin={{ top: 16, right: 24, left: 0, bottom: 8 }}>
+            <CartesianGrid stroke={GRID} strokeDasharray="4 6" vertical={false} />
+            <XAxis dataKey="name" interval={0} height={66} tickLine={false} axisLine={{ stroke: GRID }} tick={<CustomizedAxisTick crowded={crowded} />} />
+            <YAxis tick={AXIS} tickLine={false} axisLine={false} width={36} allowDecimals={!allIntegers} />
+            <Tooltip cursor={{ stroke: GRID }} content={<CustomReportTooltip metric={result.metric} />} />
+            <Line type="monotone" dataKey="value" stroke="#2f6bf2" strokeWidth={3} dot={{ r: 4, fill: '#ffffff', stroke: '#2f6bf2', strokeWidth: 2 }} activeDot={{ r: 6 }} />
           </LineChart>
         </ResponsiveContainer>
       )}
 
-      {/* Bar Chart with Layout Switcher (Vertical Columns vs Horizontal Rows) */}
+      {/* Bar chart: columns or rows */}
       {chartType === 'bar' && (
-        <div className="space-y-2">
-          {/* Controls: layout toggle */}
-          <div className="flex items-center justify-between gap-2 px-1">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold" style={{ color: 'var(--text-faint)' }}>
               {data.length} {data.length === 1 ? 'item' : 'items'}
             </span>
-            <div className="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 text-[11px] font-medium text-slate-500">
-              <button
-                type="button"
-                onClick={() => setBarOrientation('column')}
-                className={`px-2.5 py-1 rounded-md transition-all ${
-                  barOrientation === 'column'
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm font-semibold'
-                    : 'hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
-              >
-                Columns
-              </button>
-              <button
-                type="button"
-                onClick={() => setBarOrientation('bar')}
-                className={`px-2.5 py-1 rounded-md transition-all ${
-                  barOrientation === 'bar'
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm font-semibold'
-                    : 'hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
-              >
-                Horizontal Rows
-              </button>
+            <div className="pill-tabs">
+              <button type="button" onClick={() => setBarOrientation('column')} className={`pill !py-1 !px-3.5 !text-xs ${barOrientation === 'column' ? 'active' : ''}`}>Columns</button>
+              <button type="button" onClick={() => setBarOrientation('bar')} className={`pill !py-1 !px-3.5 !text-xs ${barOrientation === 'bar' ? 'active' : ''}`}>Rows</button>
             </div>
           </div>
 
           {barOrientation === 'column' ? (
-            /* Vertical Columns: Angled Ticks with -40deg guarantees ZERO overlap */
             <ResponsiveContainer width="100%" height={320}>
-              <BarChart data={data} margin={{ top: 15, right: 20, left: -10, bottom: 55 }}>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
-                <XAxis
-                  dataKey="name"
-                  interval={0}
-                  height={65}
-                  tick={<CustomizedAxisTick />}
-                />
-                <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted, #64748b)' }} allowDecimals={!allIntegers} />
-                <Tooltip content={<CustomReportTooltip metric={result.metric} />} />
+              <BarChart data={data} margin={{ top: 24, right: 24, left: 0, bottom: 8 }} barCategoryGap="28%">
+                <CartesianGrid stroke={GRID} strokeDasharray="4 6" vertical={false} />
+                <XAxis dataKey="name" interval={0} height={66} tickLine={false} axisLine={{ stroke: GRID }} tick={<CustomizedAxisTick crowded={crowded} />} />
+                <YAxis tick={AXIS} tickLine={false} axisLine={false} width={36} allowDecimals={!allIntegers} />
                 <Bar
                   dataKey="value"
-                  radius={[6, 6, 0, 0]}
+                  radius={[10, 10, 4, 4]}
+                  maxBarSize={72}
                   cursor={anyDrillable ? 'pointer' : 'default'}
+                  label={{ position: 'top', fontSize: 12, fontWeight: 700, fill: 'var(--text-primary)', formatter: (v: unknown) => formatMetricValue(Number(v), result.metric) }}
                   onClick={(point: unknown) => {
                     const href = (point as { href: string | null } | undefined)?.href;
                     if (href) onDrill?.(href);
@@ -457,27 +408,17 @@ export function ReportChart({ result, chartType, drillHref, onDrill }: Props) {
               </BarChart>
             </ResponsiveContainer>
           ) : (
-            /* Horizontal Rows: Names on Y-axis have unlimited horizontal room, 100% collision-free */
-            <ResponsiveContainer width="100%" height={Math.max(260, data.length * 42)}>
-              <BarChart layout="vertical" data={data} margin={{ top: 10, right: 30, left: 10, bottom: 10 }}>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.3} horizontal={false} />
-                <XAxis
-                  type="number"
-                  tick={{ fontSize: 11, fill: 'var(--text-muted, #64748b)' }}
-                  allowDecimals={!allIntegers}
-                />
-                <YAxis
-                  type="category"
-                  dataKey="name"
-                  width={110}
-                  tick={{ fontSize: 11, fill: 'var(--text-muted, #64748b)' }}
-                  tickFormatter={(v) => (String(v).length > 15 ? `${String(v).slice(0, 13)}…` : String(v))}
-                />
-                <Tooltip content={<CustomReportTooltip metric={result.metric} />} />
+            <ResponsiveContainer width="100%" height={Math.max(240, data.length * 48)}>
+              <BarChart layout="vertical" data={data} margin={{ top: 8, right: 56, left: 8, bottom: 8 }} barCategoryGap="30%">
+                <CartesianGrid stroke={GRID} strokeDasharray="4 6" horizontal={false} />
+                <XAxis type="number" tick={AXIS} tickLine={false} axisLine={false} allowDecimals={!allIntegers} />
+                <YAxis type="category" dataKey="name" width={150} tickLine={false} axisLine={false} tick={({ x, y, payload }: any) => (<text x={x - 4} y={y} textAnchor="end" style={{ fontSize: 12, fontWeight: 600, fill: 'var(--text-muted)' }}>{wrapLabel(String(payload?.value ?? ''), 20, 3).map((ln, i, all) => <tspan key={i} x={x - 4} dy={i === 0 ? 4 - ((all.length - 1) * 6.5) : 13}>{ln}</tspan>)}</text>)} />
                 <Bar
                   dataKey="value"
-                  radius={[0, 6, 6, 0]}
+                  radius={[4, 10, 10, 4]}
+                  maxBarSize={28}
                   cursor={anyDrillable ? 'pointer' : 'default'}
+                  label={{ position: 'right', fontSize: 12, fontWeight: 700, fill: 'var(--text-primary)', formatter: (v: unknown) => formatMetricValue(Number(v), result.metric) }}
                   onClick={(point: unknown) => {
                     const href = (point as { href: string | null } | undefined)?.href;
                     if (href) onDrill?.(href);

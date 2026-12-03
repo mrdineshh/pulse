@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { AccessService } from '../common/access.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { CreateDepartmentDto, UpdateDepartmentDto } from './dto/department.dto';
@@ -7,7 +8,10 @@ import { CreateDepartmentDto, UpdateDepartmentDto } from './dto/department.dto';
 @ApiTags('departments')
 @Controller('departments')
 export class DepartmentsController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly access: AccessService,
+  ) {}
 
   @Get()
   @RequirePermission('department.view')
@@ -33,66 +37,15 @@ export class DepartmentsController {
       if (targetHeadUserId) {
         const head = await this.prisma.user.findUnique({ where: { id: targetHeadUserId } });
         if (!head) throw new BadRequestException('head_user_id does not match an existing user');
-        const alreadyHeadsElsewhere = await this.prisma.department.findFirst({
-          where: { headUserId: targetHeadUserId, id: { not: id } },
-        });
-        if (alreadyHeadsElsewhere) {
-          throw new BadRequestException(`This user is already Head of "${alreadyHeadsElsewhere.name}"`);
-        }
       }
 
-      // Synchronize the Head role in user_roles
-      const prevHeadId = existing.headUserId;
-      const newHeadId = targetHeadUserId;
+      // One Head per department, but one person may head several; keeps the Head role in step.
+      await this.access.setHead(id, targetHeadUserId);
+    }
 
-      if (prevHeadId !== newHeadId) {
-        let headRole = await this.prisma.role.findFirst({ where: { name: 'Head' } });
-        if (!headRole) {
-          headRole = await this.prisma.role.create({
-            data: { name: 'Head', isSystemRole: false },
-          });
-        }
-        const employeeRole = await this.prisma.role.findFirst({ where: { name: 'Employee' } });
-
-        // 1. If previous head is being replaced/unassigned, remove Head role if they do not head any other department
-        if (prevHeadId) {
-          const otherDeptsHeaded = await this.prisma.department.count({
-            where: { headUserId: prevHeadId, id: { not: id } },
-          });
-          if (otherDeptsHeaded === 0 && headRole) {
-            await this.prisma.userRole.deleteMany({
-              where: { userId: prevHeadId, roleId: headRole.id },
-            });
-            const remainingCount = await this.prisma.userRole.count({ where: { userId: prevHeadId } });
-            if (remainingCount === 0 && employeeRole) {
-              const prevUser = await this.prisma.user.findUnique({ where: { id: prevHeadId } });
-              await this.prisma.userRole.create({
-                data: {
-                  userId: prevHeadId,
-                  roleId: employeeRole.id,
-                  departmentOverride: prevUser?.primaryDepartmentId ?? id,
-                },
-              });
-            }
-          }
-        }
-
-        // 2. If new head is assigned, assign Head role and clean up default Employee role
-        if (newHeadId && headRole) {
-          await this.prisma.userRole.upsert({
-            where: { userId_roleId: { userId: newHeadId, roleId: headRole.id } },
-            update: { departmentOverride: id },
-            create: { userId: newHeadId, roleId: headRole.id, departmentOverride: id },
-          });
-
-          // Clean up Employee role so Head is the active role
-          if (employeeRole) {
-            await this.prisma.userRole.deleteMany({
-              where: { userId: newHeadId, roleId: employeeRole.id },
-            });
-          }
-        }
-      }
+    // Switching a department off follows the same rules as removing it.
+    if (dto.is_active === false && (await this.prisma.department.findUnique({ where: { id }, select: { isActive: true } }))?.isActive) {
+      await this.assertCanRemove(id);
     }
 
     // Explicit field mapping, not `data: dto` — the DTO's snake_case keys (is_active,
@@ -113,11 +66,25 @@ export class DepartmentsController {
     });
   }
 
+  /** A department can only be taken out of use once nobody is in it and no work is still open in it. */
+  private async assertCanRemove(id: string) {
+    const members = await this.prisma.user.count({ where: { isActive: true, ...AccessService.memberOf(id) } });
+    if (members > 0) {
+      throw new BadRequestException(`${members} active user(s) still belong to this department. Move them to another department first.`);
+    }
+    const openTasks = await this.prisma.task.count({ where: { departmentId: id, deletedAt: null, status: { category: { in: ['todo', 'in_progress'] } } } });
+    if (openTasks > 0) {
+      throw new BadRequestException(`${openTasks} open task(s) are still in this department. Finish, cancel or move them first.`);
+    }
+  }
+
+  /** "Remove" a department: it is switched off (history, tasks and scores stay), and can be switched back on later. */
   @Delete(':id')
   @RequirePermission('department.manage')
   async deactivate(@Param('id') id: string) {
     const existing = await this.prisma.department.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Department not found');
+    await this.assertCanRemove(id);
     await this.prisma.department.update({ where: { id }, data: { isActive: false } });
     return { success: true };
   }

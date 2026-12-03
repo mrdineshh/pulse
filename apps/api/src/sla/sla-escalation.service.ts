@@ -1,6 +1,8 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
+import { JobLockService } from '../common/job-lock.service';
+import { SlaService, businessMinutesBetween } from './sla.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import type { EscalationRule } from '@taskapp/shared-types';
 
@@ -18,15 +20,17 @@ export class SLAEscalationService implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly locks: JobLockService,
     private readonly notifications: NotificationsService,
     private readonly config: ConfigService,
+    private readonly slaService: SlaService,
   ) {}
 
   private readonly LOCK_KEY = 3_001_987_654;
 
   onModuleInit() {
     if (this.config.get<string>('RUN_INLINE_JOBS') === 'false') {
-      this.logger.log('Inline jobs disabled. SLA escalation will not run in-process.');
+      this.logger.log('Inline jobs disabled. SLA escalation runs via /internal/jobs/tick.');
       return;
     }
     const intervalMs = Number(this.config.get<string>('SLA_CHECK_INTERVAL_MS') ?? 60_000);
@@ -40,25 +44,11 @@ export class SLAEscalationService implements OnModuleInit, OnModuleDestroy {
   }
 
   async runCheckWithLock() {
-    let acquired = false;
-    try {
-      const result = await this.prisma.$queryRaw<[{ acquired: boolean }]>`
-        SELECT pg_try_advisory_lock(${this.LOCK_KEY}::bigint) AS acquired
-      `;
-      acquired = result[0]?.acquired ?? false;
-      if (!acquired) {
-        this.logger.debug('SLA check skipped — another instance holds the lock');
-        return;
-      }
-      await this.runCheck();
-    } finally {
-      if (acquired) {
-        await this.prisma.$queryRaw`SELECT pg_advisory_unlock(${this.LOCK_KEY}::bigint)`.catch(() => {});
-      }
-    }
+    return this.locks.runExclusive(this.LOCK_KEY, () => this.runCheck(), 'sla-escalation');
   }
 
   async runCheck() {
+    await this.slaService.maintain();
     const openTasks = await this.prisma.task.findMany({
       where: { deletedAt: null, slaPolicyId: { not: null }, status: { category: { in: ['todo', 'in_progress'] } } },
       include: { slaPolicy: true, status: true },
@@ -69,7 +59,8 @@ export class SLAEscalationService implements OnModuleInit, OnModuleDestroy {
       const rules = (task.slaPolicy.escalationRules as unknown as EscalationRule[]) ?? [];
       if (!rules.length) continue;
 
-      const elapsedMinutes = (Date.now() - task.createdAt.getTime()) / 60_000;
+      // Working time only — weekends and holidays do not burn the clock.
+      const elapsedMinutes = businessMinutesBetween(task.createdAt, new Date());
       const percentElapsed = (elapsedMinutes / task.slaPolicy.resolutionTimeMinutes) * 100;
 
       for (const rule of rules) {

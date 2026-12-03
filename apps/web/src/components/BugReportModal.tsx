@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
-import { X, Bug, Send, ImageIcon, Trash2, Activity } from 'lucide-react';
+import { X, Bug, Send, ImageIcon, Trash2 } from 'lucide-react';
 import { useSubmitBugReport } from '../features/tasks/hooks';
+import { Portal } from '../components/ui/Portal';
 
 interface BugReportModalProps {
   onClose: () => void;
@@ -66,35 +67,24 @@ export function BugReportModal({ onClose }: BugReportModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md neu-card shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2.5">
-            {/* Pulse logo icon */}
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg border-2 border-blue-600 bg-white dark:bg-slate-900 text-blue-600 shadow-neu-sm">
-              <Activity className="w-4 h-4" />
-            </div>
+    <Portal><div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in" style={{ background: 'rgba(15,23,42,0.45)', backdropFilter: 'blur(6px)' }}>
+      <div className="w-full max-w-lg rounded-2xl p-6 animate-pop-in max-h-[92vh] overflow-y-auto" style={{ background: 'var(--pop-bg)', border: '1px solid var(--line)', boxShadow: 'var(--shadow-pop)' }}>
+        <div className="flex items-start justify-between gap-3 mb-5">
+          <div className="flex items-center gap-3">
+            <span className="icon-box"><Bug className="w-5 h-5" /></span>
             <div>
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Report a Bug</h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">Help us improve Pulse</p>
+              <h3 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>Report a bug</h3>
+              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Your current page is included.</p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-          >
+          <button type="button" onClick={onClose} aria-label="Close" className="nav-icon-btn !w-8 !h-8 shrink-0">
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Description */}
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Describe the issue <span className="text-red-500">*</span>
-            </label>
+            <label className="section-label">Describe the issue <span className="text-red-500">*</span></label>
             <textarea
               rows={5}
               value={description}
@@ -102,44 +92,19 @@ export function BugReportModal({ onClose }: BugReportModalProps) {
               placeholder="What went wrong? What did you expect to happen? Include any steps to reproduce the issue…"
               required
               minLength={10}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-500 resize-none"
+              className="neu-input resize-none !rounded-2xl"
             />
-            <p className="mt-1 text-[10px] text-slate-400 dark:text-slate-500">
-              Your current page URL will be automatically included.
-            </p>
           </div>
 
-          {/* Screenshot upload — optional */}
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Screenshot <span className="text-slate-400 dark:text-slate-500 font-normal">(optional)</span>
-            </label>
-
+            <label className="section-label">Screenshot <span className="font-normal normal-case" style={{ color: 'var(--text-faint)' }}>(optional)</span></label>
             {screenshotPreview ? (
-              <div className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 group">
-                <img
-                  src={screenshotPreview}
-                  alt="Screenshot preview"
-                  className="w-full max-h-40 object-contain bg-slate-50 dark:bg-slate-950"
-                />
-                <div className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/30 transition-colors">
-                  <button
-                    type="button"
-                    onClick={removeImage}
-                    className="opacity-0 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1.5 rounded-lg border-2 border-red-600 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 hover:bg-red-50 dark:hover:bg-red-950/30 shadow-neu-sm"
-                  >
-                    <Trash2 className="w-3.5 h-3.5 text-red-600" />
-                    Remove
-                  </button>
-                </div>
-                <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[200px]">{screenshotName}</span>
-                  <button
-                    type="button"
-                    onClick={removeImage}
-                    className="text-[11px] text-red-600 dark:text-red-400 hover:underline shrink-0 font-medium"
-                  >
-                    Remove
+              <div className="rounded-2xl overflow-hidden" style={{ border: '1px solid var(--line)' }}>
+                <img src={screenshotPreview} alt="Screenshot preview" className="w-full max-h-40 object-contain" style={{ background: 'var(--neu-card)' }} />
+                <div className="px-3 py-2 flex items-center justify-between" style={{ background: 'var(--neu-card)' }}>
+                  <span className="text-xs min-w-0 break-words" style={{ color: 'var(--text-muted)' }}>{screenshotName}</span>
+                  <button type="button" onClick={removeImage} className="inline-flex items-center gap-1 text-xs font-bold text-red-600 hover:underline shrink-0">
+                    <Trash2 className="w-3.5 h-3.5" /> Remove
                   </button>
                 </div>
               </div>
@@ -147,47 +112,27 @@ export function BugReportModal({ onClose }: BugReportModalProps) {
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="w-full flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-700 py-4 text-xs text-slate-500 dark:text-slate-400 hover:border-brand-400 dark:hover:border-brand-600 hover:text-brand-600 dark:hover:text-brand-400 transition-colors"
+                className="w-full flex flex-col items-center justify-center gap-1.5 !rounded-2xl py-5 text-sm transition-colors hover:border-[var(--brand)]"
+                style={{ border: '1.5px dashed var(--line)', color: 'var(--text-muted)', background: 'var(--neu-card)' }}
               >
                 <ImageIcon className="w-5 h-5" />
-                <span>Click to upload a screenshot</span>
-                <span className="text-[10px] text-slate-400 dark:text-slate-500">JPEG, PNG, WebP, GIF · max 2MB</span>
+                <span className="font-semibold">Click to upload a screenshot</span>
+                <span className="text-xs" style={{ color: 'var(--text-faint)' }}>JPEG, PNG, WebP, GIF · max 2MB</span>
               </button>
             )}
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept={ACCEPTED_IMAGE_TYPES.join(',')}
-              className="hidden"
-              onChange={handleImageSelected}
-            />
-
-            {imageError && (
-              <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">{imageError}</p>
-            )}
+            <input ref={fileInputRef} type="file" accept={ACCEPTED_IMAGE_TYPES.join(',')} className="hidden" onChange={handleImageSelected} />
+            {imageError && <p className="mt-1 text-xs text-red-600">{imageError}</p>}
           </div>
 
-          {/* Footer actions */}
-          <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitBugReport.isPending || description.trim().length < 10}
-              className="inline-flex items-center gap-1.5 rounded-lg border-2 border-red-600 bg-white dark:bg-slate-900 hover:bg-red-50 dark:hover:bg-red-950/30 px-4 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 shadow-neu-sm transition-all disabled:opacity-50"
-            >
-              <Send className="w-3.5 h-3.5 text-red-600" />
-              {submitBugReport.isPending ? 'Submitting…' : 'Submit Report'}
+          <div className="flex items-center justify-end gap-2.5 pt-1">
+            <button type="button" onClick={onClose} className="btn-neu">Cancel</button>
+            <button type="submit" disabled={submitBugReport.isPending || description.trim().length < 10} className="btn-primary gap-2 disabled:opacity-50">
+              <Send className="w-4 h-4" />
+              {submitBugReport.isPending ? 'Submitting…' : 'Submit report'}
             </button>
           </div>
         </form>
       </div>
-    </div>
+    </div></Portal>
   );
 }

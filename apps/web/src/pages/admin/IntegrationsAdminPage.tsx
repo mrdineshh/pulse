@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useIntegrationSetting, useTestIntegrationSetting, useUpsertIntegrationSetting } from '../../features/admin/hooks';
 import { Mail, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
+import { ContentLoader } from '../../components/ui/ContentLoader';
 
 /**
  * SMTP configuration — DB-stored and KMS-encrypted, editable at runtime with no redeploy
  * (docs/01-ARCHITECTURE.md §2.9a). This is where an Admin updates outbound email settings.
  */
-export function IntegrationsAdminPage() {
+function SmtpCard() {
   const { data, isLoading } = useIntegrationSetting('smtp');
   const upsert = useUpsertIntegrationSetting('smtp');
   const test = useTestIntegrationSetting('smtp');
@@ -37,10 +38,10 @@ export function IntegrationsAdminPage() {
   }
 
   return (
-    <div className="max-w-xl space-y-4">
+    <div className="space-y-4">
       <form onSubmit={handleSave} className="space-y-5 neu-card">
         <div className="flex items-center gap-3 pb-4" style={{ borderBottom: "1px solid var(--neu-dark)" }}>
-          <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-white dark:bg-slate-900 border-2 border-blue-600 text-blue-600 shadow-2xs">
+          <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[var(--surface)] border-2 border-blue-600 text-blue-600 ">
             <Mail className="h-5 w-5" />
           </div>
           <div>
@@ -50,7 +51,7 @@ export function IntegrationsAdminPage() {
         </div>
 
         {isLoading ? (
-          <div className="py-6 text-center text-sm" style={{ color: "var(--text-faint)" }}>Loading configuration...</div>
+          <ContentLoader compact />
         ) : (
           <>
             <div>
@@ -97,14 +98,18 @@ export function IntegrationsAdminPage() {
             </div>
 
             {test.data && (
-              <div className="flex items-center gap-2 rounded-xl p-3 text-xs bg-white dark:bg-slate-900 border-2 border-emerald-600 text-slate-900 dark:text-slate-100 shadow-2xs">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+              <div className={`flex items-center gap-2 rounded-xl p-3 text-xs bg-[var(--surface)] border-2 text-[color:var(--ink)]  ${(test.data as any).success === false ? 'border-red-600' : 'border-emerald-600'}`}>
+                {(test.data as any).success === false ? (
+                  <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                )}
                 <span>{(test.data as any).message || 'Test email triggered successfully.'}</span>
               </div>
             )}
 
             {test.isError && (
-              <div className="flex items-center gap-2 rounded-xl p-3 text-xs bg-white dark:bg-slate-900 border-2 border-red-600 text-slate-900 dark:text-slate-100 shadow-2xs">
+              <div className="flex items-center gap-2 rounded-xl p-3 text-xs bg-[var(--surface)] border-2 border-red-600 text-[color:var(--ink)] ">
                 <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
                 <span>Failed to send test email. Check server configuration.</span>
               </div>
@@ -112,6 +117,18 @@ export function IntegrationsAdminPage() {
           </>
         )}
       </form>
+    </div>
+  );
+}
+
+/** Integrations: outgoing email (SMTP) is the only one. */
+export function IntegrationsAdminPage() {
+  return (
+    <div className="space-y-4">
+      <p className="text-sm" style={{ color: 'var(--text-muted)' }}>What Pulse connects to: outgoing email is the only integration.</p>
+      <div className="grid gap-4 xl:grid-cols-2 items-start">
+        <SmtpCard />
+      </div>
     </div>
   );
 }

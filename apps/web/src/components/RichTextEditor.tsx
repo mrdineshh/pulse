@@ -1,3 +1,4 @@
+import { Bold, Heading1, Heading2, Italic, List, ListOrdered, Quote, RemoveFormatting, Strikethrough } from 'lucide-react';
 import { useRef, useEffect } from 'react';
 import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
@@ -59,55 +60,39 @@ export function RichTextEditor({ content = '', onChange, onChangeJson, placehold
   if (!editor) return null;
 
   return (
-    <div className="rich-text-editor rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 focus-within:ring-2 focus-within:ring-brand-400/60 focus-within:border-brand-400 dark:focus-within:border-brand-600 transition-[box-shadow,border-color]">
+    <div className="rich-text-editor">
       {!compact && <Toolbar editor={editor} />}
       <EditorContent
         editor={editor}
-        className={`prose dark:prose-invert prose-sm max-w-none px-3 py-2 outline-none focus:outline-none ${compact ? 'min-h-[2.5rem]' : 'min-h-[8rem]'}`}
+        className={`prose dark:prose-invert prose-sm max-w-none px-4 py-3 outline-none focus:outline-none ${compact ? 'min-h-[2.5rem]' : 'min-h-[8rem]'}`}
       />
     </div>
   );
 }
 
 function Toolbar({ editor }: { editor: Editor }) {
-  const btnBase = 'rounded px-1.5 py-0.5 text-xs font-mono transition-colors';
-  const active = 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100';
-  const inactive = 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800';
-
-  function btn(label: string, isActive: boolean, onClick: () => void, title?: string) {
+  function btn(icon: React.ReactNode, isActive: boolean, onClick: () => void, title: string) {
     return (
-      <button
-        type="button"
-        onClick={onClick}
-        title={title ?? label}
-        className={`${btnBase} ${isActive ? active : inactive}`}
-      >
-        {label}
+      <button type="button" onClick={onClick} title={title} aria-label={title} aria-pressed={isActive} className={`rte-btn ${isActive ? 'on' : ''}`}>
+        {icon}
       </button>
     );
   }
-
+  const ic = 'h-3.5 w-3.5';
   return (
-    <div className="flex flex-wrap items-center gap-0.5 border-b border-slate-200 dark:border-slate-700 px-2 py-1">
-      {btn('B', editor.isActive('bold'), () => editor.chain().focus().toggleBold().run(), 'Bold (Ctrl+B)')}
-      {btn('I', editor.isActive('italic'), () => editor.chain().focus().toggleItalic().run(), 'Italic (Ctrl+I)')}
-      {btn('S̶', editor.isActive('strike'), () => editor.chain().focus().toggleStrike().run(), 'Strikethrough')}
-      <span className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" />
-      {btn('• List', editor.isActive('bulletList'), () => editor.chain().focus().toggleBulletList().run())}
-      {btn('1. List', editor.isActive('orderedList'), () => editor.chain().focus().toggleOrderedList().run())}
-      {btn('" "', editor.isActive('blockquote'), () => editor.chain().focus().toggleBlockquote().run(), 'Blockquote')}
-      <span className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" />
-      {btn('H1', editor.isActive('heading', { level: 1 }), () => editor.chain().focus().toggleHeading({ level: 1 }).run())}
-      {btn('H2', editor.isActive('heading', { level: 2 }), () => editor.chain().focus().toggleHeading({ level: 2 }).run())}
+    <div className="rte-bar">
+      {btn(<Bold className={ic} />, editor.isActive('bold'), () => editor.chain().focus().toggleBold().run(), 'Bold (Ctrl+B)')}
+      {btn(<Italic className={ic} />, editor.isActive('italic'), () => editor.chain().focus().toggleItalic().run(), 'Italic (Ctrl+I)')}
+      {btn(<Strikethrough className={ic} />, editor.isActive('strike'), () => editor.chain().focus().toggleStrike().run(), 'Strikethrough')}
+      <span className="rte-sep" />
+      {btn(<List className={ic} />, editor.isActive('bulletList'), () => editor.chain().focus().toggleBulletList().run(), 'Bulleted list')}
+      {btn(<ListOrdered className={ic} />, editor.isActive('orderedList'), () => editor.chain().focus().toggleOrderedList().run(), 'Numbered list')}
+      {btn(<Quote className={ic} />, editor.isActive('blockquote'), () => editor.chain().focus().toggleBlockquote().run(), 'Quote')}
+      <span className="rte-sep" />
+      {btn(<Heading1 className={ic} />, editor.isActive('heading', { level: 1 }), () => editor.chain().focus().toggleHeading({ level: 1 }).run(), 'Big heading')}
+      {btn(<Heading2 className={ic} />, editor.isActive('heading', { level: 2 }), () => editor.chain().focus().toggleHeading({ level: 2 }).run(), 'Heading')}
       <span className="ml-auto" />
-      <button
-        type="button"
-        onClick={() => editor.chain().focus().clearNodes().unsetAllMarks().run()}
-        className={`${btnBase} ${inactive}`}
-        title="Clear formatting"
-      >
-        Tx
-      </button>
+      {btn(<RemoveFormatting className={ic} />, false, () => editor.chain().focus().clearNodes().unsetAllMarks().run(), 'Clear formatting')}
     </div>
   );
 }

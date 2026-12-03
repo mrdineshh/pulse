@@ -1,86 +1,75 @@
 import { useState } from 'react';
 import { Bell, BellOff, X } from 'lucide-react';
+import { subscribeWebPush } from '../lib/notifications/webPush';
 
-const STORAGE_KEY = 'pulse.notif.banner.dismissed';
+const SNOOZE_KEY = 'pulse.notif.banner.snoozedAt';
+const SNOOZE_MS = 30 * 24 * 60 * 60 * 1000;
+const NEVER_KEY = 'pulse.notif.banner.never';
+
+function snoozed(): boolean {
+  try {
+    if (localStorage.getItem(NEVER_KEY) === '1') return true;
+    const t = Number(localStorage.getItem(SNOOZE_KEY));
+    return !!t && Date.now() - t < SNOOZE_MS;
+  } catch {
+    return false;
+  }
+}
 
 /**
- * A dashboard-level banner that prompts the user to enable push notifications.
- * Only shown when:
- *   - Notification API exists in this browser
- *   - Permission hasn't been granted or denied yet (it's 'default')
- *   - The user hasn't dismissed this banner before
- *
- * When the user clicks "Enable", THEN the browser native permission dialog is shown.
+ * Asks people to switch on alerts, on every page, until they have. The browser only allows the permission question
+ * to be asked from a click, so this button is the one place it is asked. "Not now" hides it for a day only, because
+ * a person who never turned alerts on would otherwise never hear about anything while Pulse is closed.
  */
 export function NotificationPermissionBanner() {
-  const [dismissed, setDismissed] = useState(
-    () => localStorage.getItem(STORAGE_KEY) === '1' || !('Notification' in window) || Notification.permission !== 'default'
-  );
-  const [requested, setRequested] = useState(false);
+  const supported = typeof window !== 'undefined' && 'Notification' in window;
+  const [perm, setPerm] = useState<NotificationPermission>(() => (supported ? Notification.permission : 'denied'));
+  const [hidden, setHidden] = useState(snoozed);
+  const [busy, setBusy] = useState(false);
 
-  if (dismissed) return null;
+  if (!supported || perm === 'granted' || hidden) return null;
+  const blocked = perm === 'denied';
 
-  async function handleEnable() {
-    setRequested(true);
+  async function enable() {
+    setBusy(true);
     try {
-      const permission = await Notification.requestPermission();
-      if (permission === 'granted') {
-        // If FCM push is set up, register the token now
-        const userId = (window as any).__pulseUserId as string | undefined;
-        if (userId) {
-          const { registerPushNotifications } = await import('../lib/push/registerPush');
-          await registerPushNotifications(userId).catch(() => {});
-        }
-      }
-    } catch {
-      // Non-fatal
+      const p = await Notification.requestPermission();
+      setPerm(p);
+      if (p === 'granted') await subscribeWebPush();
+    } finally {
+      setBusy(false);
     }
-    setDismissed(true);
-    localStorage.setItem(STORAGE_KEY, '1');
   }
 
-  function handleDismiss() {
-    setDismissed(true);
-    localStorage.setItem(STORAGE_KEY, '1');
+  function never() {
+    try { localStorage.setItem(NEVER_KEY, '1'); } catch { /* ignore */ }
+    setHidden(true);
+  }
+
+  function snooze() {
+    try { localStorage.setItem(SNOOZE_KEY, String(Date.now())); } catch { /* ignore */ }
+    setHidden(true);
   }
 
   return (
-    <div
-      className="flex items-center gap-4 rounded-2xl px-5 py-4 animate-fade-in bg-white dark:bg-slate-900 border-2 border-blue-600 shadow-neu-sm"
-    >
-      {/* Icon */}
-      <div
-        className="w-10 h-10 rounded-xl shrink-0 flex items-center justify-center border-2 border-blue-600 bg-white dark:bg-slate-900 text-blue-600 shadow-neu-sm"
-      >
-        <Bell className="w-5 h-5 text-blue-600" />
-      </div>
-
-      {/* Text */}
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
-          Enable push notifications
-        </p>
-        <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-          Get notified instantly when tasks are assigned, due, or updated — even when the tab is in the background.
-        </p>
-      </div>
-
-      {/* Actions */}
-      <div className="flex items-center gap-2 shrink-0">
-        <button
-          onClick={handleEnable}
-          disabled={requested}
-          className="btn-primary !py-2 !px-4 !text-sm gap-2 disabled:opacity-60"
-        >
-          <Bell className="w-4 h-4" />
-          {requested ? 'Requesting…' : 'Enable'}
-        </button>
-        <button
-          onClick={handleDismiss}
-          className="nav-icon-btn"
-          title="Not now"
-        >
-          <X className="w-4 h-4" />
+    <div className="perm-banner mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 animate-fade-in">
+      {blocked ? <BellOff className="h-4 w-4 shrink-0" style={{ color: 'var(--t-blue)' }} /> : <Bell className="h-4 w-4 shrink-0" style={{ color: 'var(--t-blue)' }} />}
+      <p className="min-w-0 flex-1 text-[13px]" style={{ color: 'var(--text-primary)' }}>
+        <b>{blocked ? 'Alerts are blocked in this browser.' : 'Turn on alerts so you do not miss anything.'}</b>{' '}
+        <span style={{ color: 'var(--text-muted)' }}>
+          {blocked ? 'Allow Notifications from the lock icon, then reload.' : 'Get alerts even when Pulse is closed.'}
+        </span>
+      </p>
+      <div className="flex shrink-0 items-center gap-2">
+        {!blocked && (
+          <button onClick={enable} disabled={busy} className="btn-primary !min-h-0 !px-3 !py-1.5 !text-xs gap-1.5 disabled:opacity-60">
+            <Bell className="h-3.5 w-3.5" />
+            {busy ? 'Asking…' : 'Turn on'}
+          </button>
+        )}
+        <button onClick={never} className="text-xs font-bold hover:underline" style={{ color: 'var(--ink-3)' }}>Do not ask again</button>
+        <button onClick={snooze} className="nav-icon-btn !h-7 !w-7" title="Hide for 30 days" aria-label="Hide for 30 days">
+          <X className="h-3.5 w-3.5" />
         </button>
       </div>
     </div>

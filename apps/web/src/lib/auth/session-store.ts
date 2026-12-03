@@ -13,23 +13,20 @@ interface SessionState {
   clear: () => void;
 }
 
+// Persisted in localStorage so the session survives browser restarts and tab
+// closures — users should not need to re-login every day on a deployed app.
 const REFRESH_TOKEN_KEY = 'taskapp.refreshToken';
-
-// Clean up any legacy persisted logins in localStorage
-try {
-  localStorage.removeItem(REFRESH_TOKEN_KEY);
-} catch {
-  // Ignore in restricted environments
-}
 
 export const useSessionStore = create<SessionState>((set) => ({
   accessToken: null,
-  refreshToken: typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(REFRESH_TOKEN_KEY) : null,
+  // Read from localStorage (persists across browser restarts, not just the tab)
+  refreshToken: typeof localStorage !== 'undefined' ? localStorage.getItem(REFRESH_TOKEN_KEY) : null,
   currentUser: null,
   bootstrapped: false,
   setTokens: (accessToken, refreshToken) => {
     try {
-      sessionStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+      // Persist to localStorage so sessions survive browser close / restart
+      localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
     } catch {}
     set({ accessToken, refreshToken });
   },
@@ -37,8 +34,9 @@ export const useSessionStore = create<SessionState>((set) => ({
   setBootstrapped: () => set({ bootstrapped: true }),
   clear: () => {
     try {
-      sessionStorage.removeItem(REFRESH_TOKEN_KEY);
       localStorage.removeItem(REFRESH_TOKEN_KEY);
+      // Also clear sessionStorage for safety (legacy)
+      sessionStorage.removeItem(REFRESH_TOKEN_KEY);
     } catch {}
     set({ accessToken: null, refreshToken: null, currentUser: null, bootstrapped: true });
   },

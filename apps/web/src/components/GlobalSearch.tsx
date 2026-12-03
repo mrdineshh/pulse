@@ -1,3 +1,4 @@
+import { taskPath } from '../lib/utils/taskPath';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, X } from 'lucide-react';
@@ -8,6 +9,7 @@ interface SearchResult {
   title: string;
   status?: { label: string; color: string | null };
   department?: { name: string };
+  parent_task?: { id: string; title: string; is_group?: boolean } | null;
 }
 
 /**
@@ -69,7 +71,7 @@ export function GlobalSearch() {
     debounceRef.current = setTimeout(async () => {
       setLoading(true);
       try {
-        const data = await apiClient.tasks.list({ q: val.trim(), limit: '8' } as any);
+        const data = await apiClient.tasks.list({ q: val.trim(), limit: '8', include_subtasks: 'true' } as any);
         const items = Array.isArray(data) ? data : (data?.items ?? []);
         setResults(items as SearchResult[]);
         setOpen(true);
@@ -96,7 +98,8 @@ export function GlobalSearch() {
   }
 
   function pick(id: string) {
-    navigate(`/tasks/${id}`);
+    const hit = results.find((r) => r.id === id) as { id: string; title?: string } | undefined;
+    if (id) navigate(hit?.title ? taskPath(hit) : `/tasks/${id}`, { state: { taskId: id } });
     setQuery('');
     setOpen(false);
     inputRef.current?.blur();
@@ -111,17 +114,13 @@ export function GlobalSearch() {
 
   return (
     <div ref={containerRef} className="relative flex items-center">
-      {/* Search Input Bar - Always visible */}
+      {/* Search pill */}
       <div
-        className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 transition-all focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20 shadow-xs"
-        style={{
-          width: '16rem',
-          minWidth: '13rem',
-          cursor: 'text',
-        }}
+        className="top-search flex items-center gap-2.5 !pl-4 !pr-2.5 py-2 rounded-full transition-all"
+        style={{ width: '17rem', minWidth: '13rem', cursor: 'text' }}
         onClick={() => inputRef.current?.focus()}
       >
-        <Search className="w-4 h-4 shrink-0 pointer-events-none text-slate-400 dark:text-slate-500" />
+        <Search className="w-4 h-4 shrink-0 pointer-events-none" style={{ color: 'var(--text-faint)' }} />
         <input
           ref={inputRef}
           type="text"
@@ -131,38 +130,25 @@ export function GlobalSearch() {
           onFocus={() => { if (query.trim() && results.length > 0) setOpen(true); }}
           placeholder="Search tasks…"
           aria-label="Search tasks"
-          className="flex-1 min-w-0 text-sm outline-none border-none bg-transparent"
-          style={{
-            color: 'var(--text-primary)',
-            caretColor: '#2563EB',
-            padding: '2px 0',
-          }}
+          className="flex-1 min-w-0 text-sm font-medium"
+          style={{ color: 'var(--text-primary)', caretColor: 'var(--brand)', padding: '1px 0', background: 'transparent', backgroundColor: 'transparent', border: 'none', outline: 'none', boxShadow: 'none', borderRadius: 0 }}
         />
         {query ? (
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); clearSearch(); }}
-            className="p-0.5 rounded-full hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors shrink-0"
-            title="Clear search"
-          >
-            <X className="w-3.5 h-3.5 text-slate-400" />
+          <button type="button" onClick={(e) => { e.stopPropagation(); clearSearch(); }} className="p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0" title="Clear search">
+            <X className="w-3.5 h-3.5" style={{ color: 'var(--text-faint)' }} />
           </button>
         ) : (
-          <span
-            className="text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 pointer-events-none select-none text-slate-400 bg-slate-100 dark:bg-slate-700/60 border border-slate-200 dark:border-slate-600/40"
-          >
-            ⌘K
-          </span>
+          <kbd className="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 pointer-events-none select-none" style={{ background: 'var(--neu-bg)', color: 'var(--text-faint)', border: '1px solid var(--line)' }}>
+            Ctrl K
+          </kbd>
         )}
       </div>
 
       {/* Results dropdown */}
       {open && (
         <div
-          className="absolute top-full right-0 z-50 mt-1.5 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl animate-pop-in"
-          style={{
-            width: '22rem',
-          }}
+          className="absolute top-full right-0 z-50 mt-2 overflow-hidden rounded-2xl animate-pop-in"
+          style={{ width: '24rem', maxWidth: 'calc(100vw - 2rem)', background: 'var(--pop-bg)', border: '1px solid var(--line)', boxShadow: 'var(--shadow-pop)' }}
         >
           {loading && (
             <p className="px-4 py-3 text-sm" style={{ color: 'var(--text-faint)' }}>Searching…</p>
@@ -176,22 +162,25 @@ export function GlobalSearch() {
               onClick={() => pick(r.id)}
               className="flex w-full items-start gap-3 px-4 py-3 text-left text-sm transition-colors"
               style={{
-                background: i === cursor ? 'rgba(37,99,235,0.08)' : 'transparent',
-                color: i === cursor ? '#2563EB' : 'var(--text-muted)',
-                borderBottom: i < results.length - 1 ? '1px solid var(--neu-dark)' : 'none',
+                background: i === cursor ? 'var(--brand-soft)' : 'transparent',
+                color: i === cursor ? 'var(--brand)' : 'var(--text-muted)',
+                borderBottom: i < results.length - 1 ? '1px solid var(--line)' : 'none',
               }}
               onMouseEnter={() => setCursor(i)}
             >
               <div className="flex-1 min-w-0">
                 <p className="font-medium leading-snug break-words">{r.title}</p>
+                {r.parent_task && !r.parent_task.is_group && (
+                  <p className="text-xs mt-0.5 font-semibold" style={{ color: 'var(--t-blue)' }}>Part of {r.parent_task.title}</p>
+                )}
                 {r.department && (
                   <p className="text-xs mt-0.5" style={{ color: 'var(--text-faint)' }}>{r.department.name}</p>
                 )}
               </div>
               {r.status && (
                 <span
-                  className="mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2"
-                  style={{ borderColor: r.status.color ?? '#94a3b8' }}
+                  className="mt-0.5 shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold"
+                  style={{ background: `color-mix(in srgb, ${r.status.color ?? '#94a3b8'} 16%, var(--surface))`, color: 'var(--text-primary)' }}
                 >
                   {r.status.label}
                 </span>

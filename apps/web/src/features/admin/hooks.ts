@@ -16,6 +16,17 @@ export function useCreateDepartment() {
     },
   });
 }
+export function useRemoveDepartment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.departments.remove(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['departments'] });
+      qc.invalidateQueries({ queryKey: ['admin-users'] });
+      toast.success('Department removed. It is switched off and can be turned back on any time.');
+    },
+  });
+}
 export function useUpdateDepartment() {
   const qc = useQueryClient();
   return useMutation({
@@ -23,6 +34,7 @@ export function useUpdateDepartment() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['departments'] });
       qc.invalidateQueries({ queryKey: ['admin-users'] });
+      qc.invalidateQueries({ queryKey: ['user-access'] });
       qc.invalidateQueries({ queryKey: ['users'] });
       qc.invalidateQueries({ queryKey: ['roles'] });
       toast.success('Department updated');
@@ -31,8 +43,8 @@ export function useUpdateDepartment() {
 }
 
 // --- Roles ---
-export function useRoles() {
-  return useQuery({ queryKey: ['roles'], queryFn: () => apiClient.roles.list() });
+export function useRoles(enabled = true) {
+  return useQuery({ queryKey: ['roles'], queryFn: () => apiClient.roles.list(), enabled });
 }
 export function usePermissionKeys() {
   return useQuery({ queryKey: ['permissions'], queryFn: () => apiClient.roles.permissions() });
@@ -76,6 +88,13 @@ export function useUsersAdmin() {
     queryFn: () => apiClient.users.list({ is_active: true }),
   });
 }
+/** Everyone, active or not — the Users page needs deactivated accounts so they can be reactivated. */
+export function useAllUsersAdmin() {
+  return useQuery({
+    queryKey: ['admin-users', 'all'],
+    queryFn: () => apiClient.users.list(),
+  });
+}
 export function useInviteUser() {
   const qc = useQueryClient();
   return useMutation({
@@ -87,10 +106,12 @@ export function useInviteUser() {
       work_state: string;
       manager_id?: string;
       role_ids?: string[];
-    }) => apiClient.users.invite(data),
+      department_ids?: string[];
+    }) => apiClient.users.invite(data as never),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-users'] });
-      toast.success('Invitation sent');
+      qc.invalidateQueries({ queryKey: ['user-access'] });
+      toast.success('User added — they can now sign in with their Google account');
     },
   });
 }
@@ -100,6 +121,7 @@ export function useUpdateUser() {
     mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) => apiClient.users.update(id, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-users'] });
+      qc.invalidateQueries({ queryKey: ['user-access'] });
       toast.success('User updated');
     },
   });
@@ -110,36 +132,22 @@ export function useDeactivateUser() {
     mutationFn: (id: string) => apiClient.users.deactivate(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-users'] });
-      toast.success('User deactivated');
+      qc.invalidateQueries({ queryKey: ['user-access'] });
+      qc.invalidateQueries({ queryKey: ['users'] });
+      qc.invalidateQueries({ queryKey: ['tasks'] });
+      toast.success('User deactivated — their tasks and history are preserved');
     },
   });
 }
-export function useDeleteUser() {
+export function useReactivateUser() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiClient.users.delete(id),
-    onMutate: async (id: string) => {
-      await qc.cancelQueries({ queryKey: ['admin-users'] });
-      const previousUsers = qc.getQueryData(['admin-users']);
-      qc.setQueryData(['admin-users'], (old: any) =>
-        Array.isArray(old) ? old.filter((u: any) => u.id !== id) : old
-      );
-      return { previousUsers };
-    },
-    onError: (_err: any, _id: string, context: any) => {
-      if (context?.previousUsers) {
-        qc.setQueryData(['admin-users'], context.previousUsers);
-      }
-      toast.error('Failed to delete user');
-    },
-    onSuccess: (_data, id) => {
-      qc.setQueryData(['admin-users'], (old: any) =>
-        Array.isArray(old) ? old.filter((u: any) => u.id !== id) : old
-      );
+    mutationFn: (id: string) => apiClient.users.update(id, { is_active: true }),
+    onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-users'] });
+      qc.invalidateQueries({ queryKey: ['user-access'] });
       qc.invalidateQueries({ queryKey: ['users'] });
-      qc.invalidateQueries({ queryKey: ['tasks'] });
-      toast.success('User deleted successfully');
+      toast.success('User reactivated');
     },
   });
 }
@@ -150,6 +158,7 @@ export function useAssignRole() {
       apiClient.roles.assignToUser(userId, roleId, departmentId),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-users'] });
+      qc.invalidateQueries({ queryKey: ['user-access'] });
       qc.invalidateQueries({ queryKey: ['users'] });
       qc.invalidateQueries({ queryKey: ['roles'] });
       qc.invalidateQueries({ queryKey: ['departments'] });
@@ -160,26 +169,15 @@ export function useAssignRole() {
 export function useRemoveRole() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ userId, roleId }: { userId: string; roleId: string }) => apiClient.roles.removeFromUser(userId, roleId),
+    mutationFn: ({ userId, roleId, departmentId }: { userId: string; roleId: string; departmentId?: string | null }) =>
+      apiClient.roles.removeFromUser(userId, roleId, departmentId),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-users'] });
+      qc.invalidateQueries({ queryKey: ['user-access'] });
       qc.invalidateQueries({ queryKey: ['users'] });
       qc.invalidateQueries({ queryKey: ['roles'] });
       qc.invalidateQueries({ queryKey: ['departments'] });
       toast.success('Role removed');
-    },
-  });
-}
-
-export function useCleanupNonAdminUsers() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => apiClient.users.cleanupNonAdminUsers(),
-    onSuccess: (result) => {
-      qc.invalidateQueries({ queryKey: ['admin-users'] });
-      qc.invalidateQueries({ queryKey: ['tasks'] });
-      qc.invalidateQueries({ queryKey: ['dashboards'] });
-      toast.success(result.message ?? `Deleted ${result.deleted} users and their data`);
     },
   });
 }
@@ -280,11 +278,32 @@ export function useRemoveStatus(workflowId: string) {
 export function useAddTransition(workflowId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { from_status_id: string; to_status_id: string; required_permission?: string | null }) =>
+    mutationFn: (data: { from_status_id: string; to_status_id: string; required_permission?: string | null; requires_approval?: boolean }) =>
       apiClient.workflows.addTransition(workflowId, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['workflows', workflowId, 'transitions'] });
       toast.success('Transition added');
+    },
+  });
+}
+export function useUpdateTransition(workflowId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: { required_permission?: string | null; requires_approval?: boolean } }) =>
+      apiClient.workflows.updateTransition(id, data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['workflows', workflowId, 'transitions'] });
+      toast.success('Transition updated');
+    },
+  });
+}
+export function useUpdateWorkflow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) => apiClient.workflows.update(id, data as never),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['workflows'] });
+      toast.success('Workflow updated');
     },
   });
 }
@@ -369,8 +388,11 @@ export function useUpdateOrganizationSettings() {
 }
 
 // --- v1.1: SLA policies ---
-export function useSLAPolicies() {
-  return useQuery({ queryKey: ['sla-policies'], queryFn: () => apiClient.slaPolicies.list() });
+export function useSLAPolicies(includeInactive = false) {
+  return useQuery({ queryKey: ['sla-policies', includeInactive], queryFn: () => apiClient.slaPolicies.list(undefined, includeInactive) });
+}
+export function useSLASummary() {
+  return useQuery({ queryKey: ['sla-summary'], queryFn: () => apiClient.slaPolicies.summary(), refetchInterval: 60_000 });
 }
 export function useCreateSLAPolicy() {
   const qc = useQueryClient();
@@ -378,6 +400,7 @@ export function useCreateSLAPolicy() {
     mutationFn: (data: Record<string, unknown>) => apiClient.slaPolicies.create(data as never),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['sla-policies'] });
+      qc.invalidateQueries({ queryKey: ['sla-summary'] });
       toast.success('SLA policy created');
     },
   });
@@ -388,6 +411,7 @@ export function useUpdateSLAPolicy() {
     mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) => apiClient.slaPolicies.update(id, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['sla-policies'] });
+      qc.invalidateQueries({ queryKey: ['sla-summary'] });
       toast.success('SLA policy updated');
     },
   });
@@ -398,6 +422,7 @@ export function useDeleteSLAPolicy() {
     mutationFn: (id: string) => apiClient.slaPolicies.remove(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['sla-policies'] });
+      qc.invalidateQueries({ queryKey: ['sla-summary'] });
       toast.success('SLA policy deleted');
     },
   });
@@ -413,6 +438,7 @@ export function useCreateHolidayCalendar() {
     mutationFn: (data: { country: string; state: string }) => apiClient.holidayCalendars.create(data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['holiday-calendars'] });
+      qc.invalidateQueries({ queryKey: ['org-holidays'] });
       toast.success('Holiday calendar created');
     },
   });
@@ -423,6 +449,7 @@ export function useDeleteHolidayCalendar() {
     mutationFn: (id: string) => apiClient.holidayCalendars.remove(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['holiday-calendars'] });
+      qc.invalidateQueries({ queryKey: ['org-holidays'] });
       toast.success('Holiday calendar deleted');
     },
   });
@@ -434,6 +461,7 @@ export function useAddHoliday() {
       apiClient.holidayCalendars.addHoliday(calendarId, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['holiday-calendars'] });
+      qc.invalidateQueries({ queryKey: ['org-holidays'] });
       toast.success('Holiday added');
     },
   });
@@ -445,6 +473,7 @@ export function useBulkAddHolidays() {
       apiClient.holidayCalendars.bulkAddHolidays(calendarId, holidays),
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ['holiday-calendars'] });
+      qc.invalidateQueries({ queryKey: ['org-holidays'] });
       const skipped = result.submitted - result.created;
       toast.success(skipped > 0 ? `${result.created} holidays added (${skipped} already existed)` : `${result.created} holidays added`);
     },
@@ -457,7 +486,38 @@ export function useRemoveHoliday() {
       apiClient.holidayCalendars.removeHoliday(calendarId, holidayId),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['holiday-calendars'] });
+      qc.invalidateQueries({ queryKey: ['org-holidays'] });
       toast.success('Holiday removed');
+    },
+  });
+}
+
+export function useSyncHolidays() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiClient.holidayCalendars.syncNow(),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['holiday-calendars'] });
+      qc.invalidateQueries({ queryKey: ['org-holidays'] });
+      qc.invalidateQueries({ queryKey: ['org-holidays'] });
+      toast.success(r.added > 0 ? `${r.added} new holiday${r.added > 1 ? 's' : ''} added` : 'Holidays are up to date');
+    },
+  });
+}
+
+// --- Per-user access (the "Manage access" panel) ---
+export function useUserAccess(userId: string | null) {
+  return useQuery({ queryKey: ['user-access', userId], queryFn: () => apiClient.userAccess.get(userId!), enabled: !!userId });
+}
+
+/** Runs one access change, then refreshes everything that shows people, roles or departments. */
+export function useAccessAction<V>(fn: (v: V) => Promise<unknown>, message: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      for (const key of ['user-access', 'admin-users', 'users', 'roles', 'departments']) qc.invalidateQueries({ queryKey: [key] });
+      toast.success(message);
     },
   });
 }

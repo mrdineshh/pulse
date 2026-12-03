@@ -1,767 +1,601 @@
-import { useMemo, useState } from 'react';
-import { useParams, useSearchParams, Link } from 'react-router-dom';
+import { endOf } from '../../lib/utils/overdue';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Avatar } from '../../components/ui/Avatar';
+import { usePersistedState } from '../../lib/utils/usePersisted';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { NeuDatePicker } from '../../components/NeuDatePicker';
+import { NeuSelect } from '../../components/NeuSelect';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
-  Clock,
+  CalendarDays,
   CheckCircle2,
-  AlertCircle,
-  Calendar,
-  ChevronDown,
-  ChevronUp,
-  UserCircle2,
-  Zap,
-  TrendingUp,
+  Clock,
+  ListChecks,
+  Pencil,
+  PhoneCall,
+  Plus,
+  Trash2,
+  Trophy,
+  X,
 } from 'lucide-react';
-import { useEmployeeTimesheetDetail } from '../../features/tasks/hooks';
-import { useSessionStore } from '../../lib/auth/session-store';
-import { usePermission } from '../../lib/permissions/usePermission';
+import { apiClient } from '../../lib/api-client/client';
+import { ENTRY_MAX_MINUTES } from '@taskapp/shared-types';
+import type { TimesheetDayTask, TimesheetOverview } from '@taskapp/api-client';
+import { useUserTimesheet } from '../../features/tasks/hooks';
+import { useUserPaths, useUserRef } from '../../features/tasks/useRefs';
+import { userTimesheetPath } from '../../lib/utils/refs';
 import { EmptyState } from '../../components/EmptyState';
-
-/* ─── Types ─────────────────────────────────────────────────────────────── */
-
-type DatePreset = 'week' | 'month' | 'last30' | 'quarter' | 'all';
-
-interface TaskDetail {
-  id: string;
-  title: string;
-  description: string | null;
-  assignee_id: string | null;
-  assignee_name: string | null;
-  assignee_email: string | null;
-  department_name: string | null;
-  status: { id: string; label: string; color: string | null; category: string } | null;
-  priority: { id: string; label: string; color: string | null } | null;
-  start_date: string | null;
-  due_date: string | null;
-  created_at: string;
-  effort_estimate_minutes: number | null;
-  total_logged_minutes: number;
-  time_logs: { id: string; minutes: number; note: string | null; logged_at: string; created_at: string }[];
-}
+import { appConfirm } from '../../components/ConfirmHost';
+import { toast } from '../../lib/toast/toast-store';
+import { taskPath, taskState } from '../../lib/utils/taskPath';
+import { fmtYmd } from '../../lib/utils/dates';
+import { DATE_PRESET_LABEL, presetRange, type DatePreset } from '../../lib/utils/datePresets';
+import { useSort } from '../../lib/utils/useSort';
+import { SortBar } from '../../components/ui/SortBar';
+import { ContentLoader } from '../../components/ui/ContentLoader';
 
 /* ─── Helpers ────────────────────────────────────────────────────────────── */
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const PRESETS: Exclude<DatePreset, 'all'>[] = ['week', 'month', 'lastMonth', 'last30', 'quarter'];
 
-function presetRange(preset: DatePreset): { from: string; to: string } | null {
-  if (preset === 'all') return null;
-  const now = new Date();
-  const to = now.toISOString().split('T')[0];
-  const from = new Date(
-    preset === 'week'
-      ? now.getTime() - 7 * DAY_MS
-      : preset === 'month' || preset === 'last30'
-        ? now.getTime() - 30 * DAY_MS
-        : now.getTime() - 90 * DAY_MS,
-  )
-    .toISOString()
-    .split('T')[0];
-  return { from, to };
+function isPreset(v: string | null): v is Exclude<DatePreset, 'all'> {
+  return !!v && (PRESETS as string[]).includes(v);
 }
 
 function fmt(mins: number): string {
   if (mins <= 0) return '0h';
   const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  if (m === 0) return `${h}h`;
-  return `${h}h ${m}m`;
+  const m = Math.round(mins % 60);
+  return m === 0 ? `${h}h` : h === 0 ? `${m}m` : `${h}h ${m}m`;
 }
 
-function fmtDate(d: string | null | undefined): string {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
+/** "Mon, 3 Nov" for a YYYY-MM-DD key (a calendar date, so no timezone shifting). */
+function dayLabel(key: string, weekday: string): string {
+  const [y, m, d] = key.split('-').map(Number);
+  return `${weekday}, ${new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' })}`;
 }
 
-function fmtDateTime(d: string): string {
-  return new Date(d).toLocaleString(undefined, {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+function shortDate(d: string | null): string {
+  return d ? new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—';
 }
 
-function initialsOf(name: string | null | undefined): string {
-  if (!name) return '?';
-  return name.split(' ').map((w) => w[0]).join('').toUpperCase().slice(0, 2);
+function timeOfDay(iso: string): string {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 }
 
-function avatarColor(name: string): string {
-  const colors = [
-    'bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300',
-    'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300',
-    'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300',
-    'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300',
-    'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300',
-    'bg-cyan-100 dark:bg-cyan-900/40 text-cyan-700 dark:text-cyan-300',
-  ];
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) & 0xffffff;
-  return colors[Math.abs(hash) % colors.length];
+
+const STATUS_STYLE: Record<string, string> = {
+  done: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900',
+  in_progress: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-900',
+  todo: 'bg-[var(--surface-3)] text-[color:var(--ink-2)] border-[color:var(--line)]',
+  cancelled: 'bg-[var(--surface-3)] text-[color:var(--ink-3)] border-[color:var(--line)]',
+};
+
+function StatusChip({ label, category }: { label: string; category: string }) {
+  return <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold shrink-0 ${STATUS_STYLE[category] ?? STATUS_STYLE.todo}`}>{label}</span>;
 }
 
-function statusBadgeStyle(category: string): string {
-  const map: Record<string, string> = {
-    todo: 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-slate-400',
-    in_progress: 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-blue-600',
-    done: 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-emerald-600',
-    cancelled: 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-slate-400',
-  };
-  return map[category] ?? map.todo;
-}
-
-/* ─── Sub-components ─────────────────────────────────────────────────────── */
-
-function KpiCard({ icon, label, value, sub, color }: {
-  icon: React.ReactNode; label: string; value: string; sub?: string;
-  color: 'blue' | 'emerald' | 'violet' | 'amber' | 'red' | 'slate';
-}) {
-  const colorMap: Record<string, string> = {
-    blue: 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40',
-    emerald: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40',
-    violet: 'text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-950/40',
-    amber: 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40',
-    red: 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/40',
-    slate: 'text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800',
+function Kpi({ icon, label, value, sub, tone }: { icon: React.ReactNode; label: string; value: string; sub?: string; tone: 'blue' | 'emerald' | 'violet' | 'amber' | 'slate' }) {
+  const tones: Record<string, string> = {
+    blue: 'text-blue-600 bg-blue-50 dark:bg-blue-950/40 dark:text-blue-400',
+    emerald: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-400',
+    violet: 'text-violet-600 bg-violet-50 dark:bg-violet-950/40 dark:text-violet-400',
+    amber: 'text-amber-600 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-400',
+    slate: 'text-[color:var(--ink-3)] bg-[var(--surface-3)]',
   };
   return (
-    <div className="neu-card p-4 sm:p-5 shadow-sm flex items-center gap-3.5 rounded-2xl">
-      <div className={`rounded-xl p-2.5 shrink-0 ${colorMap[color]}`}>{icon}</div>
+    <div className="neu-card p-4 shadow-sm flex items-center gap-3 rounded-2xl">
+      <div className={`rounded-xl p-2.5 shrink-0 ${tones[tone]}`}>{icon}</div>
       <div className="min-w-0">
-        <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">{label}</p>
-        <p className="text-xl font-black text-slate-900 dark:text-slate-100 tabular-nums leading-tight">{value}</p>
-        {sub && <p className="text-[11px] text-slate-400 dark:text-slate-500">{sub}</p>}
+        <p className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>{label}</p>
+        <p className="text-xl font-black tabular-nums leading-tight" style={{ color: 'var(--text-primary)' }}>{value}</p>
+        {sub && <p className="text-[11px]" style={{ color: 'var(--text-faint)' }}>{sub}</p>}
       </div>
     </div>
   );
 }
 
-/** Donut chart built with SVG — shows done/onTrack/overdue breakdown */
-function DonutChart({ done, onTrack, overdue, total }: { done: number; onTrack: number; overdue: number; total: number }) {
-  const r = 52;
-  const circ = 2 * Math.PI * r;
-  const pDone = total > 0 ? done / total : 0;
-  const pOnTrack = total > 0 ? onTrack / total : 0;
-  const pOverdue = total > 0 ? overdue / total : 0;
-  const pOther = Math.max(0, 1 - pDone - pOnTrack - pOverdue);
+/* ─── Editing a time entry (managers and admins) ─────────────────────────── */
 
-  const segments = [
-    { color: '#10b981', pct: pDone },
-    { color: '#3b82f6', pct: pOnTrack },
-    { color: '#ef4444', pct: pOverdue },
-    { color: '#e2e8f0', pct: pOther },
-  ].filter((s) => s.pct > 0);
+function useTimeEdits(onDone: () => void) {
+  const qc = useQueryClient();
+  const refresh = () => {
+    for (const k of [['tasks'], ['dashboards']]) qc.invalidateQueries({ queryKey: k });
+    onDone();
+  };
+  const update = useMutation({
+    mutationFn: (v: { taskId: string; logId: string; minutes: number; note?: string }) => apiClient.tasks.updateTimeLog(v.taskId, v.logId, { minutes: v.minutes, note: v.note }),
+    onSuccess: () => { refresh(); toast.success('Time entry updated'); },
+  });
+  const remove = useMutation({
+    mutationFn: (v: { taskId: string; logId: string }) => apiClient.tasks.deleteTimeLog(v.taskId, v.logId),
+    onSuccess: () => { refresh(); toast.success('Time entry deleted'); },
+  });
+  const add = useMutation({
+    mutationFn: (v: { taskId: string; minutes: number; note?: string; date: string; userId: string }) => apiClient.tasks.addTimeLog(v.taskId, v.minutes, v.note, v.date, v.userId),
+    onSuccess: () => { refresh(); toast.success('Time added'); },
+  });
+  return { update, remove, add };
+}
 
-  let offset = 0;
+function MinutesInput({ value, onChange }: { value: number; onChange: (m: number) => void }) {
+  const h = Math.floor(value / 60);
+  const m = value % 60;
+  const box = 'neu-input !py-1 !px-2 w-16 text-sm text-center';
   return (
-    <div className="relative flex items-center justify-center">
-      <svg width={136} height={136} viewBox="0 0 136 136">
-        <g transform="rotate(-90 68 68)">
-          {segments.map((s, i) => {
-            const dash = s.pct * circ;
-            const gap = circ - dash;
-            const el = (
-              <circle
-                key={i}
-                cx={68} cy={68} r={r}
-                fill="none"
-                stroke={s.color}
-                strokeWidth={20}
-                strokeDasharray={`${dash} ${gap}`}
-                strokeDashoffset={-offset * circ}
-                strokeLinecap="butt"
-              />
-            );
-            offset += s.pct;
-            return el;
-          })}
-        </g>
-        <text x={68} y={64} textAnchor="middle" className="fill-slate-900 dark:fill-slate-100" style={{ fontSize: 22, fontWeight: 900, fontFamily: 'inherit' }}>
-          {total}
-        </text>
-        <text x={68} y={80} textAnchor="middle" className="fill-slate-400" style={{ fontSize: 10, fontFamily: 'inherit' }}>
-          tasks
-        </text>
+    <span className="inline-flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+      <input type="number" min={0} max={ENTRY_MAX_MINUTES / 60} className={box} value={h} onChange={(e) => onChange(Math.min(ENTRY_MAX_MINUTES / 60, Math.max(0, Number(e.target.value) || 0)) * 60 + m)} aria-label="Hours" /> h
+      <input type="number" min={0} max={59} className={box} value={m} onChange={(e) => onChange(h * 60 + Math.min(59, Math.max(0, Number(e.target.value) || 0)))} aria-label="Minutes" /> m
+    </span>
+  );
+}
+
+function SessionRow({ taskId, s, canEdit, isAdmin, edits }: { taskId: string; s: TimesheetDayTask['sessions'][number]; canEdit: boolean; isAdmin: boolean; edits: ReturnType<typeof useTimeEdits> }) {
+  const [editing, setEditing] = useState(false);
+  const [minutes, setMinutes] = useState(s.minutes);
+  const [note, setNote] = useState(s.note ?? '');
+  if (editing) {
+    return (
+      <li className="ts-session is-editing">
+        <MinutesInput value={minutes} onChange={setMinutes} />
+        <input className="neu-input !py-1 !px-2 text-sm flex-1 min-w-[10rem]" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note" />
+        <button type="button" className="btn-primary !px-3 !py-1 text-xs" disabled={minutes < 1 || edits.update.isPending} onClick={() => edits.update.mutate({ taskId, logId: s.id, minutes, note }, { onSuccess: () => setEditing(false) })}>Save</button>
+        <button type="button" className="text-xs underline" style={{ color: 'var(--text-muted)' }} onClick={() => { setEditing(false); setMinutes(s.minutes); setNote(s.note ?? ''); }}>Cancel</button>
+      </li>
+    );
+  }
+  return (
+    <li className="ts-session">
+      <span className="ts-session-at">{timeOfDay(s.logged_at)}</span>
+      <b>{fmt(s.minutes)}</b>
+      <span className="ts-session-note">{s.note}</span>
+      <span className="inline-flex items-center gap-1">
+        {canEdit && <button type="button" title="Edit this entry" aria-label="Edit this entry" className="ts-act" onClick={() => setEditing(true)}><Pencil className="w-3 h-3" /></button>}
+        {canEdit && isAdmin && (
+          <button
+            type="button"
+            title="Delete this entry"
+            aria-label="Delete this entry"
+            className="ts-act is-danger"
+            onClick={async () => { if (await appConfirm({ title: 'Delete this time entry?', message: 'The task total is recalculated. This is recorded in the activity log.', confirmLabel: 'Delete', variant: 'danger' })) edits.remove.mutate({ taskId, logId: s.id }); }}
+          ><Trash2 className="w-3 h-3" /></button>
+        )}
+      </span>
+    </li>
+  );
+}
+
+function AddTimeForm({ date, userId, tasks, edits, onClose }: { date: string; userId: string; tasks: TimesheetOverview['tasks']; edits: ReturnType<typeof useTimeEdits>; onClose: () => void }) {
+  const choices = tasks.filter((t) => t.unit === 'hours');
+  const [taskId, setTaskId] = useState(choices[0]?.task_id ?? '');
+  const [minutes, setMinutes] = useState(60);
+  const [note, setNote] = useState('');
+  if (choices.length === 0) return <p className="text-xs italic py-2" style={{ color: 'var(--text-muted)' }}>No hours-per-day task in this period to add time to.</p>;
+  return (
+    <div className="flex flex-wrap items-center gap-2 py-2">
+      <NeuSelect compact value={taskId} onChange={setTaskId} style={{ width: '16rem', maxWidth: '100%' }} options={choices.map((t) => ({ value: t.task_id, label: t.title }))} />
+      <MinutesInput value={minutes} onChange={setMinutes} />
+      <input className="neu-input !py-1 !px-2 text-sm flex-1 min-w-[10rem]" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional)" />
+      <button type="button" className="btn-primary !px-3 !py-1 text-xs" disabled={!taskId || minutes < 1 || edits.add.isPending} onClick={() => edits.add.mutate({ taskId, minutes, note: note || undefined, date, userId }, { onSuccess: onClose })}>Add</button>
+      <button type="button" aria-label="Close" className="p-1" onClick={onClose}><X className="w-4 h-4" /></button>
+    </div>
+  );
+}
+
+/* ─── Day card ───────────────────────────────────────────────────────────── */
+
+function TaskLine({ t, data, canOpen, edits }: { t: TimesheetDayTask; data: TimesheetOverview; canOpen: boolean; edits: ReturnType<typeof useTimeEdits> }) {
+  const look = t.status_category === 'done' ? { tone: 'green', Icon: CheckCircle2 } : t.status_category === 'in_progress' ? { tone: 'blue', Icon: Clock } : { tone: 'amber', Icon: ListChecks };
+  const kind = t.unit === 'hours' ? 'Hours per day' : t.unit === 'days' ? 'Planned in days' : 'No estimate';
+  return (
+    <li className="ts-row">
+      <span className={`ts-row-ico tone-${look.tone}`}><look.Icon className="w-4 h-4" /></span>
+      <div className="min-w-0">
+        <p className="ts-row-name">
+          {canOpen ? <Link to={taskPath({ id: t.task_id, title: t.title })} state={taskState({ id: t.task_id, title: t.title })} className="hover:underline">{t.title}</Link> : t.title}
+        </p>
+        <p className="ts-row-sub">{t.parent_title ? `Part of ${t.parent_title} · ${kind}` : kind}</p>
+        {t.sessions.length === 0 && t.note && <p className="ts-row-sub">{t.note}</p>}
+        {t.sessions.length > 0 && (
+          <ul className="ts-sessions">
+            {t.sessions.map((s) => <SessionRow key={s.id} taskId={t.task_id} s={s} canEdit={data.can_edit} isAdmin={data.is_admin} edits={edits} />)}
+          </ul>
+        )}
+      </div>
+      <span className="ts-row-state"><StatusChip label={t.status_label} category={t.status_category} /></span>
+      <span className="ts-row-time">{t.minutes > 0 ? fmt(t.minutes) : '—'}</span>
+    </li>
+  );
+}
+
+function CallLine({ c }: { c: TimesheetOverview['days'][number]['calls'][number] }) {
+  return (
+    <li className="ts-row">
+      <span className="ts-row-ico tone-violet"><PhoneCall className="w-4 h-4" /></span>
+      <div className="min-w-0">
+        <p className="ts-row-name">{c.customer_name}</p>
+        {c.description && <p className="ts-row-sub">{c.description}</p>}
+      </div>
+      <span className="ts-row-state"><span className={`chip ${c.details_pending ? 'chip-amber' : 'chip-violet'}`}>{c.details_pending ? 'Details to add' : 'Customer call'}</span></span>
+      <span className="ts-row-time is-quiet">{c.details_pending ? '—' : fmt(c.duration_minutes)}</span>
+    </li>
+  );
+}
+
+function DayCard({ day, data, canOpen, edits }: { day: TimesheetOverview['days'][number]; data: TimesheetOverview; canOpen: boolean; edits: ReturnType<typeof useTimeEdits> }) {
+  const [adding, setAdding] = useState(false);
+  const empty = day.tasks.length === 0 && day.calls.length === 0;
+  const off = !day.is_working_day;
+  const [y, m, d] = day.date.split('-').map(Number);
+  const part = (o: Intl.DateTimeFormatOptions) => new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(undefined, { ...o, timeZone: 'UTC' });
+  const summary = [
+    day.tasks.length > 0 ? `${day.tasks.length} task${day.tasks.length === 1 ? '' : 's'}` : '',
+    day.calls.length > 0 ? `${day.calls.length} call${day.calls.length === 1 ? '' : 's'}${day.call_minutes > 0 ? ` (${fmt(day.call_minutes)})` : ''}` : '',
+  ].filter(Boolean).join(' · ');
+  const missing = empty && !off && !day.is_future;
+  return (
+    <article className={`ts-day ${off ? 'is-off' : ''}`} aria-label={dayLabel(day.date, day.weekday)}>
+      <header className="ts-day-head">
+        <span className="ts-date"><b>{d}</b><span>{part({ month: 'short' })}</span></span>
+        <div className="ts-day-title">
+          <h3>
+            {part({ weekday: 'long' })}
+            {off && <span className="chip">{day.is_holiday ? 'Holiday' : 'Weekend'}</span>}
+          </h3>
+          <p className={missing ? 'is-missing' : ''}>{summary || (missing ? 'Nothing recorded this working day' : 'Nothing recorded')}</p>
+        </div>
+        {data.can_edit && !day.is_future && (
+          <button type="button" className="btn-neu !min-h-0 !py-1.5 !px-3 !text-xs gap-1" aria-expanded={adding} onClick={() => setAdding((a) => !a)}><Plus className="w-3 h-3" />Add time</button>
+        )}
+        <div className="ts-total"><b>{day.logged_minutes > 0 ? fmt(day.logged_minutes) : '—'}</b><span>worked</span></div>
+      </header>
+      {adding && <div className="ts-add"><AddTimeForm date={day.date} userId={data.user.id} tasks={data.tasks} edits={edits} onClose={() => setAdding(false)} /></div>}
+      {!empty && (
+        <ul className="ts-rows">
+          {day.tasks.map((t) => <TaskLine key={t.task_id} t={t} data={data} canOpen={canOpen} edits={edits} />)}
+          {day.calls.map((c) => <CallLine key={c.id} c={c} />)}
+        </ul>
+      )}
+    </article>
+  );
+}
+
+/* ─── Chart and score ────────────────────────────────────────────────────── */
+
+/** Hours worked per working day, in the app's own blue, against the 8-hour day. */
+function HoursChart({ days }: { days: TimesheetOverview['days'] }) {
+  const items = days.filter((d) => (d.is_working_day || d.logged_minutes > 0) && !d.is_future).slice(-62);
+  const peak = Math.max(480, ...items.map((d) => d.logged_minutes));
+  const top = Math.ceil(peak / 120) * 2; // the axis tops out at a whole, even number of hours
+  // the days share the width of the card; a long period keeps a readable width and scrolls sideways
+  const box = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const read = () => setRoom(el.clientWidth);
+    read();
+    const watch = new ResizeObserver(read);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  const left = 34;
+  const slot = Math.max(30, items.length ? (room - left - 8) / items.length : 30);
+  const bar = Math.min(34, Math.max(18, Math.round(slot * 0.5)));
+  const height = 168 + 10;
+  const base = height - 40;
+  const plot = base - 12;
+  const width = left + items.length * slot + 8;
+  const y = (mins: number) => base - (mins / 60 / top) * plot;
+  const ticks = [0, top / 2, top];
+  return (
+    <div ref={box} className="overflow-x-auto overflow-y-hidden">
+      <svg role="img" aria-label="Hours worked, day by day" viewBox={`0 0 ${width} ${height}`} style={{ display: 'block', width, height }}>
+        <defs>
+          <linearGradient id="hoursBar" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stopColor="#3d5bff" />
+            <stop offset="100%" stopColor="#3d5bff" />
+          </linearGradient>
+        </defs>
+        {ticks.map((h) => (
+          <g key={h}>
+            <line x1={left} x2={width - 4} y1={y(h * 60)} y2={y(h * 60)} stroke="var(--line)" strokeWidth="1" />
+            <text x={left - 6} y={y(h * 60) + 3.5} textAnchor="end" fontSize="10" fill="var(--text-faint)">{h}h</text>
+          </g>
+        ))}
+        <line x1={left} x2={width - 4} y1={y(480)} y2={y(480)} stroke="#3d5bff" strokeWidth="1" strokeDasharray="4 4" opacity="0.55" />
+        {items.map((d, i) => {
+          const cx = left + i * slot + slot / 2;
+          const h = d.logged_minutes > 0 ? Math.max(3, base - y(d.logged_minutes)) : 0;
+          const dd = d.date.split('-')[2];
+          return (
+            <g key={d.date}>
+              <title>{`${dayLabel(d.date, d.weekday)}: ${d.logged_minutes > 0 ? fmt(d.logged_minutes) : 'no hours'}${d.calls.length > 0 ? ` · ${d.calls.length} call${d.calls.length === 1 ? '' : 's'}, ${fmt(d.call_minutes)} (not in the hours)` : ''}`}</title>
+              {h > 0 ? <rect x={cx - bar / 2} y={base - h} width={bar} height={h} rx={5} fill="url(#hoursBar)" /> : <rect x={cx - bar / 2} y={base - 2} width={bar} height={2} rx={1} fill="var(--line)" />}
+              <text x={cx} y={base + 13} textAnchor="middle" fontSize="10" fontWeight={dd === '01' ? 700 : 500} fill="var(--text-muted)">{Number(dd)}</text>
+              {d.calls.length > 0 && <circle cx={cx} cy={base + 34} r={2.6} fill="var(--t-blue)" />}
+              <text x={cx} y={base + 25} textAnchor="middle" fontSize="8.5" fill="var(--text-faint)">{d.weekday.slice(0, 1)}</text>
+            </g>
+          );
+        })}
       </svg>
     </div>
   );
 }
 
-/** Daily hours bar chart — groups time_logs by day */
-function DailyHoursChart({ tasks }: { tasks: TaskDetail[] }) {
-  const dailyMap = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const t of tasks) {
-      for (const l of t.time_logs) {
-        const day = l.logged_at.split('T')[0];
-        map.set(day, (map.get(day) ?? 0) + l.minutes);
-      }
-    }
-    return Array.from(map.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-30);
-  }, [tasks]);
-
-  if (dailyMap.length === 0) return null;
-
-  const maxMins = Math.max(...dailyMap.map(([, m]) => m), 1);
-  const totalPeriodMins = dailyMap.reduce((s, [, m]) => s + m, 0);
-
+function ScoreRing({ score }: { score: number }) {
+  const r = 30;
+  const c = 2 * Math.PI * r;
+  const pct = Math.max(0, Math.min(100, score));
+  const color = pct >= 75 ? '#10b981' : pct >= 50 ? '#3d5bff' : pct >= 25 ? '#3d5bff' : '#ef4444';
   return (
-    <div className="neu-card p-5 shadow-sm">
-      <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-          <TrendingUp className="w-4 h-4 text-brand-500" />
-          Daily Hours Logged
-          <span className="text-xs font-normal text-slate-400 ml-1">
-            ({dailyMap.length} active {dailyMap.length === 1 ? 'day' : 'days'})
-          </span>
-        </h3>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-            <span className="w-2.5 h-2.5 rounded-sm bg-brand-500 shrink-0" />
-            <span>Time Logged</span>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-blue-600 shadow-2xs">
-            Total: {fmt(totalPeriodMins)}
-          </span>
-        </div>
-      </div>
-
-      <div className="flex items-end gap-3 h-44 overflow-x-auto pb-2 pt-6 px-2 no-scrollbar">
-        {dailyMap.map(([day, mins]) => {
-          const pct = Math.max(8, (mins / maxMins) * 100);
-          const h = Math.floor(mins / 60);
-          const m = mins % 60;
-          const label = h > 0 ? `${h}h${m > 0 ? ` ${m}m` : ''}` : `${m}m`;
-          const dateObj = new Date(day + 'T12:00:00');
-          const dayNum = dateObj.toLocaleDateString(undefined, { day: 'numeric' });
-          const monthStr = dateObj.toLocaleDateString(undefined, { month: 'short' });
-
-          return (
-            <div key={day} className="flex flex-col items-center gap-2 min-w-[3.5rem] flex-1 max-w-[5rem] group">
-              <span className="text-[10px] font-bold text-brand-600 dark:text-brand-400 whitespace-nowrap leading-none transition-transform group-hover:scale-110">
-                {label}
-              </span>
-
-              <div className="relative flex items-end justify-center w-full h-24 bg-slate-100 dark:bg-slate-800/50 rounded-t-lg p-0.5">
-                <div
-                  className="w-full rounded-t-md bg-gradient-to-t from-brand-600 to-brand-400 transition-all duration-300 group-hover:brightness-110 shadow-sm"
-                  style={{ height: `${pct}%` }}
-                />
-              </div>
-
-              <div className="flex flex-col items-center leading-tight">
-                <span className="text-xs font-bold text-slate-800 dark:text-slate-200">{dayNum}</span>
-                <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500 uppercase tracking-wider">{monthStr}</span>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+    <div className="relative h-20 w-20 shrink-0">
+      <svg viewBox="0 0 72 72" className="absolute inset-0 -rotate-90">
+        <circle cx="36" cy="36" r={r} fill="none" stroke="var(--line)" strokeWidth="7" />
+        <circle cx="36" cy="36" r={r} fill="none" stroke={color} strokeWidth="7" strokeLinecap="round" strokeDasharray={`${(pct / 100) * c} ${c}`} />
+      </svg>
+      <span className="absolute inset-0 flex items-center justify-center text-xl font-black tabular-nums" style={{ color }}>{Math.round(score)}</span>
     </div>
   );
 }
 
-/** Expandable task card with all time log entries */
-function TaskCard({ task, canOpen }: { task: TaskDetail; canOpen: boolean }) {
-  const [expanded, setExpanded] = useState(false);
-  const now = Date.now();
-  const isOverdue = task.status?.category !== 'done' && task.due_date && new Date(task.due_date).getTime() < now;
-  const effortPct = task.effort_estimate_minutes && task.effort_estimate_minutes > 0
-    ? Math.min(100, (task.total_logged_minutes / task.effort_estimate_minutes) * 100)
-    : null;
-  const isOver = effortPct !== null && effortPct >= 100;
-
+function ScoreFigure({ label, value, sub }: { label: string; value: string | number; sub?: string }) {
   return (
-    <div className="neu-card !p-0 overflow-hidden shadow-sm rounded-2xl">
-      {/* Header row */}
-      <button
-        className="w-full flex items-center gap-3 px-5 py-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
-        onClick={() => setExpanded((e) => !e)}
-      >
-        {/* Priority dot */}
-        {task.priority?.color && (
-          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: task.priority.color }} title={task.priority.label} />
-        )}
+    <div className="ts-figure">
+      <span>{label}</span>
+      <b>{value}</b>
+      {sub && <small>{sub}</small>}
+    </div>
+  );
+}
 
-        {/* Title */}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            {canOpen ? (
-              <Link
-                to={`/tasks/${task.id}`}
-                onClick={(e) => e.stopPropagation()}
-                className="font-semibold text-slate-900 dark:text-slate-100 hover:text-brand-600 dark:hover:text-brand-400 transition-colors break-words leading-snug"
-              >
-                {task.title}
-              </Link>
-            ) : (
-              <span className="font-semibold text-slate-900 dark:text-slate-100 break-words leading-snug">{task.title}</span>
-            )}
-            {task.status && (
-              <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium shrink-0 ${statusBadgeStyle(task.status.category)}`}>
-                {task.status.label}
-              </span>
-            )}
-            {isOverdue && (
-              <span className="inline-flex items-center rounded-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-red-600 px-2 py-0.5 text-[10px] font-semibold shrink-0 shadow-2xs">
-                overdue
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-3 mt-1 flex-wrap">
-            <span className="text-[11px] text-slate-400 dark:text-slate-500">Due: {fmtDate(task.due_date)}</span>
-            {task.effort_estimate_minutes && (
-              <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                Estimate: {fmt(task.effort_estimate_minutes)}
-              </span>
-            )}
-            <span className="text-[11px] text-slate-400 dark:text-slate-500">
-              {task.time_logs.length} session{task.time_logs.length !== 1 ? 's' : ''}
-            </span>
-          </div>
+function ScoreBand({ data, scorecardHref }: { data: TimesheetOverview; scorecardHref: string }) {
+  const score = data.score;
+  const notes = (score?.flags ?? []).filter((f) => f.key !== 'provisional');
+  return (
+    <section className="neu-card p-5 rounded-2xl shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-bold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}><Trophy className="w-4 h-4" style={{ color: 'var(--brand)' }} />Score for this period</h3>
+          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-faint)' }}>{fmtYmd(data.range.from)} to {fmtYmd(data.range.to)}{score?.provisional ? ' · early in the period, so it can still change' : ''}</p>
         </div>
-
-        {/* Hours + progress */}
-        <div className="flex flex-col items-end gap-1.5 shrink-0">
-          <span className={`font-black tabular-nums text-sm flex items-center gap-1 ${
-            task.total_logged_minutes === 0
-              ? 'text-slate-300 dark:text-slate-600'
-              : isOver
-                ? 'text-amber-600 dark:text-amber-400'
-                : task.status?.category === 'done'
-                  ? 'text-emerald-600 dark:text-emerald-400'
-                  : 'text-slate-800 dark:text-slate-200'
-          }`}>
-            <Clock className="w-3.5 h-3.5 opacity-70" />
-            {task.total_logged_minutes === 0 ? 'No time logged' : fmt(task.total_logged_minutes)}
-          </span>
-          {effortPct !== null && (
-            <div className="flex items-center gap-1.5">
-              <div className="w-20 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all ${isOver ? 'bg-amber-500' : 'bg-brand-500 dark:bg-brand-400'}`}
-                  style={{ width: `${effortPct}%` }}
-                />
-              </div>
-              <span className={`text-[10px] font-medium ${isOver ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400 dark:text-slate-500'}`}>
-                {Math.round(effortPct)}%
-              </span>
+        {score && <Link to={scorecardHref} className="btn-neu !min-h-0 !py-1.5 !px-3 !text-xs">See how this score was worked out</Link>}
+      </div>
+      {score ? (
+        <>
+          <div className="ts-score">
+            <div className="ts-ring">
+              <ScoreRing score={score.overall_score} />
+              <span>Score out of 100</span>
+            </div>
+            <ScoreFigure label="Marks earned" value={score.marks_total} />
+            <ScoreFigure label="From tasks" value={score.task_marks} sub={score.progress_marks != null ? `${score.progress_marks} for working on them, ${score.completion_marks ?? 0} for finishing` : undefined} />
+            <ScoreFigure label="From customer calls" value={score.call_marks} />
+            {score.waiting_marks > 0 && <ScoreFigure label="Still to earn" value={`about ${score.waiting_marks}`} sub="From late tasks not finished yet" />}
+          </div>
+          {notes.length > 0 && (
+            <div className="ts-checks">
+              <h4>Things to check</h4>
+              <ul>
+                {notes.map((f) => <li key={f.key}>{f.text}</li>)}
+              </ul>
             </div>
           )}
-        </div>
-
-        {/* Expand toggle */}
-        <div className="shrink-0 text-slate-400">
-          {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-        </div>
-      </button>
-
-      {/* Expanded: time log entries */}
-      {expanded && (
-        <div className="border-t border-slate-100 dark:border-slate-800 px-5 py-3 bg-slate-50/60 dark:bg-slate-950/40">
-          {task.time_logs.length === 0 ? (
-            <p className="text-xs text-slate-400 dark:text-slate-500 italic py-2">No time sessions logged for this task.</p>
-          ) : (
-            <div className="space-y-2">
-              <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide mb-3">
-                Time Sessions
-              </p>
-              {task.time_logs.map((log, idx) => (
-                <div key={log.id} className="flex items-start gap-3">
-                  {/* Timeline dot */}
-                  <div className="flex flex-col items-center shrink-0 mt-0.5">
-                    <div className="w-5 h-5 rounded-full bg-brand-100 dark:bg-brand-900/40 border-2 border-brand-400 dark:border-brand-500 flex items-center justify-center">
-                      <span className="text-[8px] font-black text-brand-600 dark:text-brand-300">{idx + 1}</span>
-                    </div>
-                    {idx < task.time_logs.length - 1 && (
-                      <div className="w-px flex-1 bg-slate-200 dark:bg-slate-700 mt-1 min-h-[16px]" />
-                    )}
-                  </div>
-                  {/* Session detail */}
-                  <div className="flex-1 pb-2">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1">
-                        <Clock className="w-3 h-3 text-brand-500" />
-                        {fmt(log.minutes)}
-                      </span>
-                      <span className="text-[11px] text-slate-400 dark:text-slate-500 whitespace-nowrap">
-                        {fmtDateTime(log.logged_at)}
-                      </span>
-                    </div>
-                    {log.note && (
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 italic">
-                        "{log.note}"
-                      </p>
-                    )}
-                  </div>
-                </div>
-              ))}
-              {/* Summary row */}
-              <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-700 mt-3">
-                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  {task.time_logs.length} session{task.time_logs.length !== 1 ? 's' : ''} total
-                </span>
-                <span className="text-sm font-black text-slate-900 dark:text-slate-100 tabular-nums">
-                  {fmt(task.total_logged_minutes)}
-                </span>
-              </div>
-            </div>
-          )}
-        </div>
+        </>
+      ) : (
+        <p className="mt-3 text-sm" style={{ color: 'var(--text-muted)' }}>Nothing has been scored in this period yet.</p>
       )}
-    </div>
+    </section>
   );
 }
 
-/* ─── Main Component ─────────────────────────────────────────────────────── */
+/* ─── Page ───────────────────────────────────────────────────────────────── */
+
+type View = 'days' | 'tasks';
+type TaskSortKey = 'title' | 'status' | 'type' | 'days' | 'hours' | 'estimate' | 'due';
 
 export function EmployeeDetailPage() {
-  const { userId } = useParams<{ userId: string }>();
-  const [searchParams] = useSearchParams();
-  const backDeptId = searchParams.get('dept') ?? '';
+  const { userId: ref } = useParams<{ userId: string }>();
+  const [params, setParams] = useSearchParams();
+  const { id: userId, loading: resolving } = useUserRef(ref, userTimesheetPath, typeof window !== 'undefined' ? window.location.search : '');
+  const paths = useUserPaths();
+  const backDeptId = params.get('dept') ?? '';
 
-  const currentUser = useSessionStore((s) => s.currentUser);
-  const canDelete = usePermission('task.delete');
-  const canManageUsers = usePermission('user.manage');
-  const isManagerOrAdmin =
-    canDelete || canManageUsers || currentUser?.roles?.some((r: any) => r.name === 'Admin' || r.name === 'Manager');
+  // The period travels with the link from the list, so "Last Month" there is still "Last Month" here.
+  const urlPreset = params.get('period');
+  const preset: Exclude<DatePreset, 'all'> | 'custom' = isPreset(urlPreset) ? urlPreset : params.get('from') && params.get('to') ? 'custom' : 'month';
+  const range = useMemo(() => {
+    if (preset === 'custom') return { from: params.get('from')!, to: params.get('to')! };
+    return presetRange(preset)!;
+  }, [preset, params]);
+  const setPreset = (p: Exclude<DatePreset, 'all'>) => {
+    const next = new URLSearchParams(params);
+    next.set('period', p);
+    next.delete('from');
+    next.delete('to');
+    setParams(next, { replace: true });
+  };
+  const setCustom = (from: string, to: string) => {
+    const next = new URLSearchParams(params);
+    next.delete('period');
+    next.set('from', from);
+    next.set('to', to);
+    setParams(next, { replace: true });
+  };
 
-  const [datePreset, setDatePreset] = useState<DatePreset>('month');
-  const [expandAll, setExpandAll] = useState(false);
+  const { data, isLoading, isError, error, refetch } = useUserTimesheet(userId, range);
+  const edits = useTimeEdits(() => { void refetch(); });
+  const [view, setView] = usePersistedState<View>('timesheet.person.view', 'days');
+  const [showOff, setShowOff] = usePersistedState('timesheet.person.showOff', false);
 
-  const tsRange = presetRange(datePreset);
-  const { data: tasks, isLoading } = useEmployeeTimesheetDetail(userId, {
-    department_id: backDeptId || undefined,
-    from: tsRange?.from,
-    to: tsRange?.to,
-  });
+  const taskSort = useSort<TimesheetOverview['tasks'][number], TaskSortKey>(
+    data?.tasks ?? [],
+    {
+      title: (t) => t.title,
+      status: (t) => t.status_label,
+      type: (t) => t.unit,
+      days: (t) => t.days_worked * 8,
+      hours: (t) => t.minutes,
+      estimate: (t) => t.estimate_minutes,
+      due: (t) => (endOf(t) ? new Date(endOf(t)!) : null),
+    },
+    { key: 'days', dir: 'desc' },
+  );
 
-  const employeeName = tasks?.[0]?.assignee_name ?? tasks?.[0]?.assignee_email ?? 'Employee';
-  const employeeEmail = tasks?.[0]?.assignee_email ?? '';
-  const deptName = tasks?.[0]?.department_name ?? '';
+  const days = useMemo(() => {
+    const list = (data?.days ?? []).filter((d) => !d.is_future && (showOff || d.is_working_day || d.tasks.length > 0 || d.calls.length > 0));
+    return [...list].reverse(); // newest day first
+  }, [data, showOff]);
 
-  const now = Date.now();
-
-  // KPI aggregation
-  const kpi = useMemo(() => {
-    if (!tasks?.length) return { totalMins: 0, doneTasks: 0, activeTasks: 0, overdueTasks: 0, totalTasks: 0, sessionCount: 0, estimatedMins: 0 };
-    const totalMins = tasks.reduce((s, t) => s + t.total_logged_minutes, 0);
-    const doneTasks = tasks.filter((t) => t.status?.category === 'done').length;
-    const activeTasks = tasks.filter((t) => t.status?.category !== 'done' && t.status?.category !== 'cancelled').length;
-    const overdueTasks = tasks.filter((t) => t.status?.category !== 'done' && t.due_date && new Date(t.due_date).getTime() < now).length;
-    const sessionCount = tasks.reduce((s, t) => s + t.time_logs.length, 0);
-    const estimatedMins = tasks.reduce((s, t) => s + (t.effort_estimate_minutes ?? 0), 0);
-    return { totalMins, doneTasks, activeTasks, overdueTasks, totalTasks: tasks.length, sessionCount, estimatedMins };
-  }, [tasks, now]);
-
-  const completionRate = kpi.totalTasks > 0 ? Math.round((kpi.doneTasks / kpi.totalTasks) * 100) : 0;
-
-  // Tasks sorted: overdue first, then active, then done
-  const sortedTasks = useMemo(() => {
-    if (!tasks) return [];
-    return [...tasks].sort((a, b) => {
-      const aOverdue = a.status?.category !== 'done' && a.due_date && new Date(a.due_date).getTime() < now ? 0 : a.status?.category === 'done' ? 2 : 1;
-      const bOverdue = b.status?.category !== 'done' && b.due_date && new Date(b.due_date).getTime() < now ? 0 : b.status?.category === 'done' ? 2 : 1;
-      if (aOverdue !== bOverdue) return aOverdue - bOverdue;
-      return b.total_logged_minutes - a.total_logged_minutes;
-    });
-  }, [tasks, now]);
-
-  const canOpenTasks = isManagerOrAdmin || (currentUser?.id === userId);
-
-  if (isLoading) {
+  if (isLoading || resolving) {
     return (
-      <div className="flex h-64 items-center justify-center">
-        <div className="text-center space-y-3">
-          <div className="w-10 h-10 rounded-full border-2 border-brand-500 border-t-transparent animate-spin mx-auto" />
-          <p className="text-sm text-slate-400 dark:text-slate-500 animate-pulse">Loading employee detail…</p>
-        </div>
-      </div>
+      <ContentLoader />
     );
   }
+  if (isError || !data) {
+    return <EmptyState icon={<AlertTriangle className="w-8 h-8" />} title="Could not open this timesheet" subtitle={(error as Error | null)?.message ?? 'Try again in a moment.'} />;
+  }
+
+  const { totals } = data;
+  const canOpen = true;
 
   return (
     <div className="space-y-5">
-      {/* Back + Header */}
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-        <div className="flex items-start gap-4">
-          <Link
-            to={`/tasks/timesheet/employees${backDeptId ? `?dept=${backDeptId}` : ''}`}
-            className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-brand-600 dark:hover:text-brand-400 transition-colors"
-          >
+      {/* Who, and which period */}
+      <div className="page-banner !items-center">
+        <div className="flex items-center gap-4 min-w-0">
+          <Link to={`/tasks/timesheet/employees${backDeptId ? `?dept=${backDeptId}` : ''}${params.get('period') ? `${backDeptId ? '&' : '?'}period=${params.get('period')}` : ''}`} className="nav-icon-btn shrink-0" aria-label="Back to the timesheet" title="Back to the timesheet">
             <ArrowLeft className="w-4 h-4" />
-            Back
           </Link>
-          <div className="flex items-center gap-3">
-            <span className={`inline-flex items-center justify-center w-12 h-12 rounded-full text-base font-black shrink-0 ${avatarColor(employeeName)}`}>
-              {initialsOf(employeeName)}
-            </span>
-            <div>
-              <h1 className="text-2xl">{employeeName}</h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {emailLabel(employeeEmail, deptName)}
-              </p>
-            </div>
+          <Avatar name={data.user.name} size={48} />
+          <div className="min-w-0">
+            <h1 className="break-words">{data.user.name}</h1>
+            <p className="text-xs break-words" style={{ color: 'var(--text-muted)' }}>{[data.user.email, data.user.department_name].filter(Boolean).join(' · ')}</p>
           </div>
         </div>
+        <div className="flex flex-col gap-2 lg:items-end">
+          <div className="flex flex-wrap gap-1.5">
+            {PRESETS.map((p) => (
+              <button key={p} type="button" onClick={() => setPreset(p)} className={`pill !py-1 !px-3 !text-xs ${preset === p ? 'active' : ''}`}>{DATE_PRESET_LABEL[p]}</button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+            <NeuDatePicker compact value={range.from} max={range.to} onChange={(v) => v && setCustom(v, range.to)} placeholder="From" style={{ width: '9.5rem' }} />
+            to
+            <NeuDatePicker compact value={range.to} min={range.from} onChange={(v) => v && setCustom(range.from, v)} placeholder="To" style={{ width: '9.5rem' }} />
+          </div>
+        </div>
+      </div>
 
-        {/* Date filter */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {(['week', 'month', 'last30', 'quarter', 'all'] as DatePreset[]).map((p) => (
-            <button
-              key={p}
-              onClick={() => setDatePreset(p)}
-              className={`rounded-full px-3 py-1 text-xs font-semibold transition-all ${
-                datePreset === p
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-blue-600 shadow-2xs'
-                  : 'bg-slate-100 dark:bg-slate-800 border-2 border-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
-              }`}
-            >
-              {p === 'week' ? 'Week' : p === 'month' ? 'Month' : p === 'last30' ? '30 Days' : p === 'quarter' ? '3 Months' : 'All Time'}
+      {data.running_timer && (
+        <div className="rounded-2xl px-4 py-3 text-sm flex items-center gap-2" style={{ background: 'color-mix(in srgb, #3d5bff 10%, var(--surface))', border: '1px solid color-mix(in srgb, #3d5bff 35%, var(--surface))' }}>
+          <span className="w-2 h-2 rounded-full bg-green-600 animate-pulse" />
+          <span style={{ color: 'var(--text-primary)' }}>On the clock now: <strong>{data.running_timer.title}</strong> since {timeOfDay(data.running_timer.started_at)}</span>
+        </div>
+      )}
+
+      {/* The numbers */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+        <Kpi icon={<Clock className="w-4 h-4" />} label="Hours worked" value={fmt(totals.logged_minutes)} sub={`${totals.hours_tasks} hours-per-day task${totals.hours_tasks === 1 ? '' : 's'}`} tone="blue" />
+        <Kpi icon={<ListChecks className="w-4 h-4" />} label="Tasks worked on" value={String(totals.tasks_worked)} sub={`${totals.day_tasks} planned as full days (8 hours each)`} tone="violet" />
+        <Kpi icon={<PhoneCall className="w-4 h-4" />} label="Customer calls" value={String(totals.calls)} sub={totals.call_minutes > 0 ? `${fmt(totals.call_minutes)} on calls` : 'none in this period'} tone="emerald" />
+        <Kpi icon={<CheckCircle2 className="w-4 h-4" />} label="Days with work" value={`${totals.days_with_work}`} sub={`of ${totals.working_days} working days${totals.days_without_work > 0 ? ` · ${totals.days_without_work} empty` : ''}`} tone={totals.days_without_work > 0 ? 'amber' : 'slate'} />
+      </div>
+
+      <ScoreBand data={data} scorecardHref={paths.scorecardOf(data.user.id)} />
+
+      {/* Hours per day */}
+      <section className="neu-card p-5 rounded-2xl shadow-sm">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>Hours worked, day by day</h3>
+          <span className="flex items-center gap-4 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded" style={{ background: '#3d5bff' }} />Hours worked</span>
+            <span className="inline-flex items-center gap-1.5"><span className="w-4 border-t border-dashed" style={{ borderColor: '#3d5bff' }} />8-hour day</span>
+          </span>
+        </div>
+        {data.days.some((d) => d.logged_minutes > 0) ? (
+          <HoursChart days={data.days} />
+        ) : (
+          <p className="py-6 text-center text-sm" style={{ color: 'var(--text-muted)' }}>No hours in this period.</p>
+        )}
+        <p className="mt-3 text-xs leading-relaxed" style={{ color: 'var(--text-faint)' }}>Office hours are {data.working_hours}. Hours tasks run their own clock; a task planned in days counts on each working day it was in progress.</p>
+      </section>
+
+      {/* The days and the tasks */}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="seg">
+          {(['days', 'tasks'] as const).map((v) => (
+            <button key={v} type="button" onClick={() => setView(v)} aria-pressed={view === v} className="seg-btn">
+              {v === 'days' ? 'By day' : 'By task'}
             </button>
           ))}
         </div>
+        {view === 'days' && (
+          <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+            <input type="checkbox" checked={showOff} onChange={(e) => setShowOff(e.target.checked)} /> Show weekends and holidays
+          </label>
+        )}
+        {view === 'tasks' && (
+          <SortBar
+            sortKey={taskSort.sortKey}
+            sortDir={taskSort.sortDir}
+            onSort={taskSort.toggle}
+            options={[
+              { key: 'title', label: 'Task' },
+              { key: 'status', label: 'Status' },
+              { key: 'type', label: 'Type' },
+              { key: 'days', label: 'Hours worked', firstDir: 'desc' },
+              { key: 'hours', label: 'Hours', firstDir: 'desc' },
+              { key: 'estimate', label: 'Estimate', firstDir: 'desc' },
+              { key: 'due', label: 'Due date' },
+            ]}
+          />
+        )}
       </div>
 
-      {/* KPI Strip — 3 cards, evenly distributed */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-        <KpiCard icon={<Clock className="w-4 h-4" />} label="Total Hours Logged" value={fmt(kpi.totalMins)} sub={`${kpi.sessionCount} sessions`} color="blue" />
-        <KpiCard icon={<CheckCircle2 className="w-4 h-4" />} label="Tasks Completed" value={String(kpi.doneTasks)} sub={`${completionRate}% completion rate`} color="emerald" />
-        <KpiCard icon={<AlertCircle className="w-4 h-4" />} label="Overdue Tasks" value={String(kpi.overdueTasks)} color={kpi.overdueTasks > 0 ? 'red' : 'slate'} />
-      </div>
-
-      {/* Summary + Donut */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        {/* Donut chart */}
-        <div className="neu-card p-5 sm:p-6 shadow-sm flex flex-col items-center gap-4 rounded-2xl">
-          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 self-start flex items-center gap-2">
-            <Zap className="w-4 h-4 text-brand-500" />
-            Task Breakdown
-          </h3>
-          {(() => {
-            const onTrackTasks = Math.max(0, kpi.activeTasks - kpi.overdueTasks);
-            return (
-              <>
-                <DonutChart done={kpi.doneTasks} onTrack={onTrackTasks} overdue={kpi.overdueTasks} total={kpi.totalTasks} />
-                <div className="flex flex-wrap gap-2 justify-center pt-1">
-                  <div className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-emerald-600 shadow-2xs">
-                    <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
-                    Completed ({kpi.doneTasks})
-                  </div>
-                  <div className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-blue-600 shadow-2xs">
-                    <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0" />
-                    On Track ({onTrackTasks})
-                  </div>
-                  <div className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-red-600 shadow-2xs">
-                    <span className="w-2 h-2 rounded-full bg-red-600 shrink-0" />
-                    Overdue ({kpi.overdueTasks})
-                  </div>
-                </div>
-              </>
-            );
-          })()}
-        </div>
-
-        {/* Productivity stats */}
-        <div className="sm:col-span-2 neu-card p-5 sm:p-6 shadow-sm rounded-2xl">
-          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 mb-4 flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-brand-500" />
-            Productivity Summary
-          </h3>
-          <div className="grid grid-cols-2 gap-4">
-            <StatRow label="Total Tasks" value={String(kpi.totalTasks)} />
-            <StatRow label="Avg Hours per Task" value={kpi.totalTasks > 0 ? fmt(Math.round(kpi.totalMins / kpi.totalTasks)) : '—'} />
-            <StatRow label="Estimated Hours" value={kpi.estimatedMins > 0 ? fmt(kpi.estimatedMins) : '—'} />
-            <StatRow label="Actual Hours" value={fmt(kpi.totalMins)} />
-            <StatRow label="Sessions Logged" value={String(kpi.sessionCount)} />
-            <StatRow label="Avg per Session" value={kpi.sessionCount > 0 ? fmt(Math.round(kpi.totalMins / kpi.sessionCount)) : '—'} />
-          </div>
-        </div>
-      </div>
-
-      {/* Daily chart */}
-      {tasks && tasks.length > 0 && <DailyHoursChart tasks={tasks} />}
-
-      {/* Task list */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-brand-500" />
-            Task Sessions
-            <span className="text-xs font-normal text-slate-400 ml-1">({sortedTasks.length} tasks)</span>
-          </h3>
-          {sortedTasks.length > 0 && (
-            <button
-              onClick={() => setExpandAll((e) => !e)}
-              className="text-xs text-brand-600 dark:text-brand-400 hover:underline font-medium"
-            >
-              {expandAll ? 'Collapse all' : 'Expand all'}
-            </button>
-          )}
-        </div>
-
-        {!tasks || tasks.length === 0 ? (
-          <div className="neu-card p-8 shadow-sm rounded-2xl">
-            <EmptyState
-              icon={<UserCircle2 className="w-8 h-8 text-slate-400 dark:text-slate-500" />}
-              title="No Tasks Found"
-              subtitle="No tasks found for this employee in the selected period. Try a broader date range."
-            />
-          </div>
+      {view === 'days' ? (
+        days.length === 0 ? (
+          <div className="neu-card p-8 rounded-2xl"><EmptyState icon={<CalendarDays className="w-8 h-8" />} title="Nothing in this period" subtitle="No tasks, hours or calls were recorded. Try a longer period." /></div>
         ) : (
-          <div className="space-y-2">
-            {sortedTasks.map((task) => (
-              <ExpandableTaskCard key={task.id} task={task} canOpen={canOpenTasks} forceExpand={expandAll} />
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Footer total */}
-      {tasks && tasks.length > 0 && (
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-5 py-3">
-          <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-            {kpi.totalTasks} tasks · {kpi.sessionCount} sessions
-          </span>
-          <span className="text-base font-black text-slate-900 dark:text-slate-100 tabular-nums flex items-center gap-1.5">
-            <Clock className="w-4 h-4 text-brand-500" />
-            {fmt(kpi.totalMins)} total
-          </span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ─── Helper sub-components ─────────────────────────────────────────────── */
-
-function emailLabel(email: string, dept: string): string {
-  const parts = [email, dept].filter(Boolean);
-  return parts.join(' · ') || 'Employee';
-}
-
-function LegendItem({ color, label }: { color: string; label: string }) {
-  return (
-    <div className="flex items-center gap-1.5">
-      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
-      <span className="text-[11px] text-slate-500 dark:text-slate-400">{label}</span>
-    </div>
-  );
-}
-
-function StatRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex flex-col gap-0.5">
-      <span className="text-[11px] text-slate-400 dark:text-slate-500">{label}</span>
-      <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">{value}</span>
-    </div>
-  );
-}
-
-/** Wraps TaskCard but accepts a forceExpand override */
-function ExpandableTaskCard({ task, canOpen, forceExpand }: { task: TaskDetail; canOpen: boolean; forceExpand: boolean }) {
-  const [localExpanded, setLocalExpanded] = useState(false);
-  const expanded = forceExpand || localExpanded;
-  const now = Date.now();
-  const isOverdue = task.status?.category !== 'done' && task.due_date && new Date(task.due_date).getTime() < now;
-  const effortPct = task.effort_estimate_minutes && task.effort_estimate_minutes > 0
-    ? Math.min(100, (task.total_logged_minutes / task.effort_estimate_minutes) * 100)
-    : null;
-  const isOver = effortPct !== null && effortPct >= 100;
-
-  return (
-    <div className="neu-card !p-0 overflow-hidden shadow-sm rounded-2xl">
-      <button
-        className="w-full flex items-center gap-3 px-5 py-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
-        onClick={() => setLocalExpanded((e) => !e)}
-      >
-        {task.priority?.color && (
-          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: task.priority.color }} title={task.priority.label} />
-        )}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            {canOpen ? (
-              <Link
-                to={`/tasks/${task.id}`}
-                onClick={(e) => e.stopPropagation()}
-                className="font-semibold text-slate-900 dark:text-slate-100 hover:text-brand-600 dark:hover:text-brand-400 transition-colors break-words leading-snug"
-              >
-                {task.title}
-              </Link>
-            ) : (
-              <span className="font-semibold text-slate-900 dark:text-slate-100 break-words leading-snug">{task.title}</span>
-            )}
-            {task.status && (
-              <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium shrink-0 ${statusBadgeStyle(task.status.category)}`}>
-                {task.status.label}
-              </span>
-            )}
-            {isOverdue && (
-              <span className="inline-flex items-center rounded-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-red-600 px-2 py-0.5 text-[10px] font-semibold shrink-0 shadow-2xs">
-                overdue
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-3 mt-1 flex-wrap">
-            <span className="text-[11px] text-slate-400 dark:text-slate-500">Due: {fmtDate(task.due_date)}</span>
-            {task.effort_estimate_minutes ? <span className="text-[11px] text-slate-400 dark:text-slate-500">Est: {fmt(task.effort_estimate_minutes)}</span> : null}
-            <span className="text-[11px] text-slate-400 dark:text-slate-500">{task.time_logs.length} session{task.time_logs.length !== 1 ? 's' : ''}</span>
-          </div>
-        </div>
-        <div className="flex flex-col items-end gap-1.5 shrink-0">
-          <span className={`font-black tabular-nums text-sm flex items-center gap-1 ${task.total_logged_minutes === 0 ? 'text-slate-300 dark:text-slate-600' : isOver ? 'text-amber-600 dark:text-amber-400' : task.status?.category === 'done' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-800 dark:text-slate-200'}`}>
-            <Clock className="w-3.5 h-3.5 opacity-70" />
-            {task.total_logged_minutes === 0 ? 'No time' : fmt(task.total_logged_minutes)}
-          </span>
-          {effortPct !== null && (
-            <div className="flex items-center gap-1.5">
-              <div className="w-20 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                <div className={`h-full rounded-full transition-all ${isOver ? 'bg-amber-500' : 'bg-brand-500 dark:bg-brand-400'}`} style={{ width: `${effortPct}%` }} />
-              </div>
-              <span className={`text-[10px] font-medium ${isOver ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400 dark:text-slate-500'}`}>{Math.round(effortPct)}%</span>
-            </div>
-          )}
-        </div>
-        <div className="shrink-0 text-slate-400">
-          {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-        </div>
-      </button>
-
-      {expanded && (
-        <div className="border-t border-slate-100 dark:border-slate-800 px-5 py-3 bg-slate-50/60 dark:bg-slate-950/40">
-          {task.time_logs.length === 0 ? (
-            <p className="text-xs text-slate-400 dark:text-slate-500 italic py-2">No time sessions logged for this task.</p>
-          ) : (
-            <div className="space-y-0">
-              <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide mb-3">Time Sessions</p>
-              {task.time_logs.map((log, idx) => (
-                <div key={log.id} className="flex items-start gap-3 mb-2">
-                  <div className="flex flex-col items-center shrink-0 mt-0.5">
-                    <div className="w-5 h-5 rounded-full bg-brand-100 dark:bg-brand-900/40 border-2 border-brand-400 dark:border-brand-500 flex items-center justify-center">
-                      <span className="text-[8px] font-black text-brand-600 dark:text-brand-300">{idx + 1}</span>
-                    </div>
-                    {idx < task.time_logs.length - 1 && <div className="w-px bg-slate-200 dark:bg-slate-700 mt-1 h-4" />}
-                  </div>
-                  <div className="flex-1 pb-1">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1">
-                        <Clock className="w-3 h-3 text-brand-500" />{fmt(log.minutes)}
-                      </span>
-                      <span className="text-[11px] text-slate-400 dark:text-slate-500">{fmtDateTime(log.logged_at)}</span>
-                    </div>
-                    {log.note && <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 italic">"{log.note}"</p>}
-                  </div>
-                </div>
+          <div className="space-y-3">{days.map((d) => <DayCard key={d.date} day={d} data={data} canOpen={canOpen} edits={edits} />)}</div>
+        )
+      ) : taskSort.sorted.length === 0 ? (
+        <div className="neu-card p-8 rounded-2xl"><EmptyState icon={<ListChecks className="w-8 h-8" />} title="No tasks in this period" subtitle="Try a longer period." /></div>
+      ) : (
+        <div className="neu-card !p-0 overflow-x-auto rounded-2xl shadow-sm">
+          <table className="neu-table">
+            <thead>
+              <tr>
+                <th className="pl-5 text-left">Task</th>
+                <th className="text-left">Status</th>
+                <th className="text-left">Type</th>
+                <th className="text-right">Hours worked</th>
+                <th className="text-right">Hours in period</th>
+                <th className="text-right">Estimate</th>
+                <th className="text-right">Total logged</th>
+                <th className="text-left pr-5">Due</th>
+              </tr>
+            </thead>
+            <tbody>
+              {taskSort.sorted.map((t) => (
+                <tr key={t.task_id}>
+                  <td className="pl-5">
+                    <Link to={taskPath({ id: t.task_id, title: t.title })} state={taskState({ id: t.task_id, title: t.title })} className="font-semibold hover:underline break-words" style={{ color: 'var(--text-primary)' }}>{t.title}</Link>
+                    {t.parent_title && <p className="text-[11px]" style={{ color: 'var(--text-faint)' }}>Part of {t.parent_title}</p>}
+                  </td>
+                  <td><StatusChip label={t.status_label} category={t.status_category} /></td>
+                  <td className="text-xs">{t.unit === 'hours' ? 'Hours per day' : t.unit === 'days' ? 'Planned as days of 8 hours' : '—'}</td>
+                  <td className="text-right tabular-nums font-bold">{Math.round(t.days_worked * 8)}</td>
+                  <td className="text-right tabular-nums">{t.unit === 'days' ? <span className="text-xs" style={{ color: 'var(--text-faint)' }}>no clock</span> : fmt(t.minutes)}</td>
+                  <td className="text-right tabular-nums">{t.estimate_minutes ? fmt(t.estimate_minutes) : '—'}</td>
+                  <td className="text-right tabular-nums">{t.unit === 'days' ? '—' : fmt(t.logged_total_minutes)}</td>
+                  <td className="pr-5 text-xs">{shortDate(endOf(t))}</td>
+                </tr>
               ))}
-              <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-700 mt-2">
-                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">{task.time_logs.length} session{task.time_logs.length !== 1 ? 's' : ''} total</span>
-                <span className="text-sm font-black text-slate-900 dark:text-slate-100 tabular-nums">{fmt(task.total_logged_minutes)}</span>
-              </div>
-            </div>
-          )}
+            </tbody>
+          </table>
         </div>
       )}
     </div>

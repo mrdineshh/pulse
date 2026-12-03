@@ -44,6 +44,9 @@ export class GoogleAuthProvider implements AuthProvider {
       if (!email) {
         throw new UnauthorizedException('Google identity token has no email claim');
       }
+      if (decoded.email_verified === false) {
+        throw new UnauthorizedException('Google account email is not verified');
+      }
       return { email, externalId: decoded.uid, name: decoded.name ?? email };
     } catch (err) {
       this.logger.warn(`Google token verification failed: ${(err as Error).message}`);

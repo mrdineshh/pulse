@@ -14,3 +14,8 @@ apps/api/prisma/dev.db
 apps/api/.mock-storage
 **/*.log
 .DS_Store
+
+# local settings and secrets: never uploaded, never built into an image (builds get their settings from the build and from Cloud Run)
+**/.env
+**/.env.*
+!**/.env.example

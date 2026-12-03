@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Building2, CheckCircle2, Loader2 } from 'lucide-react';
+import { ContentLoader } from './ui/ContentLoader';
 import { useSessionStore } from '../lib/auth/session-store';
 import { apiClient } from '../lib/api-client/client';
+import { Portal } from '../components/ui/Portal';
 
 const STORAGE_KEY = (userId: string) => `taskapp.dept_confirmed.${userId}`;
 
@@ -77,7 +79,7 @@ export function DepartmentPickerModal({ onDone }: DepartmentPickerModalProps) {
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.message ?? 'Could not save department selection');
+        throw new Error(body?.error?.message ?? body?.message ?? 'Could not save department selection');
       }
 
       const resData = await res.json().catch(() => ({}));
@@ -117,31 +119,28 @@ export function DepartmentPickerModal({ onDone }: DepartmentPickerModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <Portal><div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
       <div className="relative w-full max-w-lg overflow-hidden rounded-2xl neu-card !p-0 shadow-2xl">
 
         {/* Header */}
-        <div className="border-b border-slate-100 dark:border-slate-800 px-8 py-6">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border-2 border-blue-600 bg-white dark:bg-slate-900 shadow-neu-sm text-blue-600">
+        <div className="border-b border-[color:var(--line)] px-8 py-6">
+          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border-2 border-blue-600 bg-[var(--surface)]  text-blue-600">
             <Building2 className="h-6 w-6 text-blue-600" />
           </div>
-          <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
+          <h2 className="text-xl font-semibold text-[color:var(--ink)]">
             Welcome, {(currentUser as any)?.full_name?.split(' ')[0] ?? 'there'}!
           </h2>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Before you get started, tell us which department you belong to.
-            This determines which tasks and teammates you can see.
+          <p className="mt-1 text-sm text-[color:var(--ink-3)]">
+            Choose the department you belong to.
           </p>
         </div>
 
         {/* Department list */}
         <div className="max-h-72 overflow-y-auto px-8 py-5">
           {loading ? (
-            <div className="flex justify-center py-8">
-              <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
-            </div>
+            <ContentLoader compact />
           ) : departments.length === 0 ? (
-            <p className="text-center text-sm text-slate-400">
+            <p className="text-center text-sm text-[color:var(--ink-3)]">
               No departments found — ask your Admin to set them up first.
             </p>
           ) : (
@@ -155,16 +154,16 @@ export function DepartmentPickerModal({ onDone }: DepartmentPickerModalProps) {
                     onClick={() => setSelected(dept.id)}
                     className={`w-full flex items-center justify-between rounded-xl px-4 py-3 text-left transition-all ${
                       isSelected
-                        ? 'border-2 border-blue-600 bg-white dark:bg-slate-900 shadow-neu-sm ring-2 ring-blue-500/20'
-                        : 'border border-slate-200 dark:border-slate-700 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                        ? 'border-2 border-blue-600 bg-[var(--surface)]  ring-2 ring-blue-500/20'
+                        : 'border border-[color:var(--line)] hover:border-blue-300 dark:hover:border-blue-700 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                     }`}
                   >
                     <div>
-                      <p className={`text-sm font-semibold ${isSelected ? 'text-slate-900 dark:text-slate-100' : 'text-slate-800 dark:text-slate-200'}`}>
+                      <p className={`text-sm font-semibold ${isSelected ? 'text-[color:var(--ink)]' : 'text-[color:var(--ink)]'}`}>
                         {dept.name}
                       </p>
                       {dept.description && (
-                        <p className="mt-0.5 text-xs text-slate-400 dark:text-slate-500">{dept.description}</p>
+                        <p className="mt-0.5 text-xs text-[color:var(--ink-3)]">{dept.description}</p>
                       )}
                     </div>
                     {isSelected && <CheckCircle2 className="h-5 w-5 shrink-0 text-blue-600" />}
@@ -176,12 +175,12 @@ export function DepartmentPickerModal({ onDone }: DepartmentPickerModalProps) {
         </div>
 
         {/* Footer */}
-        <div className="border-t border-slate-100 dark:border-slate-800 px-8 py-4 flex items-center justify-between gap-4">
+        <div className="border-t border-[color:var(--line)] px-8 py-4 flex items-center justify-between gap-4">
           <p className="text-xs">
             {error ? (
               <span className="text-red-600 dark:text-red-400">{error}</span>
             ) : (
-              <span className="text-slate-400 dark:text-slate-500">You can change this later in your account settings.</span>
+              <span className="text-[color:var(--ink-3)]">You can change this later in your account settings.</span>
             )}
           </p>
           <button
@@ -194,6 +193,6 @@ export function DepartmentPickerModal({ onDone }: DepartmentPickerModalProps) {
           </button>
         </div>
       </div>
-    </div>
+    </div></Portal>
   );
 }

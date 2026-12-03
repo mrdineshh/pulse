@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { AccessTokenPayload } from '../auth/auth.service';
+import { assertDepartmentScope } from '../common/scope.util';
 import { CreateCommentDto } from './dto/task.dto';
 
 @ApiTags('tasks')
@@ -14,17 +15,23 @@ export class CommentsController {
   @Patch(':id')
   @RequirePermission('task.comment')
   async edit(@CurrentUser() user: AccessTokenPayload, @Param('id') id: string, @Body() dto: CreateCommentDto) {
-    const comment = await this.prisma.taskComment.findUnique({ where: { id } });
-    if (!comment || comment.deletedAt) throw new NotFoundException('Comment not found');
+    const comment = await this.prisma.taskComment.findUnique({ where: { id }, include: { task: { select: { departmentId: true, assigneeId: true, deletedAt: true } } } });
+    if (!comment || comment.deletedAt || comment.task.deletedAt) throw new NotFoundException('Comment not found');
+    assertDepartmentScope(user, comment.task.departmentId, comment.task.assigneeId);
     if (comment.authorId !== user.sub) throw new ForbiddenException('Can only edit your own comment');
-    return this.prisma.taskComment.update({ where: { id }, data: { body: dto.body } });
+    return this.prisma.taskComment.update({
+      where: { id },
+      data: { body: dto.body },
+      include: { author: { select: { id: true, fullName: true, email: true, avatarUrl: true } } },
+    });
   }
 
   @Delete(':id')
   @RequirePermission('task.comment')
   async remove(@CurrentUser() user: AccessTokenPayload, @Param('id') id: string) {
-    const comment = await this.prisma.taskComment.findUnique({ where: { id } });
-    if (!comment || comment.deletedAt) throw new NotFoundException('Comment not found');
+    const comment = await this.prisma.taskComment.findUnique({ where: { id }, include: { task: { select: { departmentId: true, assigneeId: true, deletedAt: true } } } });
+    if (!comment || comment.deletedAt || comment.task.deletedAt) throw new NotFoundException('Comment not found');
+    assertDepartmentScope(user, comment.task.departmentId, comment.task.assigneeId);
     const isOwn = comment.authorId === user.sub;
     const canModerate = user.permissions.includes('task.moderate');
     if (!isOwn && !canModerate) {

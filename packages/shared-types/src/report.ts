@@ -22,6 +22,8 @@ export const reportMetricKeys = [
   'sla_compliance_rate',
   'workload_distribution',
   'time_tracked_minutes',
+  'calls_by_person',
+  'call_minutes_by_person',
   'completion_throughput',
 ] as const;
 export type ReportMetricKey = (typeof reportMetricKeys)[number];

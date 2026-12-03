@@ -1,21 +1,8 @@
 import { Link } from "react-router-dom";
-import {
-  Building2, Shield, Users, Sliders, Target,
-  Clock, BarChart3, Plug,
-  Rocket, CheckCircle2, Circle, AlertTriangle, ChevronRight,
-} from "lucide-react";
+import { CheckCircle2, Circle, ChevronRight, Users, Building2, Shield, KeyRound } from "lucide-react";
+import { ADMIN_GROUPS, ADMIN_SECTIONS } from "./adminSections";
 import { useDepartmentsAdmin, useRoles, usePermissionKeys, useUsersAdmin, useWorkflowsAdmin, useSLAPolicies } from "../../features/admin/hooks";
-
-const ADMIN_SECTIONS = [
-  { to: "/admin/departments",       title: "Departments",               icon: Building2,  color: "#3b82f6", bg: "rgba(59,130,246,0.08)",  description: "Manage department structure, heads, and member access." },
-  { to: "/admin/roles",             title: "Roles & Permissions",       icon: Shield,    color: "#8b5cf6", bg: "rgba(139,92,246,0.08)",  description: "Define roles and grant or revoke permission keys." },
-  { to: "/admin/users",             title: "Users",                     icon: Users,      color: "#10b981", bg: "rgba(16,185,129,0.08)",  description: "Invite, deactivate, and assign roles to team members." },
-  { to: "/admin/workflows",         title: "Workflows",                 icon: Sliders,    color: "#f59e0b", bg: "rgba(245,158,11,0.08)",  description: "Define statuses, transitions, and approval gates." },
-  { to: "/admin/priorities",        title: "Priorities & Custom Fields", icon: Target,     color: "#ef4444", bg: "rgba(239,68,68,0.08)",   description: "Configure priority levels, badge colors, and custom metadata fields." },
-  { to: "/admin/sla",               title: "SLA Policies",              icon: Clock,      color: "#f97316", bg: "rgba(249,115,22,0.08)",  description: "Set SLA response and resolution targets by priority." },
-  { to: "/admin/scorecard-weights", title: "Scorecard Weights",         icon: BarChart3,  color: "#14b8a6", bg: "rgba(20,184,166,0.08)",  description: "Adjust completion, on-time, and quality scoring weights." },
-  { to: "/admin/integrations",      title: "Integrations",              icon: Plug,       color: "#7c3aed", bg: "rgba(124,58,237,0.08)",  description: "Connect Slack, GitHub, JIRA, and other services." },
-];
+import { CountUp } from '../../components/ui/CountUp';
 
 export function AdminHomePage() {
   const { data: departments } = useDepartmentsAdmin();
@@ -33,104 +20,81 @@ export function AdminHomePage() {
   const slaCount      = (slaPolicies as any[] | undefined)?.length ?? 0;
 
   const checklist = [
-    { label: "Create Departments",  done: deptCount > 0,     to: "/admin/departments" },
-    { label: "Set Up Roles",        done: roleCount > 0,     to: "/admin/roles" },
-    { label: "Invite Team Members", done: activeUsers > 0,   to: "/admin/users" },
-    { label: "Configure Workflows", done: workflowCount > 0, to: "/admin/workflows" },
-    { label: "Set SLA Policies",    done: slaCount > 0,      to: "/admin/sla" },
+    { label: "Create departments",  done: deptCount > 0,     to: "/admin/departments" },
+    { label: "Set up roles",        done: roleCount > 0,     to: "/admin/roles" },
+    { label: "Invite team members", done: activeUsers > 0,   to: "/admin/users" },
+    { label: "Configure workflows", done: workflowCount > 0, to: "/admin/workflows" },
+    { label: "Set SLA policies",    done: slaCount > 0,      to: "/admin/sla" },
   ];
   const completedCount = checklist.filter((c) => c.done).length;
-  const isFullySetup   = completedCount === checklist.length;
+  const pct = Math.round((completedCount / checklist.length) * 100);
 
   const quickStats = [
-    { label: "Active Users",  value: activeUsers, to: "/admin/users",       color: "#2563EB", bg: "rgba(37,99,235,0.08)" },
-    { label: "Departments",   value: deptCount,   to: "/admin/departments", color: "#10b981", bg: "rgba(16,185,129,0.08)" },
-    { label: "Roles",         value: roleCount,   to: "/admin/roles",       color: "#8b5cf6", bg: "rgba(139,92,246,0.08)" },
-    { label: "Permissions",   value: permCount,   to: "/admin/roles",       color: "#f59e0b", bg: "rgba(245,158,11,0.08)" },
+    { label: "Active users", value: activeUsers, to: "/admin/users",       icon: Users,    tone: "blue" },
+    { label: "Departments",  value: deptCount,   to: "/admin/departments", icon: Building2, tone: "teal" },
+    { label: "Roles",        value: roleCount,   to: "/admin/roles",       icon: Shield,   tone: "violet" },
+    { label: "Permissions",  value: permCount,   to: "/admin/roles",       icon: KeyRound, tone: "amber" },
   ];
 
   return (
-    <div className="space-y-6 animate-fade-in">
-      {/* Status banner */}
-      <div className="neu-card" style={{ borderLeft: `4px solid ${isFullySetup ? "#10b981" : "#f59e0b"}` }}>
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div
-              className="flex items-center justify-center w-10 h-10 rounded-xl shrink-0 bg-white dark:bg-slate-900 shadow-2xs"
-              style={{ border: `2px solid ${isFullySetup ? "#10b981" : "#f59e0b"}`, color: isFullySetup ? "#10b981" : "#f59e0b" }}
-            >
-              {isFullySetup
-                ? <Rocket className="w-5 h-5" />
-                : <AlertTriangle className="w-5 h-5" />}
-            </div>
-            <div>
-              <p className="font-bold text-sm" style={{ color: "var(--text-primary)" }}>
-                {isFullySetup ? "Organisation Ready for Production" : "Setup Checklist"}
-              </p>
-              <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-                {isFullySetup
-                  ? "All core configurations are in place."
-                  : `${completedCount} of ${checklist.length} steps completed`}
-              </p>
-            </div>
+    <div className="grid gap-5 xl:grid-cols-[20rem_minmax(0,1fr)] items-start animate-fade-in">
+      {/* left: how far the set-up is, and the numbers */}
+      <div className="space-y-4 min-w-0">
+        <section className="neu-card">
+          <div className="card-head">
+            <h2>Set-up</h2>
+            <span className={`chip ${pct === 100 ? "chip-green" : "chip-amber"}`}>{completedCount} of {checklist.length}</span>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="neu-progress-track mb-3"><div className="neu-progress-fill" style={{ width: `${pct}%` }} /></div>
+          <ol className="space-y-1">
             {checklist.map((item) => (
-              <Link
-                key={item.label}
-                to={item.to}
-                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all select-none"
-                style={item.done
-                  ? { background: "#ffffff", border: "2px solid #10b981", color: "#0f172a", boxShadow: "0 2px 8px rgba(16,185,129,0.15)" }
-                  : { background: "var(--neu-bg)", border: "2px solid #cbd5e1", boxShadow: "3px 3px 6px var(--neu-dark), -3px -3px 6px var(--neu-light)", color: "var(--text-muted)" }}
-              >
-                {item.done
-                  ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                  : <Circle className="w-3.5 h-3.5 text-slate-400" />}
-                {item.label}
-              </Link>
+              <li key={item.label}>
+                <Link to={item.to} className="list-row !py-2 text-sm font-semibold" style={{ color: item.done ? "var(--ink-3)" : "var(--ink)" }}>
+                  {item.done ? <CheckCircle2 className="w-5 h-5 shrink-0" style={{ color: "var(--green)" }} /> : <Circle className="w-5 h-5 shrink-0" style={{ color: "var(--amber)" }} />}
+                  <span className={item.done ? "line-through" : ""}>{item.label}</span>
+                </Link>
+              </li>
             ))}
-          </div>
+          </ol>
+        </section>
+
+        <div className="grid grid-cols-2 gap-3">
+          {quickStats.map((s) => {
+            const Icon = s.icon;
+            return (
+              <Link key={s.label} to={s.to} className={`rounded-2xl p-3.5 tone-${s.tone}`} style={{ background: "var(--tone-soft)", border: "1px solid color-mix(in srgb, var(--tone) 28%, var(--surface))" }}>
+                <Icon className="w-4 h-4" style={{ color: "var(--tone)" }} />
+                <p className="mt-2 text-2xl font-extrabold leading-none" style={{ color: "var(--ink)" }}><CountUp value={s.value} /></p>
+                <p className="mt-1 text-xs font-semibold" style={{ color: "var(--ink-2)" }}>{s.label}</p>
+              </Link>
+            );
+          })}
         </div>
       </div>
 
-      {/* Quick stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        {quickStats.map((s) => (
-          <Link key={s.label} to={s.to} className="stat-card group">
-            <p className="text-3xl font-bold" style={{ color: s.color }}>{s.value}</p>
-            <p className="text-xs font-medium mt-1" style={{ color: "var(--text-muted)" }}>{s.label}</p>
-            <ChevronRight className="absolute top-4 right-4 w-4 h-4 opacity-0 group-hover:opacity-100 transition-opacity" style={{ color: s.color }} />
-          </Link>
-        ))}
-      </div>
-
-      {/* Section cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {ADMIN_SECTIONS.map((section) => {
-          const Icon = section.icon;
+      {/* right: every admin area, grouped */}
+      <div className="space-y-4 min-w-0">
+        {ADMIN_GROUPS.map((g) => {
+          const items = ADMIN_SECTIONS.filter((s) => s.group === g.title);
           return (
-            <Link
-              key={section.to}
-              to={section.to}
-              className="neu-card group flex items-start gap-4"
-            >
-              <div
-                className="flex items-center justify-center w-11 h-11 rounded-xl shrink-0 transition-transform group-hover:scale-105 bg-white dark:bg-slate-900 shadow-2xs"
-                style={{ border: `2px solid ${section.color}`, color: section.color }}
-              >
-                <Icon className="w-5 h-5" />
+            <section key={g.title} className="neu-card">
+              <div className="card-head"><h2>{g.title}</h2><span className={`chip chip-${g.tone}`}>{items.length} areas</span></div>
+              <div className="grid gap-1 md:grid-cols-2">
+                {items.map((section) => {
+                  const Icon = section.icon;
+                  return (
+                    <Link key={section.to} to={section.to} className="list-row group items-start">
+                      <span className={`tile tile-${section.tone}`}><Icon className="w-[1.1rem] h-[1.1rem]" /></span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-bold" style={{ color: "var(--ink)" }}>{section.title}</span>
+                        <span className="mt-0.5 block text-xs leading-relaxed" style={{ color: "var(--ink-3)" }}>{section.description}</span>
+                      </span>
+                      <ChevronRight className="w-4 h-4 mt-1 shrink-0 opacity-40 group-hover:opacity-100" style={{ color: "var(--brand)" }} />
+                    </Link>
+                  );
+                })}
               </div>
-              <div className="min-w-0">
-                <p className="text-sm font-bold transition-colors group-hover:text-gradient" style={{ color: "var(--text-primary)" }}>
-                  {section.title}
-                </p>
-                <p className="text-xs mt-0.5 leading-relaxed" style={{ color: "var(--text-muted)" }}>
-                  {section.description}
-                </p>
-              </div>
-              <ChevronRight className="w-4 h-4 ml-auto shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" style={{ color: section.color }} />
-            </Link>
+            </section>
           );
         })}
       </div>

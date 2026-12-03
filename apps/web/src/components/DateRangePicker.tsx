@@ -1,3 +1,4 @@
+import { localYmd } from '../lib/utils/dates';
 import { useState } from 'react';
 import { NeuSelect } from './NeuSelect';
 import { NeuDatePicker } from './NeuDatePicker';
@@ -27,13 +28,13 @@ const PRESET_LABELS: Record<DateRangePreset, string> = {
   this_year_fiscal: 'This year (fiscal)',
 };
 
-// India-standard fiscal year (April-March) — this org's seed data (Diwali/Pongal/Republic Day
-// holidays) is India-based, and there's no org-level fiscal-year-start setting yet to read
+// India-standard fiscal year (April-March) — this org's seed data (Indian public
+// holidays, Bangalore office) is India-based, and there's no org-level fiscal-year-start setting yet to read
 // instead. Revisit if/when Org Settings grows one.
 const FISCAL_YEAR_START_MONTH = 3; // 0-indexed: April
 
 function toIsoDate(d: Date): string {
-  return d.toISOString().slice(0, 10);
+  return localYmd(d);
 }
 
 function startOfWeek(d: Date): Date {

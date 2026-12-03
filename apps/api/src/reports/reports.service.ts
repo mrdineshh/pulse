@@ -18,7 +18,7 @@ import { toCsv, toPdf, toXlsx } from './report-export.util';
  * snapshot, so we read the latest periodDate on or before the range end (docs/05-FEATURES.md §3.6
  * — the aggregate cache retains one row per day per dimension, so "latest in range" is that day's
  * end-of-day state once the day has passed). */
-const FLOW_METRICS = new Set<ReportMetricKey>(['completion_throughput', 'time_tracked_minutes']);
+const FLOW_METRICS = new Set<ReportMetricKey>(['completion_throughput', 'time_tracked_minutes', 'calls_by_person', 'call_minutes_by_person']);
 
 @Injectable()
 export class ReportsService {
@@ -297,7 +297,7 @@ interface LabelMaps {
   user: Map<string, string>;
 }
 
-const USER_KEYED_METRICS = new Set<ReportMetricKey>(['task_counts_by_assignee', 'workload_distribution', 'time_tracked_minutes']);
+const USER_KEYED_METRICS = new Set<ReportMetricKey>(['task_counts_by_assignee', 'workload_distribution', 'time_tracked_minutes', 'calls_by_person', 'call_minutes_by_person']);
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function toTitleCase(str: string): string {
@@ -353,7 +353,8 @@ const FISCAL_YEAR_START_MONTH = 3; // 0-indexed: April
 function resolveDateRange(range: ReportDateRange): { start: Date; end: Date } {
   if ('start' in range) return { start: new Date(range.start), end: new Date(range.end) };
 
-  const now = new Date();
+  // "today", "this month" and the other periods follow the date in India, also in the first hours of a day
+  const now = new Date(Date.now() + 330 * 60_000);
   const y = now.getUTCFullYear();
   const m = now.getUTCMonth();
   const d = now.getUTCDate();

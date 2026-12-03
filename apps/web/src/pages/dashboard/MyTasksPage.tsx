@@ -1,12 +1,21 @@
+import { Navigate } from 'react-router-dom';
+import { useViewOnly } from '../../lib/permissions/useViewOnly';
+import { endOf } from '../../lib/utils/overdue';
+import { WORK_DAY_MINUTES } from '@taskapp/shared-types';
 import { Link } from "react-router-dom";
-import { CheckCircle2, Clock, Play, LogOut, AlertTriangle, TrendingUp, Calendar, Zap, ChevronRight } from "lucide-react";
+import { taskPath, taskState } from '../../lib/utils/taskPath';
+import { CollaboratorInvitesBanner } from "../../components/ui/CollaboratorInvitesBanner";
+import { CheckCircle2, Clock, Play, LogOut, AlertTriangle, TrendingUp, Calendar, Zap, ChevronRight, PlayCircle, PauseCircle, Circle, ListTree } from "lucide-react";
 import { usePersonalDashboard, useClockIn, useClockOut } from "../../features/tasks/hooks";
-import { Badge } from "../../components/Badge";
 import { EmptyState } from "../../components/EmptyState";
 import { WorkSessionTimer } from "../../features/tasks/WorkSessionTimer";
 import { useSessionStore } from "../../lib/auth/session-store";
 import { fmtDate } from "../../lib/utils/dates";
-import { NotificationPermissionBanner } from "../../components/NotificationPermissionBanner";
+import { ContentLoader } from '../../components/ui/ContentLoader';
+import { WeekPlanner } from '../../features/tasks/WeekPlanner';
+import { CountUp } from '../../components/ui/CountUp';
+import { HoldNote } from "../../components/ui/HoldNote";
+import { FirstName } from '../../components/ui/FirstName';
 
 function TaskTimerActionButton({ taskId, isRunning }: { taskId: string; isRunning: boolean }) {
   const clockIn  = useClockIn(taskId);
@@ -18,9 +27,9 @@ function TaskTimerActionButton({ taskId, isRunning }: { taskId: string; isRunnin
       type="button"
       onClick={(e) => { e.preventDefault(); e.stopPropagation(); clockOut.mutate(); }}
       disabled={pending}
-      className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-amber-500 shadow-neu-sm hover:bg-amber-50 dark:hover:bg-amber-950/30 disabled:opacity-50 transition-all"
+      className="btn-neu !min-h-0 !py-1.5 !px-3 !text-xs disabled:opacity-50"
     >
-      <LogOut className="w-3 h-3 text-amber-600" />
+      <LogOut className="w-3 h-3" />
       {clockOut.isPending ? "…" : "Clock Out"}
     </button>
   ) : (
@@ -28,35 +37,31 @@ function TaskTimerActionButton({ taskId, isRunning }: { taskId: string; isRunnin
       type="button"
       onClick={(e) => { e.preventDefault(); e.stopPropagation(); clockIn.mutate(); }}
       disabled={pending}
-      className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-emerald-600 shadow-neu-sm hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-50 transition-all"
+      className="btn-primary !min-h-0 !py-1.5 !px-3 !text-xs disabled:opacity-50"
     >
-      <Play className="w-3 h-3 fill-current text-emerald-600" />
+      <Play className="w-3 h-3 fill-current" />
       {clockIn.isPending ? "…" : "Clock In"}
     </button>
   );
 }
 
-/** My Tasks â€” personal dashboard with neumorphic stat cards and task list. */
+/** My Tasks — personal dashboard with neumorphic stat cards and task list. */
 export function MyTasksPage() {
+  // Home is a person's own work: a Viewer has none, and starts on All Tasks
+  return useViewOnly() ? <Navigate to="/tasks" replace /> : <MyTasksBody />;
+}
+
+function MyTasksBody() {
   const { data, isLoading, isError } = usePersonalDashboard();
   const currentUser = useSessionStore((s) => s.currentUser);
   const myId = currentUser?.id;
 
-  if (isLoading) return (
-    <div className="space-y-4 animate-pulse">
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        {[...Array(4)].map((_, i) => (
-          <div key={i} className="h-24 rounded-2xl skeleton" />
-        ))}
-      </div>
-      <div className="h-64 rounded-2xl skeleton" />
-    </div>
-  );
+  if (isLoading) return <ContentLoader />;
 
   if (isError) return (
     <div
       className="rounded-2xl px-6 py-8 text-center"
-      style={{ background: "rgba(239,68,68,0.06)", border: "1px solid rgba(239,68,68,0.15)" }}
+      style={{ background: "color-mix(in srgb, rgb(239,68,68) 14%, var(--surface))", border: "1px solid rgba(239,68,68,0.15)" }}
     >
       <AlertTriangle className="w-8 h-8 text-red-400 mx-auto mb-3" />
       <p className="font-semibold text-red-600">Failed to load tasks</p>
@@ -67,185 +72,212 @@ export function MyTasksPage() {
   const d = (data ?? {}) as any;
   const openTasks         = Array.isArray(d.open_tasks)         ? d.open_tasks         : [];
   const recentlyCompleted = Array.isArray(d.recently_completed) ? d.recently_completed : [];
-  const activeTask        = openTasks.find((t: any) => Boolean(t.timerStartedAt ?? t.timer_started_at));
+  const toReview = Array.isArray(d.to_review) ? d.to_review : [];
+
 
   const stats = [
-    { label: "Overdue",      value: d.overdue_count       ?? 0, icon: AlertTriangle, color: "#ef4444", bg: "rgba(239,68,68,0.08)",   href: `/tasks?assignee_id=${myId}&overdue=true` },
-    { label: "Over Budget",  value: d.over_budget_count   ?? 0, icon: TrendingUp,    color: "#f59e0b", bg: "rgba(245,158,11,0.08)",  href: `/tasks?assignee_id=${myId}&over_budget=true` },
-    { label: "Due This Week",value: d.due_this_week_count ?? 0, icon: Calendar,      color: "#8b5cf6", bg: "rgba(139,92,246,0.08)",  href: `/tasks?assignee_id=${myId}&due_this_week=true` },
-    { label: "Open Tasks",   value: openTasks.length,           icon: Zap,           color: "#2563EB", bg: "rgba(37,99,235,0.08)",   href: `/tasks?assignee_id=${myId}` },
+    { label: "Overdue",      value: d.overdue_count       ?? 0, icon: AlertTriangle, color: "var(--t-coral)", bg: "color-mix(in srgb, rgb(239,68,68) 17%, var(--surface))",   href: `/tasks?assignee_id=${myId}&overdue=true` },
+    { label: "Due This Week",value: d.due_this_week_count ?? 0, icon: Calendar,      color: "var(--t-violet)", bg: "color-mix(in srgb, rgb(139,92,246) 17%, var(--surface))",  href: `/tasks?assignee_id=${myId}&due_this_week=true` },
+    { label: "Open Tasks",   value: openTasks.length,           icon: Zap,           color: "var(--t-blue)", bg: "color-mix(in srgb, rgb(37,99,235) 17%, var(--surface))",   href: `/tasks?assignee_id=${myId}` },
   ];
 
   // Expose user ID for push registration from banner
   if (currentUser?.id) (window as any).__pulseUserId = currentUser.id;
 
+  const firstName = currentUser?.full_name?.split(" ")[0] ?? "there";
+  const hour = new Date().getHours();
+  const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  // counted by the server in pieces of work (subtasks included) against what was finished this month
+  const doneCount = d.progress?.done_pieces ?? recentlyCompleted.length;
+  const progressPct = d.progress?.percent ?? (openTasks.length + doneCount > 0 ? Math.round((doneCount / (openTasks.length + doneCount)) * 100) : 0);
+  const inProgressCount = (openTasks as any[]).filter((t) => t.status?.category === "in_progress" && !t.status?.requires_hold_reason).length;
+  const today = new Date();
+  const tileTone = ["tile-coral", "tile-violet", "tile-blue"];
+
   return (
     <div className="space-y-5 animate-fade-in">
-      {/* Notification opt-in banner â€” only shown once if permission is 'default' */}
-      <NotificationPermissionBanner />
-
-      {/* Page header */}
-      <div>
-        <h1 className="text-2xl">My Tasks</h1>
-        <p className="text-sm mt-0.5" style={{ color: "var(--text-muted)" }}>
-          Welcome back, {currentUser?.full_name?.split(" ")[0] ?? "there"}
-        </p>
+      {/* Greeting */}
+      <div className="page-head !mb-0">
+        <div>
+          <p className="text-sm font-semibold" style={{ color: "var(--ink-3)" }}>{today.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</p>
+          <h1>{hello}, <span style={{ color: "var(--brand)" }}>{firstName}</span></h1>
+        </div>
       </div>
 
-      {/* Active work session */}
-      {activeTask && (
-        <div
-          className="rounded-2xl p-5 animate-pop-in"
-          style={{
-            background: "var(--neu-bg)",
-            boxShadow: "8px 8px 16px var(--neu-dark), -8px -8px 16px var(--neu-light)",
-            borderLeft: "4px solid #10b981",
-          }}
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2">
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-                </span>
-                <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-600">Active Work Session</span>
-              </div>
-              <Link to={`/tasks/${activeTask.id}`} className="text-base font-bold hover:text-gradient transition-colors" style={{ color: "var(--text-primary)" }}>
-                {activeTask.title}
+      <CollaboratorInvitesBanner />
+
+      {/* A clock that is stopped by itself (6:30 PM or its planned time) asks the person to clock in again. */}
+      {(() => {
+        const paused = (openTasks as any[]).filter((t) =>
+          t.status?.category === "in_progress" && !t.status?.requires_hold_reason && !t.status?.is_review_status &&
+          (t.estimate_unit ?? t.estimateUnit) === 'hours' && !(t.timerStartedAt ?? t.timer_started_at));
+        const now = new Date();
+        const minutes = now.getHours() * 60 + now.getMinutes();
+        const weekend = now.getDay() === 0 || now.getDay() === 6;
+        if (paused.length === 0 || weekend || minutes < 9 * 60 + 30 || minutes >= 18 * 60 + 30) return null;
+        return (
+          <div className="neu-card !py-3 flex flex-wrap items-center gap-3">
+            <span className="tile tile-amber"><Clock className="w-5 h-5" /></span>
+            <p className="text-sm flex-1 min-w-[12rem]" style={{ color: "var(--ink)" }}>
+              <strong>Your work clock is not running.</strong> It stopped by itself (at 6:30 PM or when its planned time was reached). Clock in again to carry on with {paused.length === 1 ? <>“{paused[0].title}”</> : `your ${paused.length} tasks in progress`}.
+            </p>
+            {paused.length === 1 && <TaskTimerActionButton taskId={paused[0].id} isRunning={false} />}
+          </div>
+        );
+      })()}
+
+      {/* Progress hero + this week */}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] items-stretch">
+        {/* The card keeps the size it always had (the week planner beside it decides the height); its contents scale to that size */}
+        <section className="hero-card min-h-[19rem] lg:min-h-0 [container-type:size] overflow-hidden">
+          <div className="relative z-10 flex h-full flex-col justify-between gap-[3cqh]">
+            <div className="flex items-start justify-between gap-3">
+              <p className="font-extrabold opacity-95" style={{ fontSize: "clamp(1.05rem, 7.5cqh, 1.9rem)" }}>Your progress</p>
+              <Link to="/tasks" state={{ myTasks: true }} className="inline-flex items-center gap-1.5 rounded-xl font-bold shrink-0" style={{ background: "rgba(255,255,255,0.2)", color: "#fff", fontSize: "clamp(0.85rem, 5cqh, 1.2rem)", padding: "1.6cqh 2.6cqh" }}>
+                All my tasks <ChevronRight className="w-4 h-4" />
               </Link>
-              <div className="flex items-center gap-2">
-                {activeTask.status && <Badge label={activeTask.status.label} color={activeTask.status.color} />}
-                {activeTask.department?.name && (
-                  <span className="text-xs" style={{ color: "var(--text-muted)" }}>{activeTask.department.name}</span>
-                )}
+            </div>
+            <div className="flex items-end gap-[2.5cqh]">
+              <p className="font-extrabold leading-none tabular-nums" style={{ fontSize: "clamp(2.6rem, 21cqh, 6rem)" }}><CountUp value={openTasks.length} /></p>
+              <p className="font-bold opacity-95 pb-[1cqh]" style={{ fontSize: "clamp(1.05rem, 8cqh, 2rem)" }}>open {openTasks.length === 1 ? "task" : "tasks"}</p>
+            </div>
+            <div className="grid grid-cols-2 gap-[2cqh]">
+              <div className="rounded-2xl" style={{ background: "rgba(255,255,255,0.16)", padding: "2cqh 1.1rem" }}>
+                <p className="font-extrabold leading-none tabular-nums" style={{ fontSize: "clamp(1.5rem, 11cqh, 3rem)" }}><CountUp value={inProgressCount} /></p>
+                <p className="font-semibold opacity-90" style={{ marginTop: "1cqh", fontSize: "clamp(0.8rem, 5cqh, 1.15rem)" }}>in progress</p>
+              </div>
+              <div className="rounded-2xl" style={{ background: "rgba(255,255,255,0.16)", padding: "2cqh 1.1rem" }}>
+                <p className="font-extrabold leading-none tabular-nums" style={{ fontSize: "clamp(1.5rem, 11cqh, 3rem)" }}><CountUp value={doneCount} /></p>
+                <p className="font-semibold opacity-90" style={{ marginTop: "1cqh", fontSize: "clamp(0.8rem, 5cqh, 1.15rem)" }}>finished this month</p>
               </div>
             </div>
-            <div className="flex flex-col gap-2 sm:w-72">
-              <WorkSessionTimer
-                timerStartedAt={activeTask.timerStartedAt ?? activeTask.timer_started_at ?? null}
-                totalLoggedMinutes={activeTask.totalLoggedMinutes ?? activeTask.total_logged_minutes ?? 0}
-                size="full"
-              />
-              <div className="flex justify-end">
-                <TaskTimerActionButton taskId={activeTask.id} isRunning={true} />
+            <div>
+              <div className="flex items-center justify-between font-extrabold" style={{ fontSize: "clamp(0.9rem, 5.5cqh, 1.3rem)", marginBottom: "1.2cqh" }}><span>Finished</span><span className="tabular-nums">{progressPct}%</span></div>
+              <div className="rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,0.25)", height: "max(0.6rem, 3cqh)" }}>
+                <div className="h-full rounded-full" style={{ width: `${progressPct}%`, background: "#ffffff" }} />
               </div>
             </div>
           </div>
-        </div>
-      )}
+        </section>
 
-      {/* Stat cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        {stats.map((s) => {
+        <WeekPlanner tasks={openTasks} finished={recentlyCompleted} />
+      </div>
+
+      {/* Numbers */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {stats.map((s, i) => {
           const Icon = s.icon;
           return (
-            <Link key={s.label} to={s.href} className="stat-card group">
-              <div className="flex items-start justify-between">
-                <div
-                  className="flex items-center justify-center w-10 h-10 rounded-xl mb-3 bg-white dark:bg-slate-900 border-2 shadow-neu-sm"
-                  style={{ borderColor: s.color, color: s.color }}
-                >
-                  <Icon className="w-5 h-5" />
-                </div>
-                <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 transition-opacity" style={{ color: s.color }} />
+            <Link key={s.label} to={s.href} className={`group flex items-center gap-3.5 rounded-[18px] p-4 hover:-translate-y-0.5 transition-transform ${tileTone[i].replace("tile-", "tone-")}`} style={{ background: "var(--tone-soft)", border: "1px solid color-mix(in srgb, var(--tone) 28%, var(--surface))" }}>
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full" style={{ background: "var(--surface)", color: "var(--tone)", border: "1px solid color-mix(in srgb, var(--tone) 30%, var(--surface))" }}><Icon className="w-5 h-5" /></span>
+              <div className="min-w-0">
+                <p className="text-2xl font-extrabold leading-none" style={{ color: "var(--ink)" }}><CountUp value={s.value} /></p>
+                <p className="mt-1 text-xs font-semibold" style={{ color: "var(--ink-3)" }}>{s.label}</p>
               </div>
-              <p className="text-3xl font-bold" style={{ color: s.color }}>{s.value}</p>
-              <p className="text-xs font-500 mt-0.5" style={{ color: "var(--text-muted)", fontWeight: 500 }}>{s.label}</p>
+              <ChevronRight className="ml-auto w-4 h-4 opacity-0 group-hover:opacity-100 transition-opacity" style={{ color: "var(--ink-3)" }} />
             </Link>
           );
         })}
       </div>
 
-      {/* Open tasks */}
-      <div className="neu-card !p-0 overflow-hidden rounded-2xl shadow-sm">
-        <div className="flex items-center justify-between px-5 py-4" style={{ borderBottom: "1px solid rgba(0,0,0,0.05)" }}>
-          <h2 className="text-base" style={{ fontFamily: "Poppins, sans-serif", fontWeight: 700 }}>Open Tasks</h2>
-          <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-2 border-blue-600 shadow-xs">
-            {openTasks.length}
-          </span>
-        </div>
-        <ul className="divide-y" style={{ "--tw-divide-opacity": 1 } as any}>
+      <div className={`grid gap-4 items-start ${toReview.length > 0 ? 'xl:grid-cols-[minmax(0,1fr)_22rem]' : ''}`}>
+        {/* Open work */}
+        <section className="neu-card min-w-0">
+          <div className="card-head">
+            <h2>Open tasks <span className="chip chip-blue ml-1.5 align-middle">{openTasks.length}</span></h2>
+            <Link to="/tasks" state={{ myTasks: true }} className="text-xs font-bold hover:underline" style={{ color: "var(--brand)" }}>See all</Link>
+          </div>
           {openTasks.map((t: any) => {
             const hasTimer   = Boolean(t.timerStartedAt ?? t.timer_started_at);
             const loggedMins = t.totalLoggedMinutes ?? t.total_logged_minutes ?? 0;
-            const dueDate    = t.dueDate ?? t.due_date;
-            const isInProgress = t.status?.category === "in_progress";
+            const dueDate    = endOf(t);
+            const onHoldNow  = t.status?.category === "in_progress" && !!t.status?.requires_hold_reason;
+            const isInProgress = t.status?.category === "in_progress" && !onHoldNow && !t.status?.is_review_status;
+            const holdWhy    = [t.on_hold_reason?.label, t.on_hold_waiting_on].filter(Boolean).join(" · ");
+            const isDayBased   = !((t.estimate_unit ?? t.estimateUnit) === 'hours' && Number(t.estimate_value ?? t.estimateValue ?? 0) > 0);
+            const StatusIcon = onHoldNow ? PauseCircle : isInProgress || (t.running_subtask_count ?? 0) > 0 ? PlayCircle : Circle;
+            const tone = onHoldNow ? "tile-amber" : isInProgress ? "tile-blue" : t.status?.is_review_status ? "tile-violet" : "tile-teal";
             return (
-              <li
-                key={t.id}
-                className="flex items-center justify-between px-5 py-3.5 transition-all hover:bg-[rgba(37,99,235,0.03)]"
-                style={{ borderColor: "rgba(0,0,0,0.05)" }}
-              >
-                <div className="min-w-0 flex-1 pr-3">
-                  <Link
-                    to={`/tasks/${t.id}`}
-                    className="text-sm font-semibold hover:text-gradient transition-colors break-words leading-snug block"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    {t.title}
-                  </Link>
-                  {dueDate && (
-                    <span className="text-[11px] flex items-center gap-1 mt-0.5" style={{ color: "var(--text-faint)" }}>
-                      <Clock className="w-3 h-3" /> Due {fmtDate(dueDate)}
-                    </span>
-                  )}
+              <div key={t.id} className="list-row flex-wrap">
+                <span className={`tile tile-solid ${tone}`}><StatusIcon className="w-5 h-5" /></span>
+                <div className="min-w-0 flex-1 basis-56">
+                  <Link to={taskPath(t)} state={taskState(t)} className="font-bold hover:underline break-words leading-snug block w-fit max-w-full" style={{ color: "var(--ink)" }}>{t.title}</Link>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs" style={{ color: "var(--ink-3)" }}>
+                    {t.status && <span className={`chip ${tone.replace('tile-', 'chip-')}`}>{t.status.label}</span>}
+                    {(t.subtask_count ?? 0) > 0 && (
+                      <Link to={taskPath(t) + '#subtasks'} state={taskState(t)} className="chip chip-violet hover:underline"><ListTree className="w-3 h-3" /> {t.subtask_done_count}/{t.subtask_count} subtasks</Link>
+                    )}
+                    {dueDate && <span className="inline-flex items-center gap-1 font-semibold"><Calendar className="w-3 h-3" /> {(t.start_date ?? t.startDate) && String(t.start_date ?? t.startDate).slice(0, 10) !== String(dueDate).slice(0, 10) ? `${fmtDate(t.start_date ?? t.startDate)} to ` : ''}{fmtDate(dueDate)}</span>}
+                  </div>
+                  {onHoldNow && holdWhy && <HoldNote text={holdWhy} />}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  {isInProgress && <TaskTimerActionButton taskId={t.id} isRunning={hasTimer} />}
-                  {(hasTimer || loggedMins > 0) && (
-                    <WorkSessionTimer
-                      timerStartedAt={t.timerStartedAt ?? t.timer_started_at ?? null}
-                      totalLoggedMinutes={loggedMins}
-                      size="chip"
-                    />
-                  )}
-                  {t.status && <Badge label={t.status.label} color={t.status.color} />}
+                  {isInProgress && !isDayBased && <TaskTimerActionButton taskId={t.id} isRunning={hasTimer} />}
+                  {isDayBased ? (
+                    <WorkSessionTimer timerStartedAt={null} totalLoggedMinutes={0} size="chip" estimateUnit="days" estimateMinutes={t.estimate_value ? t.estimate_value * WORK_DAY_MINUTES : null} dueDate={t.effective_due_date ?? t.due_date ?? t.dueDate ?? null} startDate={t.start_date ?? t.startDate ?? null} halfDay={!!t.day_portion} overdueWaived={!!(t.overdue_waived ?? t.overdueWaived)} overdue={typeof t.is_overdue === 'boolean' ? t.is_overdue : null} />
+                  ) : (hasTimer || loggedMins > 0) ? (
+                    <WorkSessionTimer timerStartedAt={t.timerStartedAt ?? t.timer_started_at ?? null} totalLoggedMinutes={loggedMins} size="chip" />
+                  ) : null}
+                  <ChevronRight className="w-4 h-4" style={{ color: "var(--ink-3)" }} />
                 </div>
-              </li>
+              </div>
             );
           })}
           {openTasks.length === 0 && data !== undefined && (
-            <li>
-              <EmptyState
-                icon={<CheckCircle2 className="w-8 h-8 text-emerald-500" />}
-                title="All caught up!"
-                subtitle="No open tasks right now. Head to All Tasks to find new work."
-                linkAction={{ label: "Browse all tasks", href: "/tasks" }}
-              />
-            </li>
+            <div className="flex flex-wrap items-center gap-3 rounded-2xl px-3.5 py-3" style={{ background: "var(--surface-2)" }}>
+              <span className="tile tile-green !w-9 !h-9 !rounded-xl"><CheckCircle2 className="w-[1.1rem] h-[1.1rem]" /></span>
+              <span className="flex-1 min-w-[10rem]">
+                <span className="block text-sm font-bold" style={{ color: "var(--ink)" }}>All caught up!</span>
+                <span className="block text-xs" style={{ color: "var(--ink-3)" }}>No open tasks right now.</span>
+              </span>
+              <Link to="/tasks" className="btn-neu !min-h-[2rem] !text-xs">Browse all tasks</Link>
+            </div>
           )}
-        </ul>
+        </section>
+
+        {toReview.length > 0 && <aside className="space-y-4 min-w-0">
+          {toReview.length > 0 && (
+            <section className="neu-card">
+              <div className="card-head"><h2>Waiting for your review</h2><span className="chip chip-violet">{toReview.length}</span></div>
+              <ul className="space-y-1">
+                {toReview.map((t: any) => (
+                  <li key={t.id} className="list-row !px-1.5">
+                    <span className="tile tile-violet !w-8 !h-8"><Clock className="w-4 h-4" /></span>
+                    <div className="min-w-0 flex-1">
+                      <Link to={taskPath(t)} state={taskState(t)} className="text-sm font-bold break-words leading-snug block w-fit max-w-full hover:underline" style={{ color: "var(--ink)" }}>{t.title}</Link>
+                      <span className="text-[11px]" style={{ color: "var(--ink-3)" }}>Finished by <FirstName name={t.assignee?.full_name} fallback="the assignee" /></span>
+                    </div>
+                    <Link to={taskPath(t)} state={taskState(t)} className="btn-neu !min-h-0 !py-1.5 !px-3 !text-xs shrink-0">Review</Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+        </aside>}
       </div>
 
-      {/* Recently completed */}
-      <div className="neu-card !p-0 overflow-hidden rounded-2xl shadow-sm">
-        <div className="flex items-center justify-between px-5 py-4" style={{ borderBottom: "1px solid rgba(0,0,0,0.05)" }}>
-          <h2 className="text-base" style={{ fontFamily: "Poppins, sans-serif", fontWeight: 700 }}>Recently Completed</h2>
-          <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-        </div>
-        <ul className="divide-y" style={{ "--tw-divide-opacity": 1 } as any}>
-          {recentlyCompleted.map((t: any) => (
-            <li
-              key={t.id}
-              className="px-5 py-3 transition-all hover:bg-[rgba(16,185,129,0.03)]"
-              style={{ borderColor: "rgba(0,0,0,0.05)" }}
-            >
-              <Link
-                to={`/tasks/${t.id}`}
-                className="text-sm font-medium hover:underline flex items-center gap-2"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                <span className="break-words leading-snug">{t.title}</span>
-              </Link>
-            </li>
-          ))}
-          {recentlyCompleted.length === 0 && (
-            <li className="px-5 py-6 text-center text-sm" style={{ color: "var(--text-faint)" }}>None yet.</li>
-          )}
-        </ul>
-      </div>
+          <section className="neu-card">
+            <div className="card-head"><h2>Recently finished</h2><span className="chip chip-green">{doneCount}</span></div>
+            <ul className="grid gap-x-6 gap-y-0.5 sm:grid-cols-2 xl:grid-cols-3">
+              {recentlyCompleted.map((t: any) => {
+                const kind: 'task' | 'subtask' | 'call' = t.kind === 'call' ? 'call' : t.kind === 'subtask' ? 'subtask' : 'task';
+                                return (
+                  <li key={`${kind}-${t.id}`}>
+                    <div className="list-row !px-1.5 text-sm">
+                      <span className="tile tile-green !w-8 !h-8"><CheckCircle2 className="w-4 h-4" /></span>
+                      <span className="min-w-0 flex-1">
+                        <Link to={kind === 'call' ? `/calls?call=${t.id}` : taskPath(t)} className="block w-fit max-w-full font-semibold break-words leading-snug hover:underline" style={{ color: "var(--ink)" }}>{kind === 'subtask' && t.parent_title ? t.parent_title : t.title}</Link>
+                        {kind === 'subtask' && t.parent_title && <span className="block text-[11px] break-words" style={{ color: "var(--ink-3)" }}>↳ {t.title}</span>}
+                      </span>
+                      <span className={`chip ${kind === 'call' ? 'chip-teal' : 'chip-blue'}`}>{kind === 'call' ? 'Call' : kind === 'subtask' ? 'Subtask' : 'Task'}</span>
+                    </div>
+                  </li>
+                );
+              })}
+              {recentlyCompleted.length === 0 && <li className="text-sm px-1.5 sm:col-span-2 xl:col-span-3" style={{ color: "var(--ink-3)" }}>Nothing yet.</li>}
+            </ul>
+          </section>
     </div>
   );
 }

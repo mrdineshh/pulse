@@ -1,8 +1,10 @@
-import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, IsUUID, Matches, Min } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, IsUUID, Matches, MaxLength, Min, MinLength } from 'class-validator';
 import { WorkflowStatusCategory } from '@prisma/client';
 
 export class CreateWorkflowDto {
   @IsString()
+  @MinLength(1)
+  @MaxLength(100)
   name!: string;
 
   @IsOptional()
@@ -50,6 +52,18 @@ export class CreateWorkflowStatusDto {
   @IsOptional()
   @IsString()
   color?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  requires_hold_reason?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  requires_estimate_before_entry?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  is_review_status?: boolean;
 }
 
 export class UpdateWorkflowStatusDto {
@@ -69,6 +83,28 @@ export class UpdateWorkflowStatusDto {
   @IsOptional()
   @IsString()
   color?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  requires_hold_reason?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  requires_estimate_before_entry?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  is_review_status?: boolean;
+}
+
+export class UpdateWorkflowTransitionDto {
+  @IsOptional()
+  @IsString()
+  required_permission?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  requires_approval?: boolean;
 }
 
 export class CreateWorkflowTransitionDto {

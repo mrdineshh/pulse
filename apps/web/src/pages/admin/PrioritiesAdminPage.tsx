@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { ContentLoader } from '../../components/ui/ContentLoader';
+import { SortTh, useTableSort, SortChips } from '../../components/SortableTable';
 import {
   useCreatePriority,
   useDeletePriority,
@@ -12,13 +14,18 @@ import {
 } from '../../features/admin/hooks';
 import { Badge } from '../../components/Badge';
 import { NeuSelect } from '../../components/NeuSelect';
-import { Target, Tags, Plus, ArrowUpDown } from 'lucide-react';
+import { Target, Tags, Plus } from 'lucide-react';
 
 const FIELD_TYPES = ['text', 'number', 'date', 'boolean', 'select', 'multi_select', 'user_reference'] as const;
 
 export function PrioritiesAdminPage() {
   // ── Priorities State & Mutations ──
   const { data: priorities } = usePrioritiesAdmin();
+  const { sorted: sortedPriorities, sort: prioritySort } = useTableSort<any>(priorities, {
+    label: (p) => p.label,
+    key: (p) => p.key,
+    default: (p) => p.is_default,
+  });
   const createPriority = useCreatePriority();
   const updatePriority = useUpdatePriority();
   const deletePriority = useDeletePriority();
@@ -62,6 +69,13 @@ export function PrioritiesAdminPage() {
   const { data: departments } = useDepartmentsAdmin();
   const [departmentId, setDepartmentId] = useState('');
   const { data: fields } = useCustomFieldsAdmin(departmentId || 'org');
+  const { sorted: sortedFields, sort: fieldSort } = useTableSort<any>(fields, {
+    order: (f) => f.display_order,
+    key: (f) => f.key,
+    label: (f) => f.label,
+    type: (f) => f.field_type,
+    required: (f) => f.is_required,
+  });
   const createField = useCreateCustomField();
   const updateField = useUpdateCustomField();
   const deleteField = useDeleteCustomField();
@@ -136,23 +150,23 @@ export function PrioritiesAdminPage() {
     <div className="space-y-8 animate-fade-in">
       {/* ── 1. Priorities Box ── */}
       <div className="neu-card p-5 sm:p-6 rounded-2xl shadow-sm space-y-4">
-        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-center justify-between pb-2 border-b border-[color:var(--line)]">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-white dark:bg-slate-900 border-2 border-red-600 text-red-600 shadow-2xs">
+            <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-[var(--surface)] border-2 border-red-600 text-red-600 ">
               <Target className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">Task Priorities</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Configure priority levels, badge colors, and default selection</p>
+              <h2 className="text-base font-bold text-[color:var(--ink)]">Task Priorities</h2>
+              <p className="text-xs text-[color:var(--ink-3)]">Configure priority levels, badge colors, and default selection</p>
             </div>
           </div>
-          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[var(--surface-3)] text-[color:var(--ink-2)]">
             {priorities?.length ?? 0} Priorities
           </span>
         </div>
 
         {/* Add priority inline form */}
-        <form onSubmit={handleCreatePriority} className="flex flex-wrap items-center gap-2.5 p-3 rounded-xl bg-slate-50/70 dark:bg-slate-900/50">
+        <form onSubmit={handleCreatePriority} className="flex flex-wrap items-center gap-2.5 p-3 rounded-xl bg-slate-50/70">
           <input
             value={priorityKey}
             onChange={(e) => setPriorityKey(e.target.value)}
@@ -170,7 +184,7 @@ export function PrioritiesAdminPage() {
               type="color"
               value={priorityColor}
               onChange={(e) => setPriorityColor(e.target.value)}
-              className="h-8 w-10 rounded-lg cursor-pointer border border-slate-200 dark:border-slate-700 bg-transparent p-0.5"
+              className="h-8 w-10 rounded-lg cursor-pointer border border-[color:var(--line)] bg-transparent p-0.5"
             />
           </div>
           <button type="submit" disabled={createPriority.isPending || !priorityKey.trim() || !priorityLabel.trim()} className="btn-primary !py-1.5 !px-3.5 !text-xs flex items-center gap-1">
@@ -180,29 +194,30 @@ export function PrioritiesAdminPage() {
         </form>
 
         {/* Priorities table */}
-        <div className="overflow-hidden rounded-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
-          <table className="w-full text-sm">
-            <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+        <div className="overflow-x-auto">
+          <SortChips sort={prioritySort} className="sticky left-0 px-4 py-2" />
+          <table className="neu-table">
+            <thead>
               <tr>
-                <th className="px-4 py-2.5">Preview</th>
-                <th className="px-4 py-2.5">Key</th>
-                <th className="px-4 py-2.5">Default</th>
-                <th className="px-4 py-2.5 text-right">Actions</th>
+                <SortTh label="Preview" sortKey="label" sort={prioritySort} className="px-4" />
+                <SortTh label="Key" sortKey="key" sort={prioritySort} className="px-4" />
+                <SortTh label="Default" sortKey="default" sort={prioritySort} className="px-4" />
+                <th className="px-4 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 bg-white/40 dark:bg-slate-900/20">
-              {priorities?.map((p) => {
+            <tbody>
+              {sortedPriorities.map((p) => {
                 const isEditing = editingPriorityId === p.id;
                 return (
                   <tr key={p.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
-                    <td className="px-4 py-2.5">
+                    <td className="px-4">
                       {isEditing ? (
                         <div className="flex items-center gap-2">
                           <input
                             type="color"
                             value={editPriorityColor}
                             onChange={(e) => setEditPriorityColor(e.target.value)}
-                            className="h-7 w-9 rounded cursor-pointer border border-slate-300 dark:border-slate-700 bg-transparent p-0.5"
+                            className="h-7 w-9 rounded cursor-pointer border border-[color:var(--line)] bg-transparent p-0.5"
                           />
                           <input
                             value={editPriorityLabel}
@@ -214,20 +229,21 @@ export function PrioritiesAdminPage() {
                         <Badge label={p.label} color={p.color} />
                       )}
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-xs text-slate-500 dark:text-slate-400">{p.key}</td>
-                    <td className="px-4 py-2.5">
+                    <td className="px-4 text-xs font-semibold text-[color:var(--ink-3)]">{p.key}</td>
+                    <td className="px-4">
                       <button
                         onClick={() => updatePriority.mutate({ id: p.id, data: { is_default: !p.is_default } })}
-                        className={`text-xs font-medium px-2 py-0.5 rounded-md transition-colors ${
+                        className={`text-xs font-medium px-2 py-0.5 rounded-xl transition-colors border-2 ${
                           p.is_default
-                            ? 'bg-white dark:bg-slate-900 border-2 border-blue-600 text-slate-900 dark:text-slate-100 font-bold shadow-2xs'
-                            : 'text-slate-400 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            ? 'border-blue-600 font-bold '
+                            : 'border-transparent text-[color:var(--ink-3)] hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800'
                         }`}
+                        style={p.is_default ? { background: 'color-mix(in srgb, rgb(37,99,235) 26%, var(--surface))', color: 'var(--text-primary)' } : undefined}
                       >
                         {p.is_default ? 'Default' : 'Set default'}
                       </button>
                     </td>
-                    <td className="px-4 py-2.5 text-right">
+                    <td className="px-4 text-right">
                       {isEditing ? (
                         <div className="flex justify-end gap-2">
                           <button
@@ -237,16 +253,16 @@ export function PrioritiesAdminPage() {
                           >
                             Save
                           </button>
-                          <button onClick={() => setEditingPriorityId(undefined)} className="text-xs text-slate-400 hover:underline">
+                          <button onClick={() => setEditingPriorityId(undefined)} className="text-xs text-[color:var(--ink-3)] hover:underline">
                             Cancel
                           </button>
                         </div>
                       ) : (
                         <div className="flex justify-end gap-2.5">
-                          <button onClick={() => startEditPriority(p)} className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline">
+                          <button onClick={() => startEditPriority(p)} className="btn-neu !py-1 !px-3 !text-xs">
                             Edit
                           </button>
-                          <button onClick={() => deletePriority.mutate(p.id)} className="text-xs font-medium text-red-600 dark:text-red-400 hover:underline">
+                          <button onClick={() => deletePriority.mutate(p.id)} className="btn-neu !py-1 !px-3 !text-xs !text-red-600">
                             Remove
                           </button>
                         </div>
@@ -255,9 +271,14 @@ export function PrioritiesAdminPage() {
                   </tr>
                 );
               })}
-              {(!priorities || priorities.length === 0) && (
+              {!priorities && (
                 <tr>
-                  <td colSpan={4} className="px-4 py-6 text-center text-slate-400 dark:text-slate-500">
+                  <td colSpan={4}><ContentLoader compact /></td>
+                </tr>
+              )}
+              {priorities && priorities.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="px-4 text-center text-[color:var(--ink-3)]">
                     No priorities configured.
                   </td>
                 </tr>
@@ -269,14 +290,14 @@ export function PrioritiesAdminPage() {
 
       {/* ── 2. Custom Fields Box ── */}
       <div className="neu-card p-5 sm:p-6 rounded-2xl shadow-sm space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-[color:var(--line)]">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-white dark:bg-slate-900 border-2 border-blue-600 text-blue-600 shadow-2xs">
+            <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-[var(--surface)] border-2 border-blue-600 text-blue-600 ">
               <Tags className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">Custom Fields</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Add department-specific or organization-wide metadata fields</p>
+              <h2 className="text-base font-bold text-[color:var(--ink)]">Custom Fields</h2>
+              <p className="text-xs text-[color:var(--ink-3)]">Add department-specific or organization-wide metadata fields</p>
             </div>
           </div>
 
@@ -291,14 +312,14 @@ export function PrioritiesAdminPage() {
               compact
               style={{ minWidth: '180px' }}
             />
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[var(--surface-3)] text-[color:var(--ink-2)]">
               {fields?.length ?? 0} Fields
             </span>
           </div>
         </div>
 
         {/* Add field inline form */}
-        <form onSubmit={handleCreateField} className="flex flex-wrap items-center gap-2.5 p-3 rounded-xl bg-slate-50/70 dark:bg-slate-900/50">
+        <form onSubmit={handleCreateField} className="flex flex-wrap items-center gap-2.5 p-3 rounded-xl bg-slate-50/70">
           <input
             value={fieldKey}
             onChange={(e) => setFieldKey(e.target.value)}
@@ -326,7 +347,7 @@ export function PrioritiesAdminPage() {
               className="w-48 neu-input py-1.5 text-xs"
             />
           )}
-          <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
+          <label className="flex items-center gap-1.5 text-xs text-[color:var(--ink-2)] cursor-pointer select-none">
             <input
               type="checkbox"
               checked={required}
@@ -342,24 +363,27 @@ export function PrioritiesAdminPage() {
         </form>
 
         {/* Custom fields table */}
-        <div className="overflow-hidden rounded-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
-          <table className="w-full text-sm">
-            <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+        <div className="overflow-x-auto">
+          <SortChips sort={fieldSort} className="sticky left-0 px-4 py-2" />
+          <table className="neu-table">
+            <thead>
               <tr>
-                <th className="px-3 py-2.5 w-16 text-center">Order</th>
-                <th className="px-4 py-2.5">Key</th>
-                <th className="px-4 py-2.5">Label</th>
-                <th className="px-4 py-2.5">Type</th>
-                <th className="px-4 py-2.5">Required</th>
-                <th className="px-4 py-2.5 text-right">Actions</th>
+                <SortTh label="Order" sortKey="order" sort={fieldSort} align="center" className="px-3 w-20 text-center" />
+                <SortTh label="Key" sortKey="key" sort={fieldSort} className="px-4" />
+                <SortTh label="Label" sortKey="label" sort={fieldSort} className="px-4" />
+                <SortTh label="Type" sortKey="type" sort={fieldSort} className="px-4" />
+                <SortTh label="Required" sortKey="required" sort={fieldSort} className="px-4" />
+                <th className="px-4 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 bg-white/40 dark:bg-slate-900/20">
-              {fields?.map((f, idx) => {
+            <tbody>
+              {sortedFields.map((f) => {
+                // Reordering always works on the saved order, whatever column the table is sorted by.
+                const idx = (fields ?? []).findIndex((x: any) => x.id === f.id);
                 const isEditing = editingFieldId === f.id;
                 return (
                   <tr key={f.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
-                    <td className="px-3 py-2.5 text-center text-xs text-slate-400">
+                    <td className="px-3 text-center text-xs text-[color:var(--ink-3)]">
                       <div className="flex items-center justify-center gap-1">
                         <button
                           type="button"
@@ -373,7 +397,7 @@ export function PrioritiesAdminPage() {
                         <button
                           type="button"
                           onClick={() => handleMoveField(idx, 'down')}
-                          disabled={idx === fields.length - 1 || updateField.isPending}
+                          disabled={idx === (fields ?? []).length - 1 || updateField.isPending}
                           className="rounded p-1 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-25"
                           title="Move down"
                         >
@@ -381,8 +405,8 @@ export function PrioritiesAdminPage() {
                         </button>
                       </div>
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-400">{f.key}</td>
-                    <td className="px-4 py-2.5">
+                    <td className="px-4 text-xs font-semibold text-[color:var(--ink-2)]">{f.key}</td>
+                    <td className="px-4">
                       {isEditing ? (
                         <div className="space-y-1">
                           <input
@@ -400,15 +424,15 @@ export function PrioritiesAdminPage() {
                           )}
                         </div>
                       ) : (
-                        <span className="font-medium text-slate-900 dark:text-slate-100">{f.label}</span>
+                        <span className="font-medium text-[color:var(--ink)]">{f.label}</span>
                       )}
                     </td>
-                    <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">
-                      <span className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-mono">
+                    <td className="px-4 text-[color:var(--ink-3)]">
+                      <span className="chip">
                         {f.field_type}
                       </span>
                     </td>
-                    <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">
+                    <td className="px-4 text-[color:var(--ink-3)]">
                       {isEditing ? (
                         <label className="flex items-center gap-1 text-xs">
                           <input type="checkbox" checked={editFieldRequired} onChange={(e) => setEditFieldRequired(e.target.checked)} />
@@ -417,10 +441,10 @@ export function PrioritiesAdminPage() {
                       ) : f.is_required ? (
                         <span className="text-amber-600 dark:text-amber-400 font-semibold text-xs">Yes</span>
                       ) : (
-                        <span className="text-xs text-slate-400">No</span>
+                        <span className="text-xs text-[color:var(--ink-3)]">No</span>
                       )}
                     </td>
-                    <td className="px-4 py-2.5 text-right">
+                    <td className="px-4 text-right">
                       {isEditing ? (
                         <div className="flex justify-end gap-2">
                           <button
@@ -430,16 +454,16 @@ export function PrioritiesAdminPage() {
                           >
                             Save
                           </button>
-                          <button onClick={() => setEditingFieldId(undefined)} className="text-xs text-slate-400 hover:underline">
+                          <button onClick={() => setEditingFieldId(undefined)} className="text-xs text-[color:var(--ink-3)] hover:underline">
                             Cancel
                           </button>
                         </div>
                       ) : (
                         <div className="flex justify-end gap-2.5">
-                          <button onClick={() => startEditField(f)} className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline">
+                          <button onClick={() => startEditField(f)} className="btn-neu !py-1 !px-3 !text-xs">
                             Edit
                           </button>
-                          <button onClick={() => deleteField.mutate(f.id)} className="text-xs font-medium text-red-600 dark:text-red-400 hover:underline">
+                          <button onClick={() => deleteField.mutate(f.id)} className="btn-neu !py-1 !px-3 !text-xs !text-red-600">
                             Remove
                           </button>
                         </div>
@@ -450,7 +474,7 @@ export function PrioritiesAdminPage() {
               })}
               {(!fields || fields.length === 0) && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-slate-400 dark:text-slate-500">
+                  <td colSpan={6} className="px-4 text-center text-[color:var(--ink-3)]">
                     No custom fields configured for this scope.
                   </td>
                 </tr>

@@ -14,6 +14,8 @@ const USER_KEYED_METRICS = new Set<ReportMetricKey>(['task_counts_by_assignee', 
  */
 export function reportDrillHref(metric: ReportMetricKey, dimensionValue: string | null, departmentFilter?: string): string | null {
   if (!dimensionValue) return null;
+  // calls are not tasks: there is no task list to open for them
+  if (metric === 'calls_by_person' || metric === 'call_minutes_by_person') return null;
   const params = new URLSearchParams();
 
   switch (metric) {
