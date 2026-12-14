@@ -16,7 +16,7 @@ import { classifyPastEntry, isBeyondBackdateWindow } from './past-entry.util';
 import { workedMinutes, type WorkedEvent, workedMinutesByDay } from './worked-time';
 import { countHeldDays } from './held-days';
 import { ScorecardsService } from '../scorecards/scorecards.service';
-import { getOrgTimezone, isPastWorkStart, isWithinWorkingHours, orgTodayUtcMidnight, workDayEndFor, zonedDayStart, zonedParts } from '../common/time.util';
+import { getOrgTimezone, isPastWorkStart, isWithinWorkingHours, orgTodayUtcMidnight, workDayEndFor, zonedDayStart, zonedParts, weekEndMs } from '../common/time.util';
 import { MAX_PLANNED_HOURS_PER_DAY, countPlannedDays, countWorkingDays, subtaskBonusFraction, dailyCapMinutes, estimateTotalMinutes, getOrgHolidays, halfMarks, momentLabel, workMinutesOnDay, workingDaysFor, hoursText, WORKDAY_MINUTES, ENTRY_MAX_MINUTES, DAY_MAX_MINUTES } from '@taskapp/shared-types';
 import { AccessService } from '../common/access.service';
 import { can, seesEveryone } from '../common/permissions.util';
@@ -530,7 +530,7 @@ export class TasksService implements OnApplicationBootstrap {
       // stored as UTC midnight, so compare against that day's UTC midnight.
       const todayUtc = await orgTodayUtcMidnight(this.prisma);
       where.status = { category: { in: ['todo', 'in_progress'] } };
-      where.AND = [...((where.AND as Prisma.TaskWhereInput[] | undefined) ?? []), { id: { in: await this.idsEndingBetween({ ...where, status: { category: { in: ['todo', 'in_progress'] } } }, new Date(todayUtc), new Date(todayUtc + 7 * 24 * 60 * 60 * 1000 + 1)) } }];
+      where.AND = [...((where.AND as Prisma.TaskWhereInput[] | undefined) ?? []), { id: { in: await this.idsEndingBetween({ ...where, status: { category: { in: ['todo', 'in_progress'] } } }, new Date(todayUtc), new Date(weekEndMs(todayUtc) + 1)) } }];
     }
 
     if (query.stage) {

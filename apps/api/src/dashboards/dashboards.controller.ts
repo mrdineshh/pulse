@@ -8,7 +8,8 @@ import { RequirePermission } from '../common/decorators/require-permission.decor
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { AccessTokenPayload } from '../auth/auth.service';
 import { assertDepartmentScope } from '../common/scope.util';
-import { orgTodayUtcMidnight } from '../common/time.util';
+import { orgTodayUtcMidnight, weekEndMs } from '../common/time.util';
+import { holdSpans } from '../common/hold-spans';
 import { TaskStatsService } from '../stats/task-stats.service';
 import { RbacService } from '../rbac/rbac.service';
 import { AccessService } from '../common/access.service';
@@ -90,7 +91,7 @@ export class DashboardsController {
   @RequirePermission('task.view')
   async personal(@CurrentUser() user: AccessTokenPayload) {
     const today = new Date(await orgTodayUtcMidnight(this.prisma));
-    const weekEnd = new Date(today.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const weekEnd = new Date(weekEndMs(today.getTime()));
     // a person's work: their own tasks and the group projects they are on
     const base = { deletedAt: null as null, AND: [NOT_A_SUBTASK, doingWhere(user.sub)] };
     const open = { category: { in: ['todo' as const, 'in_progress' as const] } };
@@ -171,12 +172,22 @@ export class DashboardsController {
         finished_at: new Date(c.callDate.getTime() + 12 * 60 * 60 * 1000).toISOString(),
       })),
     ].sort((x, y) => (x.finished_at < y.finished_at ? 1 : -1));
-    const finishedShown = finishedItems.slice(0, finishedItems.length >= 10 ? 5 : 3);
+    const finishedShown = finishedItems.slice(0, finishedItems.length >= 10 ? 6 : 3);
 
     // an hours-per-day task also counts planned hours without the clock (past days of work entered late)
     const planned = this.scorecards ? await this.scorecards.plannedHourTotals(openTasks) : new Map<string, number>();
     // on a group project the clock shown is the person's own
     const myClocks = new Map((await this.prisma.taskCollaborator.findMany({ where: { userId: user.sub, status: 'accepted', taskId: { in: openTasks.filter((t) => t.workMode === 'group').map((t) => t.id) } }, select: { taskId: true, timerStartedAt: true } })).map((r) => [r.taskId, r.timerStartedAt]));
+    // the week calendar: when each open task was On Hold, and tasks finished lately (they ran on the past days it shows)
+    const [history, holdStatuses, calendarDone] = await Promise.all([
+      this.prisma.activityLogEntry.findMany({ where: { taskId: { in: openTasks.map((t) => t.id) }, action: 'status_changed' }, orderBy: { createdAt: 'asc' }, select: { taskId: true, createdAt: true, metadata: true } }),
+      this.prisma.workflowStatus.findMany({ where: { requiresHoldReason: true }, select: { id: true } }),
+      this.prisma.task.findMany({
+        where: { ...base, status: { category: 'done' }, completedAt: { gte: new Date(today.getTime() - 60 * 86_400_000) } },
+        select: { id: true, title: true, startDate: true, createdAt: true, completedAt: true, status: { select: { category: true } } },
+      }),
+    ]);
+    const holdIds = new Set(holdStatuses.map((s) => s.id));
     const mappedOpenTasks = openTasks.map(({ timeLogs, subtasks, ...row }) => {
       const t = row.workMode === 'group' ? { ...row, timerStartedAt: myClocks.get(row.id) ?? null } : row;
       const sumMins = timeLogs.reduce((sum, l) => sum + l.minutes, 0) + (planned.get(t.id) ?? 0);
@@ -191,6 +202,7 @@ export class DashboardsController {
         timer_started_at: t.timerStartedAt ? t.timerStartedAt.toISOString() : null,
         totalLoggedMinutes: sumMins,
         total_logged_minutes: sumMins,
+        held_spans: holdSpans(history.filter((h) => h.taskId === t.id), holdIds, t.onHoldSince, !!t.status.requiresHoldReason),
         effective_due_date: t.dueDate ? effectiveDueDate(t.dueDate, t.heldDays, getOrgHolidays()).toISOString() : null,
         estimate_minutes: estimateTotalMinutes({
           value: t.estimateValue,
@@ -226,6 +238,7 @@ export class DashboardsController {
       over_budget_count: stats.over_budget_count,
       due_this_week_count: dueThisWeek.filter((x) => x.dueDate && (() => { const e = effectiveDueDate(x.dueDate, x.heldDays, getOrgHolidays()).getTime(); return e >= today.getTime() && e <= weekEnd.getTime(); })()).length,
       recently_completed: finishedShown,
+      calendar_done: calendarDone,
       to_review: toReview,
     };
   }

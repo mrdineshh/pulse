@@ -11,12 +11,19 @@ export interface ConfirmOptions {
 }
 
 let lastYesAt = 0;
+let unusedYesAt = 0;
+/** A yes pays for one delete only: true if there is one not yet used, and uses it up. */
+export function takeYes(): boolean {
+  const fresh = Date.now() - unusedYesAt < 3000;
+  unusedYesAt = 0;
+  return fresh;
+}
 /** True when the person said yes to a pop-up a moment ago (the same click is not asked about twice). */
 export function recentlyConfirmed(): boolean {
   return Date.now() - lastYesAt < 3000;
 }
 export function markConfirmed() {
-  lastYesAt = Date.now();
+  lastYesAt = unusedYesAt = Date.now();
 }
 
 export interface ChoiceOptions {

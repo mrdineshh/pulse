@@ -1,3 +1,4 @@
+import { queryClient } from '../../app/queryClient';
 import { ApiError } from '@taskapp/api-client';
 import { askRemoveTask } from '../../lib/askKeepMarks';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -10,7 +11,7 @@ import { useSessionStore } from '../../lib/auth/session-store';
 // appear within a few seconds. Polling pauses while the tab is hidden (react-query's default) —
 // background tabs shouldn't hammer the API; they refetch on focus instead.
 const TASK_POLL_MS = 45_000;
-/** Scorecards, leaderboards and the leadership card refresh on their own, so a change made by someone else shows up without a click. */
+/** Scorecards and leaderboards refresh on their own, so a change made by someone else shows up without a click. */
 const SCORE_POLL_MS = 45_000;
 const DASHBOARD_POLL_MS = 60_000;
 
@@ -77,6 +78,11 @@ export function useUserTimesheet(userId: string | undefined, range: { from: stri
     enabled: !!userId && !!range,
     refetchInterval: TASK_POLL_MS,
   });
+}
+
+/** Ask for a task as soon as the pointer is on its name, so opening it waits less. */
+export function prefetchTask(id: string) {
+  void queryClient.prefetchQuery({ queryKey: ['tasks', id], queryFn: () => apiClient.tasks.get(id) });
 }
 
 export function useTask(id: string | undefined) {
@@ -349,17 +355,6 @@ export function useLeaderboard(departmentId: string | undefined, start: string, 
     queryFn: () => apiClient.scorecards.leaderboard(departmentId!, start, end),
     refetchInterval: SCORE_POLL_MS,
     enabled: !!departmentId,
-  });
-}
-
-/** The leadership scorecard: managers and heads. A person who is not allowed to see it gets an error, so it is not retried. */
-export function useLeadership(start: string, end: string, enabled = true) {
-  return useQuery({
-    queryKey: ['scorecards', 'leadership', start, end],
-    queryFn: () => apiClient.scorecards.leadership(start, end),
-    refetchInterval: SCORE_POLL_MS,
-    retry: false,
-    enabled,
   });
 }
 

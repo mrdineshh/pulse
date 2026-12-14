@@ -38,6 +38,17 @@ await check('the site files it points at exist', async () => {
   }
   return `${files.length} files`;
 });
+await check('the site passes the app\'s calls on to the API', async () => {
+  // since 4 Dec 2026 the app calls its own address and the web server passes /api/... on; a broken pass-through would answer the page instead
+  const r = await get(`${site}/api/v1/tasks`);
+  if (r.status !== 401 || !(r.headers.get('content-type') ?? '').includes('application/json')) throw new Error(`answered ${r.status} ${r.headers.get('content-type')} instead of the API's 401`);
+});
+await check('the app calls its own address, not the API service directly', async () => {
+  const html = await (await get(site)).text();
+  const main = html.match(/src="(\/assets\/index-[^"]+\.js)"/)?.[1];
+  if (!main) throw new Error('the main script was not found in the page');
+  if (/run\.app|localhost:3000/.test(await (await get(new URL(main, site))).text())) throw new Error('the app still has another API address built in');
+});
 const apiBase = api ?? site;
 await check('the API refuses a person who is not signed in', async () => {
   const r = await get(`${apiBase}/api/v1/tasks`);

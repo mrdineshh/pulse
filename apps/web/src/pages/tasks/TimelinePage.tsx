@@ -117,7 +117,7 @@ export function TimelinePage() {
       else if (sortKey === 'department') { av = a.department_name ?? ''; bv = b.department_name ?? ''; }
       else if (sortKey === 'status') { av = a.status?.label ?? ''; bv = b.status?.label ?? ''; }
       else if (sortKey === 'start_date') { av = a.start_date ?? ''; bv = b.start_date ?? ''; }
-      else if (sortKey === 'due_date') { av = a.due_date ?? ''; bv = b.due_date ?? ''; }
+      else if (sortKey === 'due_date') { av = (a as { effective_due_date?: string | null }).effective_due_date ?? a.due_date ?? ''; bv = (b as { effective_due_date?: string | null }).effective_due_date ?? b.due_date ?? ''; }
       else { av = a.total_logged_minutes; bv = b.total_logged_minutes; }
       const cmp = String(av).localeCompare(String(bv), undefined, { numeric: true });
       return sortDir === 'asc' ? cmp : -cmp;
@@ -150,18 +150,18 @@ export function TimelinePage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {isHigherRole ? (
           <>
-            <KpiCard icon={<CheckCircle2 className="w-4 h-4" />} label="Finished" value={String(work.finished)} sub="tasks and subtasks, this period" color="emerald" />
-            <KpiCard icon={<CircleDot className="w-4 h-4" />} label="In progress" value={String(work.running)} sub="being worked on now" color="blue" />
-            <KpiCard icon={<Clock className="w-4 h-4" />} label="Waiting" value={String(work.review + work.hold)} sub={`${work.review} to review · ${work.hold} on hold`} color="violet" />
+            <KpiCard icon={<CheckCircle2 className="w-4 h-4" />} label="Finished" value={tsLoading ? '…' : String(work.finished)} sub="tasks and subtasks, this period" color="emerald" />
+            <KpiCard icon={<CircleDot className="w-4 h-4" />} label="In progress" value={tsLoading ? '…' : String(work.running)} sub="being worked on now" color="blue" />
+            <KpiCard icon={<Clock className="w-4 h-4" />} label="Waiting" value={tsLoading ? '…' : String(work.review + work.hold)} sub={`${work.review} to review · ${work.hold} on hold`} color="violet" />
           </>
         ) : (
           <>
-            <KpiCard icon={<Clock className="w-4 h-4" />} label="Hours a day on a task" value={fmt(mine?.per_task_day_minutes ?? 0)} sub={mine?.days_worked ? `${fmt(mine.per_day_minutes)} a day in all, over ${mine.days_worked} day${mine.days_worked === 1 ? '' : 's'}` : 'no days worked in this period'} color="blue" />
-            <KpiCard icon={<CheckCircle2 className="w-4 h-4" />} label="Finished" value={String(work.finished)} sub="tasks and subtasks, this period" color="emerald" />
-            <KpiCard icon={<CircleDot className="w-4 h-4" />} label="In progress" value={String(work.running)} sub="being worked on now" color="violet" />
+            <KpiCard icon={<Clock className="w-4 h-4" />} label="Hours a day on a task" value={tsLoading ? '…' : fmt(mine?.per_task_day_minutes ?? 0)} sub={mine?.days_worked ? `${fmt(mine.per_day_minutes)} a day in all, over ${mine.days_worked} day${mine.days_worked === 1 ? '' : 's'}` : 'no days worked in this period'} color="blue" />
+            <KpiCard icon={<CheckCircle2 className="w-4 h-4" />} label="Finished" value={tsLoading ? '…' : String(work.finished)} sub="tasks and subtasks, this period" color="emerald" />
+            <KpiCard icon={<CircleDot className="w-4 h-4" />} label="In progress" value={tsLoading ? '…' : String(work.running)} sub="being worked on now" color="violet" />
           </>
         )}
-        <KpiCard icon={<AlertCircle className="w-4 h-4" />} label="Overdue" value={String(overdueCount)} color={overdueCount > 0 ? 'red' : 'slate'} />
+        <KpiCard icon={<AlertCircle className="w-4 h-4" />} label="Overdue" value={tsLoading ? '…' : String(overdueCount)} color={overdueCount > 0 ? 'red' : 'slate'} />
       </div>
 
       {/* Filters */}
@@ -238,7 +238,7 @@ export function TimelinePage() {
         <div className="min-w-0 neu-card !p-0 overflow-hidden admin-page">
 
           <div className="overflow-x-auto">
-            <table className="neu-table w-full table-fixed">
+            <table className="m-brief m-timeline neu-table w-full table-fixed">
               <thead>
                 <tr className="border-b border-[color:var(--line)] bg-[var(--surface-2)]">
                   <SortTh label="Task" sortKey="title" current={sortKey} dir={sortDir} onSort={handleSort} className="w-[31%] pl-5" />
@@ -264,7 +264,7 @@ export function TimelinePage() {
                       <td className="pl-5 pr-3">
                         <div className="flex items-center gap-2.5">
                           {row.priority?.color && (
-                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: row.priority.color }} title={row.priority?.label ?? ''} />
+                            <span className="m-prio w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: row.priority.color }} title={row.priority?.label ?? ''} />
                           )}
                           <div className="min-w-0">
                           {canOpen ? (
@@ -305,9 +305,12 @@ export function TimelinePage() {
                       </td>
                       <td className="px-3 text-xs whitespace-nowrap">
                         <span className={isOverdue ? 'font-semibold text-red-600 dark:text-red-400' : 'text-[color:var(--ink-3)]'}>
-                          {fmtDate(row.due_date)}
+                          {/* the end date it is judged against: days waited On Hold move it, as on every other screen */}
+                          {fmtDate((row as { effective_due_date?: string | null }).effective_due_date ?? row.due_date)}
                           {row.status?.category === 'done' && row.completed_at && <span className="block text-[10.5px]" style={{ color: 'var(--t-green)' }}>Finished {fmtDate(row.completed_at)}</span>}
-                          {isOverdue && <span className="ml-1 text-[10px] rounded bg-red-100 dark:bg-red-950/60 px-1 py-0.5 text-red-600 dark:text-red-400">overdue</span>}
+                          {/* the space lets the tag move under the date on a narrow card, instead of the date breaking at a hyphen */}
+                          {isOverdue && ' '}
+                          {isOverdue && <span className="ml-1 inline-block text-[10px] rounded bg-red-100 dark:bg-red-950/60 px-1 py-0.5 text-red-600 dark:text-red-400">overdue</span>}
                         </span>
                       </td>
                       <td className="pl-3 pr-5 text-right">
@@ -373,7 +376,7 @@ function TimelineHeader({
 }) {
   return (
     <div className="space-y-3">
-      <div className="page-banner">
+      <div className="page-banner m-plain">
         <div className="flex items-center gap-3.5 min-w-0">
           <span className="page-banner-ico"><Calendar className="w-5 h-5" /></span>
           <div>
@@ -385,7 +388,7 @@ function TimelineHeader({
           {onRefresh && (
             <button
               onClick={onRefresh}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[color:var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[color:var(--ink-2)] hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              className="max-md:!hidden inline-flex items-center gap-1.5 rounded-lg border border-[color:var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[color:var(--ink-2)] hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
             >
               <RotateCcw className="w-3.5 h-3.5 text-[color:var(--ink-3)]" />
               Refresh

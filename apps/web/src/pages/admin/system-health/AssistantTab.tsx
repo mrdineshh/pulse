@@ -1,3 +1,4 @@
+import { markConfirmed } from '../../../components/ConfirmHost';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpenCheck, Check, MessageSquare, ShieldCheck, Trash2, Users, Wrench, X } from 'lucide-react';
@@ -266,7 +267,7 @@ export function AssistantTab() {
         )}
       </Section>
 
-      {removing && <ConfirmDialog variant="danger" title="Remove this name?" message={`The assistant will stop reading "${removing.alias}" as ${removing.target_label}.`} confirmLabel={remove.isPending ? 'Removing...' : 'Remove'} onConfirm={() => remove.mutate(removing.id)} onCancel={() => setRemoving(null)} />}
+      {removing && <ConfirmDialog variant="danger" title="Remove this name?" message={`The assistant will stop reading "${removing.alias}" as ${removing.target_label}.`} confirmLabel={remove.isPending ? 'Removing...' : 'Remove'} onConfirm={() => { markConfirmed(); remove.mutate(removing.id); }} onCancel={() => setRemoving(null)} />}
     </div>
   );
 }

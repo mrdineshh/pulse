@@ -87,7 +87,7 @@ export function ArchivedTasksAdminPage() {
         ) : (
           <div className="overflow-x-auto">
             <SortChips sort={archivedSort} className="sticky left-0 px-4 py-2" />
-            <table className="neu-table w-full">
+            <table className="m-grid neu-table w-full">
               <thead>
                 <tr>
                   <SortTh label="Task" sortKey="title" sort={archivedSort} className="pl-5" />

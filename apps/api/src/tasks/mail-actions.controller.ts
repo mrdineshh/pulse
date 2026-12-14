@@ -11,6 +11,7 @@ import { orgTodayUtcMidnight } from '../common/time.util';
 import { isWorkingDay } from '@taskapp/shared-types';
 import type { AccessTokenPayload } from '../auth/auth.service';
 import { isDoer } from '../common/team.util';
+import { AccessService } from '../common/access.service';
 
 /**
  * The two buttons in the "due today" email: mark the task complete, or ask for more time. Opening a link only shows a confirmation page;
@@ -66,6 +67,8 @@ export class MailActionsController {
       select: { id: true, title: true, assigneeId: true, workflowId: true, dueDate: true, parentTaskId: true, status: { select: { category: true, label: true } } },
     });
     if (!task) return { error: 'That task no longer exists.' as const };
+    const who = await this.prisma.user.findUnique({ where: { id: v.userId }, select: { isActive: true, accessSuspendedAt: true, accessSuspendedUntil: true } });
+    if (!who?.isActive || AccessService.isSuspended(who)) return { error: 'Your Pulse access is switched off, so this link cannot change anything.' as const };
     if (!(await isDoer(this.prisma, task, v.userId))) return { error: 'This task belongs to someone else now, so this link cannot change it.' as const };
     if (await this.prisma.userRole.count({ where: { userId: v.userId, role: { name: 'Viewer' } } })) return { error: 'Your access is now for looking only, so this link cannot change anything.' as const };
     if (task.status.category === 'done' || task.status.category === 'cancelled') return { error: `This task is already ${task.status.label.toLowerCase()}.`, done: true as const };

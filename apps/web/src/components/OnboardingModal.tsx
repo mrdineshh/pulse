@@ -18,7 +18,6 @@ import {
 import { MANDATORY_ALERT_TYPES, notificationTypes } from '@taskapp/shared-types';
 import { apiClient } from '../lib/api-client/client';
 import { useSessionStore } from '../lib/auth/session-store';
-import { subscribeWebPush } from '../lib/notifications/webPush';
 import { Portal } from '../components/ui/Portal';
 
 /** What Pulse is for, in the words a new colleague needs. */
@@ -92,7 +91,7 @@ export function OnboardingModal() {
   async function turnOnDesktop() {
     try {
       const p = await Notification.requestPermission();
-      if (p === 'granted') { await subscribeWebPush(); setDesktopState('on'); } else setDesktopState('blocked');
+      setDesktopState(p === 'granted' ? 'on' : 'blocked');
     } catch {
       setDesktopState('blocked');
     }

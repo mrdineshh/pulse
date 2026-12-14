@@ -52,7 +52,7 @@ function CallCard({ call, onOpen }: { call: CustomerCall; onOpen: () => void }) 
           {call.pending_change && <span className="chip chip-violet !text-[10px] !py-0">Change pending</span>}
           {call.converted_from_task_title && !call.details_pending && <span className="chip !text-[10px] !py-0">From a task</span>}
         </span>
-        <span className="mt-0.5 block text-[13px] line-clamp-2 break-words" style={{ color: call.description ? 'var(--ink-2)' : 'var(--ink-3)' }}>
+        <span className="mt-0.5 block text-[13px] line-clamp-2 break-words max-md:![display:-webkit-box]" style={{ color: call.description ? 'var(--ink-2)' : 'var(--ink-3)' }}>
           {call.description || 'No details written yet.'}
         </span>
         <span className="mt-1.5 flex items-center gap-2 text-xs" style={{ color: 'var(--ink-3)' }}>
@@ -156,7 +156,7 @@ export function CallsPanel() {
 
 
       {/* The numbers for the period */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+      <div className="m-strip grid grid-cols-2 xl:grid-cols-4 gap-3">
         {[
           { label: 'Calls', value: String(calls.length), tone: 'blue', icon: PhoneCall },
           { label: 'Time on calls', value: formatDuration(totalMinutes), tone: 'violet', icon: Clock },
@@ -187,12 +187,13 @@ export function CallsPanel() {
       {/* Search + filters */}
       <FilterBar>
         <SearchBox value={search} onChange={setSearch} placeholder="Search customer or notes…" />
-        <div className="filter-chips" role="group" aria-label="Quick period">
+        {/* phones: these three are in Filters and the month arrows above, so the bar keeps to search + Filters on one line */}
+        <div className="filter-chips phone-hide" role="group" aria-label="Quick period">
           <button type="button" aria-pressed={period === 'month' && isCurrentMonth} onClick={() => { setPeriod('month'); setMonth(thisMonth); }} className={`pill ${period === 'month' && isCurrentMonth ? 'active' : ''}`}>This month</button>
           <button type="button" aria-pressed={period === 'month' && sameMonth(month, shiftMonth(thisMonth, -1))} onClick={() => { setPeriod('month'); setMonth(shiftMonth(thisMonth, -1)); }} className={`pill ${period === 'month' && sameMonth(month, shiftMonth(thisMonth, -1)) ? 'active' : ''}`}>Last month</button>
         </div>
-        <FilterSeparator />
-        <button type="button" aria-pressed={onlyPending} onClick={() => setOnlyPending(!onlyPending)} className={`pill ${onlyPending ? 'active' : ''}`} style={{ padding: '0.32rem 0.8rem', fontSize: '0.78rem' }}>Needs details</button>
+        <span className="phone-hide"><FilterSeparator /></span>
+        <button type="button" aria-pressed={onlyPending} onClick={() => setOnlyPending(!onlyPending)} className={`phone-hide pill ${onlyPending ? 'active' : ''}`} style={{ padding: '0.32rem 0.8rem', fontSize: '0.78rem' }}>Needs details</button>
         <span className="flex-1" />
         <span className="hidden md:inline text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
           {calls.length} call{calls.length === 1 ? '' : 's'} · {formatDuration(totalMinutes)}{pendingCount ? ` · ${pendingCount} need details` : ''}

@@ -1,3 +1,4 @@
+import { QuickChips } from '../../components/ui/FilterBar';
 import { endOf } from '../../lib/utils/overdue';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Avatar } from '../../components/ui/Avatar';
@@ -466,7 +467,7 @@ export function EmployeeDetailPage() {
       {/* Who, and which period */}
       <div className="page-banner !items-center">
         <div className="flex items-center gap-4 min-w-0">
-          <Link to={`/tasks/timesheet/employees${backDeptId ? `?dept=${backDeptId}` : ''}${params.get('period') ? `${backDeptId ? '&' : '?'}period=${params.get('period')}` : ''}`} className="nav-icon-btn shrink-0" aria-label="Back to the timesheet" title="Back to the timesheet">
+          <Link to={`/tasks/timesheet/employees${backDeptId ? `?dept=${backDeptId}` : ''}${params.get('period') ? `${backDeptId ? '&' : '?'}period=${params.get('period')}` : ''}`} className="nav-icon-btn shrink-0 max-md:!hidden" aria-label="Back to the timesheet" title="Back to the timesheet">
             <ArrowLeft className="w-4 h-4" />
           </Link>
           <Avatar name={data.user.name} size={48} />
@@ -476,11 +477,7 @@ export function EmployeeDetailPage() {
           </div>
         </div>
         <div className="flex flex-col gap-2 lg:items-end">
-          <div className="flex flex-wrap gap-1.5">
-            {PRESETS.map((p) => (
-              <button key={p} type="button" onClick={() => setPreset(p)} className={`pill !py-1 !px-3 !text-xs ${preset === p ? 'active' : ''}`}>{DATE_PRESET_LABEL[p]}</button>
-            ))}
-          </div>
+          <QuickChips label="Period" allowOff={false} offLabel="Chosen days" options={PRESETS.map((p) => ({ key: p, label: DATE_PRESET_LABEL[p] }))} value={preset === 'custom' ? '' : preset} onChange={(p) => p && setPreset(p)} />
           <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
             <NeuDatePicker compact value={range.from} max={range.to} onChange={(v) => v && setCustom(v, range.to)} placeholder="From" style={{ width: '9.5rem' }} />
             to
@@ -497,7 +494,7 @@ export function EmployeeDetailPage() {
       )}
 
       {/* The numbers */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+      <div className="m-kpis grid grid-cols-2 xl:grid-cols-4 gap-3">
         <Kpi icon={<Clock className="w-4 h-4" />} label="Hours worked" value={fmt(totals.logged_minutes)} sub={`${totals.hours_tasks} hours-per-day task${totals.hours_tasks === 1 ? '' : 's'}`} tone="blue" />
         <Kpi icon={<ListChecks className="w-4 h-4" />} label="Tasks worked on" value={String(totals.tasks_worked)} sub={`${totals.day_tasks} planned as full days (8 hours each)`} tone="violet" />
         <Kpi icon={<PhoneCall className="w-4 h-4" />} label="Customer calls" value={String(totals.calls)} sub={totals.call_minutes > 0 ? `${fmt(totals.call_minutes)} on calls` : 'none in this period'} tone="emerald" />
@@ -565,7 +562,7 @@ export function EmployeeDetailPage() {
         <div className="neu-card p-8 rounded-2xl"><EmptyState icon={<ListChecks className="w-8 h-8" />} title="No tasks in this period" subtitle="Try a longer period." /></div>
       ) : (
         <div className="neu-card !p-0 overflow-x-auto rounded-2xl shadow-sm">
-          <table className="neu-table">
+          <table className="m-grid neu-table">
             <thead>
               <tr>
                 <th className="pl-5 text-left">Task</th>

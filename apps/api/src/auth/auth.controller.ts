@@ -3,7 +3,7 @@ import { Body, Controller, ForbiddenException, Get, NotFoundException, Patch, Po
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsIn, IsString, IsUUID, MinLength, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsString, IsUUID, ValidateNested } from 'class-validator';
 import {
   notificationChannels,
   notificationTypes,
@@ -18,11 +18,6 @@ import { ExchangeTokenDto, RefreshTokenDto } from './dto/auth.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { RbacService } from '../rbac/rbac.service';
 
-class RegisterPushTokenDto {
-  @IsString()
-  @MinLength(1)
-  push_token!: string;
-}
 
 class NotificationPreferenceEntryDto {
   @IsIn(notificationTypes)
@@ -164,12 +159,6 @@ export class MeController {
     return { id: updated.id, full_name: updated.fullName, avatar_url: updated.avatarUrl };
   }
 
-  /** Mobile push registration (v1.1, docs/05-FEATURES.md §2.6) — stores an Expo push token for this user. */
-  @Post('push-token')
-  async registerPushToken(@CurrentUser() user: AccessTokenPayload, @Body() dto: RegisterPushTokenDto) {
-    await this.prisma.user.update({ where: { id: user.sub }, data: { pushToken: dto.push_token } });
-    return { success: true };
-  }
 
   /**
    * Per-event, per-channel notification preferences (docs/05-FEATURES.md §1.5). Always returns
@@ -210,19 +199,6 @@ export class MeController {
     return { success: true };
   }
 
-  /**
-   * Store (or update) a push token for the current user (plan §1.13).
-   * Accepts both FCM web tokens (random strings) and Expo push tokens
-   * ("ExponentPushToken[...]") — the PushService identifies format by prefix.
-   */
-  @Post('notification-preferences/push-token')
-  async savePushToken(@CurrentUser() user: AccessTokenPayload, @Body() dto: { token: string }) {
-    await this.prisma.user.update({
-      where: { id: user.sub },
-      data: { pushToken: dto.token },
-    });
-    return { success: true };
-  }
 
   /**
    * Self-service department selection — called from the first-login onboarding modal and settings.

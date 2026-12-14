@@ -1,9 +1,7 @@
 /**
- * Pulse Notification Service Worker
+ * Pulse Notification Service Worker (no server push: alerts only come from an open Pulse tab)
  *
- * - Shows alerts pushed by the server (Web Push), so people are told about new notifications even when Pulse is in a
- *   background tab, minimised, or closed.
- * - Lets the page show persistent system notifications through `registration.showNotification()`.
+ * - Lets the open page show persistent system notifications through `registration.showNotification()`.
  * - Opens the right place in Pulse when an alert is clicked.
  */
 
@@ -16,28 +14,15 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-self.addEventListener('push', (event) => {
-  let data = {};
-  try {
-    data = event.data ? event.data.json() : {};
-  } catch {
-    data = { title: 'Pulse', body: event.data ? event.data.text() : '' };
-  }
-  const title = data.title || 'Pulse';
+// A background tab asks for an alert here, because only the worker can see every tab: none is shown while any Pulse tab is on
+// screen (that tab has its own pop-up).
+self.addEventListener('message', (event) => {
+  const m = event.data || {};
+  if (m.type !== 'alert') return;
   event.waitUntil(
-    // When a Pulse window is open and visible, the page itself shows the pop-up, so a second one from the system would be a duplicate.
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
-      if (windows.some((c) => c.visibilityState === 'visible')) return undefined;
-      return self.registration.showNotification(title, {
-      body: data.body || '',
-      icon: '/favicon.svg',
-      badge: '/favicon.svg',
-      // A unique tag per notification, so a new alert never silently replaces an earlier one.
-      tag: data.tag || `pulse-${Date.now()}`,
-      // the same alert is never shown twice
-      renotify: false,
-      data: { url: data.url || '/', taskId: data.taskId },
-      });
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((tabs) => {
+      if (tabs.some((c) => c.visibilityState === 'visible')) return undefined;
+      return self.registration.showNotification(m.title, m.options);
     }),
   );
 });

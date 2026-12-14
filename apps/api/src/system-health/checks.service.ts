@@ -124,7 +124,7 @@ export class ChecksService {
         const n = await this.prisma.task.count({ where: { deletedAt: null, assigneeId: null, isGroup: false, status: { category: { in: ['todo', 'in_progress'] } } } });
         return n === 0 ? { status: 'pass', detail: 'Every open task has an owner.' } : { status: 'warn', detail: `${n} open task${n === 1 ? ' has' : 's have'} no owner: give ${n === 1 ? 'it' : 'each'} to a person (All Tasks, click the owner).` };
       }),
-      this.timed('scoring_coverage', 'Scoring coverage', 'Every active person is covered by a scorecard: employees through their department, leaders through the leadership scorecard. Viewers are not scored.', async () => {
+      this.timed('scoring_coverage', 'Scoring coverage', 'Every active employee is scored in a department. Managers, heads, Management, admins and Viewers are not scored.', async () => {
         const people = await this.prisma.user.findMany({ where: { isActive: true }, select: { fullName: true, roles: { select: { departmentOverride: true, role: { select: { name: true } } } } } });
         // an employee is scored in the departments where the Employee role is tied to that department; leaders and admins have their own view
         const covered = (p: (typeof people)[number]) => p.roles.some((r) => (r.role.name === 'Employee' && !!r.departmentOverride) || ['Manager', 'Head', 'Management', 'Admin', 'Viewer'].includes(r.role.name));

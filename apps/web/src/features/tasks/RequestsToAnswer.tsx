@@ -90,7 +90,7 @@ export function RequestsToAnswer({ showEmpty = false }: { showEmpty?: boolean } 
 
   const items: { key: string; node: ReactNode }[] = [];
   const subjectOf = (id: string, title: string, parent?: string | null) => ({ title, parent, to: taskPath({ id, title, parent_title: parent ?? null }), state: taskState({ id }) });
-  const callOf = (id: string, name: string) => ({ label: 'Customer', title: name, to: `/calls?call=${id}` });
+  const callOf = (id: string, name: string) => ({ label: 'Customer', title: name, to: `/tasks?view=calls&call=${id}` });
   const day = (v: string | null | undefined) => (v ? fmtYmd(v) : 'none');
   const dayRange = (from: string, to?: string | null) => (to && to !== from ? `${fmtYmd(from)} to ${fmtYmd(to)}` : fmtYmd(from));
 

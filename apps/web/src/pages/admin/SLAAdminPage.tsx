@@ -188,7 +188,7 @@ export function SLAAdminPage() {
       </p>
 
       {/* Health */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="m-strip grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Tasks tracked" value={t?.tracked ?? '—'} hint="open + finished in the last 90 days" icon={Gauge} color="#3d5bff" />
         <StatCard label="On track" value={t?.on_track ?? '—'} hint="open, within target" icon={ShieldCheck} color="#22a173" />
         <StatCard label="At risk" value={t?.at_risk ?? '—'} hint="80%+ of the time used" icon={AlertTriangle} color="#e48c0b" />
@@ -251,7 +251,7 @@ export function SLAAdminPage() {
             <h2 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>Policies</h2>
           </div>
           {!form && (
-            <button type="button" onClick={() => setForm({ ...EMPTY_FORM })} className="btn-primary !py-1.5 !px-3 !text-xs gap-1">
+            <button type="button" onClick={() => setForm({ ...EMPTY_FORM })} className="m-extfab btn-primary !py-1.5 !px-3 !text-xs gap-1">
               <Plus className="h-3.5 w-3.5" /> New policy
             </button>
           )}
@@ -263,7 +263,7 @@ export function SLAAdminPage() {
             <div className="grid gap-3 md:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Name</label>
-                <input value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Urgent — fast track" className="neu-input w-full" />
+                <input autoFocus value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Urgent — fast track" className="neu-input w-full" />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Applies to priority</label>

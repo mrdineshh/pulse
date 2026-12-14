@@ -40,6 +40,9 @@ import { taskStage } from '../../lib/utils/taskStage';
 import { TaskListRow, listTemplate, LIST_COLUMNS, DEFAULT_COLUMNS } from './TaskListRow';
 import { isDoing } from '../../lib/utils/isDoing';
 import { useShortName } from '../../lib/names';
+import { useIsMobile } from '../../lib/useIsMobile';
+import { Fab } from '../../components/ui/Fab';
+import { Portal } from '../../components/ui/Portal';
 
 const SORT_OPTIONS = [
           { key: "title", label: "Title" },
@@ -55,6 +58,7 @@ const SORT_OPTIONS = [
 
 export function TaskListPage() {
   const [params, setParams]           = useSearchParams();
+  const isMobile = useIsMobile();
   // Filters that are about a person, department, stage or priority are kept for this tab and never put in the address bar (no ids in the address).
   const ID_KEYS = ["department_id", "assignee_id", "status_id", "priority_id"];
   const [idf, setIdf] = usePersistedState<Record<string, string>>("tasks.idfilters", {});
@@ -356,91 +360,7 @@ export function TaskListPage() {
     });
   }
 
-  return (
-    <div className="space-y-4 animate-fade-in">
-      {/* Header */}
-      <PageHeader
-        title="All Tasks"
-        subtitle={view === 'calls' ? 'Customer calls: when, how long, and what happened' : view === 'board' ? (viewOnly ? 'Where every task stands' : 'Drag a card to change its status') : <>{shownTotal} task{shownTotal !== 1 ? "s" : ""}{hasDrillFilters ? " (filtered)" : ""}</>}
-        actions={
-          <>
-            {canCreate && (
-              <button type="button" onClick={() => setShowCallForm(true)} className={`${view === 'calls' ? 'btn-primary' : 'btn-neu'} gap-1.5`}>
-                <Phone className="w-4 h-4" /> Add call
-              </button>
-            )}
-            {canCreate && (
-              <button onClick={() => setShowNewTask((v) => !v)} className={view === 'calls' ? 'btn-neu' : 'btn-primary'}>
-                {showNewTask ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-                {showNewTask ? "Cancel" : "New Task"}
-              </button>
-            )}
-          </>
-        }
-      />
-
-      {/* List | Board | Calls */}
-      <div className="seg">
-        <button type="button" onClick={() => setView('tasks')} aria-pressed={view === 'tasks'} className="seg-btn inline-flex items-center gap-1.5"><ListTodo className="w-4 h-4" /> List</button>
-        <button type="button" onClick={() => setView('board')} aria-pressed={view === 'board'} className="seg-btn inline-flex items-center gap-1.5"><Columns3 className="w-4 h-4" /> Board</button>
-        <button type="button" onClick={() => setView('calls')} aria-pressed={view === 'calls'} className="seg-btn inline-flex items-center gap-1.5"><Phone className="w-4 h-4" /> Calls</button>
-      </div>
-
-      {showCallForm && canCreate && <CallFormModal mode="create" onClose={() => setShowCallForm(false)} />}
-
-      {view === 'calls' ? (
-        <CallsPanel />
-      ) : view === 'board' ? (
-        <KanbanBoardPage embedded newTaskOpen={showNewTask} onNewTaskDone={() => setShowNewTask(false)} />
-      ) : (
-        <>
-      {/* New task form */}
-      {showNewTask && canCreate && (
-        <div className="animate-pop-in">
-          <NewTaskForm onDone={() => setShowNewTask(false)} />
-        </div>
-      )}
-
-
-      {/* Bulk status toast */}
-      {bulkStatus && (
-        <div className="flex items-center justify-between rounded-2xl px-4 py-3 text-sm font-semibold animate-fade-in" style={{ background: "var(--brand-soft)", color: "var(--text-primary)" }}>
-          <span>{bulkStatus}</span>
-          <button onClick={() => setBulkStatus(null)} className="ml-2 text-xs font-bold hover:underline" style={{ color: "var(--brand)" }}>Dismiss</button>
-        </div>
-      )}
-
-      {/* Active drill-down filters */}
-      {hasDrillFilters && (
-        <div className="flex flex-wrap items-center gap-2">
-          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--brand)" }} />
-          <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-faint)" }}>Active filters</span>
-          {departmentName && <Badge color="blue">{departmentName}</Badge>}
-          {assigneeLabel  && <Badge color="blue">{assigneeLabel}</Badge>}
-          {statusLabel    && <Badge color="blue">Status: {statusLabel}</Badge>}
-          {priorityLabel  && <Badge color="blue">Priority: {priorityLabel}</Badge>}
-          {statusParam !== "all" && statusParam !== "overdue" && <Badge color="blue">{{ todo: "To Do", in_progress: "In Progress", on_hold: "On Hold", done: "Completed", cancelled: "Cancelled", blocked: "Blocked" }[statusParam] ?? statusParam}</Badge>}
-          {overdue        && <Badge color="red">Overdue</Badge>}
-          {overBudget     && <Badge color="amber">Over Budget</Badge>}
-          {dueThisWeek    && <Badge color="purple">Due This Week</Badge>}
-          {dateChip       && <Badge color="blue">{dateChip}</Badge>}
-          <button onClick={() => { setParams({}); setIdf({}); }} className="btn-ghost !py-1 text-xs"><X className="w-3 h-3" /> Clear all</button>
-        </div>
-      )}
-
-      {/* Search + selectors in one rounded bar */}
-      <FilterBar>
-        <SearchBox value={searchQuery} onChange={(v) => setParam("q", v)} placeholder="Search tasks…" />
-        {allMonths ? <span className="chip chip-blue">All months</span> : <MonthStepper value={monthView.range} onChange={monthView.setRange} allowFuture />}
-        <span className="flex-1" />
-        {!viewOnly && <button
-          type="button"
-          aria-pressed={assigneeIds === currentUser?.id}
-          onClick={() => setParam("assignee_id", assigneeIds === currentUser?.id ? "" : (currentUser?.id ?? ""))}
-          className={`${assigneeIds === currentUser?.id ? "btn-primary" : "btn-neu"} !py-2 !px-4 gap-2`}
-        >
-          <UserRound className="h-4 w-4" /> My tasks
-        </button>}
+  const filterMenu = (
         <FilterMenu
           activeCount={[canSwitchDepartment ? departmentId : "", priorityId, assigneeIds, statusId, statusParam !== "all" ? statusParam : "", overdue, overBudget, dueThisWeek, dateActive, searchQuery].filter(Boolean).length}
           sort={sort}
@@ -514,11 +434,132 @@ export function TaskListPage() {
             />
           </FilterField>
         </FilterMenu>
-      </FilterBar>
+  );
+  const monthPicker = allMonths ? <span className="chip chip-blue">All months</span> : <MonthStepper value={monthView.range} onChange={monthView.setRange} allowFuture />;
+  const mine = assigneeIds === currentUser?.id;
+  const toggleMine = () => setParam("assignee_id", mine ? "" : (currentUser?.id ?? ""));
+  const quickStages = [["all", "All", counts.all], ["in_progress", "In progress", counts.inProgress], ["todo", "To do", counts.todo], ["overdue", "Overdue", counts.overdue], ["on_hold", "On hold", counts.onHold], ["in_review", "In review", counts.inReview], ["done", "Done", counts.done]] as const;
+
+  return (
+    <div className="space-y-4 animate-fade-in">
+      {/* Header: on a phone the top bar names the page and the + button creates */}
+      {isMobile ? (
+        <Fab actions={canCreate ? [{ label: "Add call", icon: Phone, onClick: () => setShowCallForm(true) }, { label: "New task", icon: ListTodo, onClick: () => setShowNewTask(true) }] : []} />
+      ) : <PageHeader
+        title="All Tasks"
+        subtitle={view === 'calls' ? 'Customer calls: when, how long, and what happened' : view === 'board' ? (viewOnly ? 'Where every task stands' : 'Drag a card to change its status') : <>{shownTotal} task{shownTotal !== 1 ? "s" : ""}{hasDrillFilters ? " (filtered)" : ""}</>}
+        actions={
+          <>
+            {canCreate && (
+              <button type="button" onClick={() => setShowCallForm(true)} className={`${view === 'calls' ? 'btn-primary' : 'btn-neu'} gap-1.5`}>
+                <Phone className="w-4 h-4" /> Add call
+              </button>
+            )}
+            {canCreate && (
+              <button onClick={() => setShowNewTask((v) => !v)} className={view === 'calls' ? 'btn-neu' : 'btn-primary'}>
+                {showNewTask ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                {showNewTask ? "Cancel" : "New Task"}
+              </button>
+            )}
+          </>
+        }
+      />}
+      {isMobile && showNewTask && canCreate && (
+        <Portal>
+          <div className="fixed inset-0 z-50 flex items-center justify-center" role="dialog" aria-modal="true" aria-label="New task" style={{ background: "rgba(16,34,74,0.45)" }}>
+            <div className="m-newtask">
+              <div className="m-newtask-bar">
+                <button type="button" onClick={() => setShowNewTask(false)} aria-label="Close"><X className="h-5 w-5" /></button>
+                <h2>New task</h2>
+              </div>
+              <NewTaskForm onDone={() => setShowNewTask(false)} />
+            </div>
+          </div>
+        </Portal>
+      )}
+
+      {/* List | Board | Calls */}
+      <div className="seg m-views">
+        <button type="button" onClick={() => setView('tasks')} aria-pressed={view === 'tasks'} className="seg-btn inline-flex items-center gap-1.5"><ListTodo className="w-4 h-4" /> List</button>
+        <button type="button" onClick={() => setView('board')} aria-pressed={view === 'board'} className="seg-btn inline-flex items-center gap-1.5"><Columns3 className="w-4 h-4" /> Board</button>
+        <button type="button" onClick={() => setView('calls')} aria-pressed={view === 'calls'} className="seg-btn inline-flex items-center gap-1.5"><Phone className="w-4 h-4" /> Calls</button>
+      </div>
+
+      {showCallForm && canCreate && <CallFormModal mode="create" onClose={() => setShowCallForm(false)} />}
+
+      {view === 'calls' ? (
+        <CallsPanel />
+      ) : view === 'board' ? (
+        <KanbanBoardPage embedded newTaskOpen={showNewTask && !isMobile} onNewTaskDone={() => setShowNewTask(false)} />
+      ) : (
+        <>
+      {/* New task form */}
+      {showNewTask && canCreate && !isMobile && (
+        <div className="animate-pop-in">
+          <NewTaskForm onDone={() => setShowNewTask(false)} />
+        </div>
+      )}
+
+
+      {/* Bulk status toast */}
+      {bulkStatus && (
+        <div className="flex items-center justify-between rounded-2xl px-4 py-3 text-sm font-semibold animate-fade-in" style={{ background: "var(--brand-soft)", color: "var(--text-primary)" }}>
+          <span>{bulkStatus}</span>
+          <button onClick={() => setBulkStatus(null)} className="ml-2 text-xs font-bold hover:underline" style={{ color: "var(--brand)" }}>Dismiss</button>
+        </div>
+      )}
+
+      {/* Active drill-down filters */}
+      {hasDrillFilters && (
+        <div className="flex flex-wrap items-center gap-2">
+          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--brand)" }} />
+          <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-faint)" }}>Active filters</span>
+          {departmentName && <Badge color="blue">{departmentName}</Badge>}
+          {assigneeLabel  && <Badge color="blue">{assigneeLabel}</Badge>}
+          {statusLabel    && <Badge color="blue">Status: {statusLabel}</Badge>}
+          {priorityLabel  && <Badge color="blue">Priority: {priorityLabel}</Badge>}
+          {statusParam !== "all" && statusParam !== "overdue" && <Badge color="blue">{{ todo: "To Do", in_progress: "In Progress", on_hold: "On Hold", done: "Completed", cancelled: "Cancelled", blocked: "Blocked" }[statusParam] ?? statusParam}</Badge>}
+          {overdue        && <Badge color="red">Overdue</Badge>}
+          {overBudget     && <Badge color="amber">Over Budget</Badge>}
+          {dueThisWeek    && <Badge color="purple">Due This Week</Badge>}
+          {dateChip       && <Badge color="blue">{dateChip}</Badge>}
+          <button onClick={() => { setParams({}); setIdf({}); }} className="btn-ghost !py-1 text-xs"><X className="w-3 h-3" /> Clear all</button>
+        </div>
+      )}
+
+      {/* Search + selectors in one rounded bar */}
+      {isMobile ? (
+        <div className="m-filters">
+          <div className="m-searchline">
+            <SearchBox value={searchQuery} onChange={(v) => setParam("q", v)} placeholder="Search tasks…" />
+            {filterMenu}
+          </div>
+          <div className="m-chips" role="group" aria-label="Quick filters">
+            {!viewOnly && <button type="button" className="m-chip" aria-pressed={mine} onClick={toggleMine}><UserRound className="h-3.5 w-3.5" /> My tasks</button>}
+            {quickStages.map(([key, label, n]) => (key !== "all" && n === 0 && statusParam !== key ? null : (
+              <button key={key} type="button" className="m-chip" aria-pressed={statusParam === key} onClick={() => handleStatusFilter(key)}>{label} <b>{n}</b></button>
+            )))}
+          </div>
+          <div className="m-month">{monthPicker}</div>
+        </div>
+      ) : <FilterBar>
+        <SearchBox value={searchQuery} onChange={(v) => setParam("q", v)} placeholder="Search tasks…" />
+        {monthPicker}
+        <span className="flex-1" />
+        {!viewOnly && <button
+          type="button"
+          aria-pressed={assigneeIds === currentUser?.id}
+          onClick={() => setParam("assignee_id", assigneeIds === currentUser?.id ? "" : (currentUser?.id ?? ""))}
+          className={`${assigneeIds === currentUser?.id ? "btn-primary" : "btn-neu"} !py-2 !px-4 gap-2`}
+        >
+          <UserRound className="h-4 w-4" /> My tasks
+        </button>}
+        {filterMenu}
+      </FilterBar>}
 
       {/* The list: one card, select and sort on top (status is chosen in Filters), a row per task with fixed columns */}
-      <section className="neu-card !p-0 overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-3.5 pb-3" style={{ borderBottom: "1px solid var(--line)" }}>
+      <section className={isMobile ? "m-list" : "neu-card !p-0 overflow-hidden"}>
+        {(!isMobile || selected.size > 0) && <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-3.5 pb-3" style={{ borderBottom: "1px solid var(--line)" }}>
           <div className="flex items-center gap-3">
             {!viewOnly && <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold" style={{ color: "var(--ink-2)" }}>
               <input type="checkbox" checked={allSelected} disabled={selectableTasks.length === 0} onChange={toggleAll} aria-label="Select all" className="w-4 h-4 rounded disabled:opacity-30" />
@@ -526,6 +567,7 @@ export function TaskListPage() {
             </label>}
             {tasks.length > 1 && (
               <SortBar
+                className="phone-hide"
                 options={sortOptions.map((o) => ({ ...o, firstDir: ["time", "due", "created"].includes(o.key) ? ("desc" as const) : ("asc" as const) }))}
                 sortKey={sort.key}
                 sortDir={sort.dir}
@@ -533,7 +575,7 @@ export function TaskListPage() {
               />
             )}
           </div>
-        </div>
+        </div>}
         {/* column heads (wide screens) */}
         {tasks.length > 0 && (
           <div className="task-row task-head hidden xl:grid text-[10px] font-extrabold uppercase tracking-wider" style={{ ['--task-cols' as any]: listTemplate(DEFAULT_COLUMNS), color: "var(--ink-3)", background: "var(--surface-2)", borderBottom: "1px solid var(--line)" }}>
@@ -582,7 +624,7 @@ export function TaskListPage() {
 
       {/* Floating bulk action bar */}
       {selected.size > 0 && (
-        <div className="fixed inset-x-0 bottom-6 z-50 flex justify-center pointer-events-none px-4">
+        <div className="m-bulk fixed inset-x-0 bottom-6 z-50 flex justify-center pointer-events-none px-4">
         <div
           className="pointer-events-auto flex items-center gap-2.5 rounded-full pl-5 pr-3 py-2.5 animate-fade-in overflow-x-auto"
           style={{ background: 'var(--pop-bg)', border: "1px solid var(--line)", boxShadow: "var(--shadow-pop)", maxWidth: "100%" }}

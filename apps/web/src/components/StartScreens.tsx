@@ -15,14 +15,17 @@ export function StartingUp({ after = 7000 }: { after?: number }) {
     return () => window.clearTimeout(t);
   }, [after]);
   if (!slow) return null;
+  // the mark stays exactly where (and as big as) the loader was, so nothing jumps: only the message and the button are added under it
   return (
-    <div className="fixed inset-0 z-[9000] flex flex-col items-center justify-center gap-4 p-6 text-center" style={{ background: 'var(--neu-bg)' }} role="status">
-      <PulseMark size={80} />
-      <div>
-        <p className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>Pulse is taking longer than usual to start</p>
-        <p className="mt-1 max-w-sm text-sm" style={{ color: 'var(--text-muted)' }}>Still connecting. It retries by itself.</p>
+    <div className="fixed inset-0 z-[9000]" style={{ background: '#f3f5fa' /* the colour of the start screen in index.html, so the background does not flash */ }} role="status">
+      <div className="absolute inset-0 flex items-center justify-center"><PulseMark size={104} /></div>
+      <div className="absolute inset-x-0 flex flex-col items-center gap-3 px-6 text-center" style={{ top: 'calc(50% + 72px)' }}>
+        <div>
+          <p className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>Pulse is taking longer than usual to start</p>
+          <p className="mt-1 max-w-sm text-sm" style={{ color: 'var(--text-muted)' }}>Still connecting. It retries by itself.</p>
+        </div>
+        <button type="button" className="btn-primary gap-2" onClick={() => window.location.reload()}><RefreshCw className="h-4 w-4" /> Reload</button>
       </div>
-      <button type="button" className="btn-primary gap-2" onClick={() => window.location.reload()}><RefreshCw className="h-4 w-4" /> Reload</button>
     </div>
   );
 }

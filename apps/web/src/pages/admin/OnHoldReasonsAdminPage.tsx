@@ -86,7 +86,7 @@ export function OnHoldReasonsAdminPage() {
             <li>The assignee and whoever assigned it are reminded to resume or close it.</li>
           </ul>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 rounded-2xl px-4 py-3 self-start" style={{ background: 'var(--neu-card)' }}>
+        <div className="m-inline flex flex-wrap items-center gap-2.5 rounded-2xl px-4 py-3 self-start" style={{ background: 'var(--neu-card)' }}>
           <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Remind every</span>
           <input type="number" min={1} max={60} value={reminderDays} onChange={(e) => setReminderDays(e.target.value)} className="neu-input !w-20 !py-1.5 text-center" />
           <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>days</span>
@@ -116,7 +116,7 @@ export function OnHoldReasonsAdminPage() {
 
       <div className="min-w-0">
         <SortChips sort={sort} className="sticky left-0 px-4 py-2" />
-        <table className="neu-table">
+        <table className="m-fold neu-table">
           <thead>
             <tr>
               <SortTh label="Reason" sortKey="label" sort={sort} />

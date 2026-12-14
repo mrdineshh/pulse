@@ -5,7 +5,7 @@ function make() {
   const findMany = jest.fn().mockResolvedValue([]);
   const updateMany = jest.fn().mockResolvedValue({ count: 1 });
   const prisma = { notification: { findMany, updateMany }, task: { findMany: jest.fn().mockResolvedValue([]) } };
-  const service = new NotificationsService(prisma as never, {} as never, {} as never, {} as never, {} as never);
+  const service = new NotificationsService(prisma as never, {} as never, {} as never, {} as never);
   return { service, findMany };
 }
 

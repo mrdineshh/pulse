@@ -1,4 +1,4 @@
-import { getOrgHolidays } from '@taskapp/shared-types';
+import { getOrgHolidays, countedFinishDay } from '@taskapp/shared-types';
 import type { PrismaService } from '../prisma/prisma.service';
 import { effectiveDueDate, isOverdueOnBusinessDay } from '../common/business-days.util';
 import { doingWhere } from '../common/team.util';
@@ -56,7 +56,11 @@ export async function computeRecognition(prisma: PrismaService, ids: string[], p
       if (!onTime(t)) break;
       streak++;
     }
-    const lastMonth = period ? finished : finished.filter((t) => t.completedAt!.getTime() > now.getTime() - 30 * DAY);
+    // the period counts the same finished work as the scorecard, Home and Timeline: by the day the finish is counted on (India time)
+    const india = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+    const lastMonth = period
+      ? finished.filter((t) => countedFinishDay(india(t.completedAt!), effectiveDueDate(t.dueDate!, t.heldDays, holidays).toISOString().slice(0, 10)) >= india(period.start))
+      : finished.filter((t) => t.completedAt!.getTime() > now.getTime() - 30 * DAY);
     const span = period ? 'in this period' : 'in the last 30 days';
     const lateLastMonth = lastMonth.filter((t) => !onTime(t)).length;
     const finishedLastMonth = lastMonth.length;

@@ -9,6 +9,8 @@ export const queryClient = new QueryClient({
       // Keep staleTime short so polling intervals can fire correctly.
       // Data is never shown stale for more than 5s — real-time tasks use refetchInterval.
       staleTime: 20_000,
+      // going back to a page seen in the last half hour shows it at once and refreshes it quietly, instead of the loader again
+      gcTime: 30 * 60_000,
       retry: 1,
       // Refetch on tab focus + network reconnect (P1-02 §4 — eliminates the stale-list bug
       // where a task assigned while the user was in another tab doesn't appear on return).

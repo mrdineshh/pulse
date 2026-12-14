@@ -1,7 +1,7 @@
 import { NotificationsService } from './notifications.service';
 
 /** notify() and the overnight flush, with fake services: no mail may be sent outside 8:00 AM to 8:00 PM. */
-function setup() {
+function setup(staleReads = false) {
   const sent: string[] = [];
   const updates: { id: string; data: Record<string, unknown> }[] = [];
   const rows: any[] = [];
@@ -14,13 +14,15 @@ function setup() {
     notification: {
       create: async ({ data }: any) => { const r = { id: `n${rows.length + 1}`, ...data, sentAt: null, scheduledFor: null, user }; rows.push(r); return r; },
       update: async ({ where, data }: any) => { updates.push({ id: where.id, data }); Object.assign(rows.find((r) => r.id === where.id) ?? {}, data); return {}; },
-      findMany: async ({ where }: any) => rows.filter((r) => r.channel === 'email' && !r.sentAt && r.scheduledFor && r.scheduledFor <= where.scheduledFor.lte),
+      updateMany: async ({ where, data }: any) => { const r = rows.find((x) => x.id === where.id && x.scheduledFor != null); if (!r) return { count: 0 }; updates.push({ id: where.id, data }); Object.assign(r, data); return { count: 1 }; },
+      // staleReads: the list a second job run read before the first one had taken the mails
+      findMany: async ({ where }: any) => staleReads ? rows.filter((r) => r.channel === 'email') : rows.filter((r) => r.channel === 'email' && !r.sentAt && r.scheduledFor && r.scheduledFor <= where.scheduledFor.lte),
       count: async () => rows.filter((r) => r.channel === 'email' && !r.sentAt && r.scheduledFor).length,
     },
   };
   const mail = { send: async (to: string, subject: string) => { sent.push(`${to}|${subject}`); return true; } };
-  const webPush = { sendToUser: async () => 0 };
-  const svc = new NotificationsService(prisma as any, mail as any, {} as any, webPush as any, { get: () => 'https://pulse.example' } as any);
+  const devicePush = { sendToUser: async () => 0 };
+  const svc = new NotificationsService(prisma as any, mail as any, { get: () => 'https://pulse.example' } as any, devicePush as any);
   return { svc, sent, updates, rows };
 }
 
@@ -53,6 +55,16 @@ describe('emails wait for 8:00 AM to 8:00 PM', () => {
     expect(result).toMatchObject({ sent: 1 });
     expect(sent).toHaveLength(1);
     // and it is never sent twice
+    await svc.flushHeldEmails();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('sends a held mail once when two job runs overlap', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] }).setSystemTime(new Date('2026-11-05T05:30:00+05:30'));
+    const { svc, sent } = setup(true);
+    await svc.notify('u1', 'task_assigned', { taskTitle: 'Report' }, ['email']);
+    jest.setSystemTime(new Date('2026-11-05T08:00:30+05:30'));
+    await svc.flushHeldEmails();
     await svc.flushHeldEmails();
     expect(sent).toHaveLength(1);
   });

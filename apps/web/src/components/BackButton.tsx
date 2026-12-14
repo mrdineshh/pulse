@@ -34,7 +34,8 @@ export function BackButton({ fallbackTo, className = '', label = 'Back' }: BackB
     } else {
       // Hierarchical parent path fallback (e.g. /tasks/123 -> /tasks, /tasks -> /, /admin/users -> /admin, /admin -> /)
       const parentPath = segments.length > 1 ? '/' + segments.slice(0, -1).join('/') : '/';
-      navigate(parentPath);
+      // /tasks/timesheet only redirects back to the employee list, so Back would do nothing there
+      navigate(location.pathname === '/tasks/timesheet/employees' ? '/tasks' : parentPath);
     }
   }
 

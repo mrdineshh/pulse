@@ -18,6 +18,7 @@ import { TaskDetailPage } from '../pages/tasks/TaskDetailPage';
 import { SubtasksPage } from '../pages/tasks/SubtasksPage';
 import { NotificationsPage } from '../pages/notifications/NotificationsPage';
 import { PageLoaderHost } from '../components/ui/PageLoaderHost';
+import { NativeBridge } from './NativeBridge';
 
 /** A page's code is fetched when first opened. If that fetch fails for a moment (a blink in the connection), try again before giving up. */
 function lazyPage<T extends { default: ComponentType<any> }>(load: () => Promise<T>) {
@@ -74,9 +75,29 @@ const PRELOADS = [
   () => import('../pages/scorecard/ScorecardPage'),
   () => import('../pages/reports/ReportsListPage'),
   () => import('../pages/settings/SettingsPage'),
+  () => import('../pages/reports/ReportViewerPage'),
+  () => import('../pages/reports/ReportBuilderPage'),
 ];
-function preloadPages() {
-  const run = () => PRELOADS.forEach((load, i) => setTimeout(() => void load().catch(() => undefined), i * 400));
+const ADMIN_PRELOADS = [
+  () => import('../pages/admin/AdminLayout'),
+  () => import('../pages/admin/AdminHomePage'),
+  () => import('../pages/admin/UsersAdminPage'),
+  () => import('../pages/admin/DepartmentsAdminPage'),
+  () => import('../pages/admin/RolesAdminPage'),
+  () => import('../pages/admin/OrgTreeAdminPage'),
+  () => import('../pages/admin/WorkflowsAdminPage'),
+  () => import('../pages/admin/PrioritiesAdminPage'),
+  () => import('../pages/admin/SLAAdminPage'),
+  () => import('../pages/admin/OrgSettingsAdminPage'),
+  () => import('../pages/admin/ArchivedTasksAdminPage'),
+  () => import('../pages/admin/IntegrationsAdminPage'),
+  () => import('../pages/admin/AccessLogAdminPage'),
+  () => import('../pages/admin/NotifyAdminPage'),
+  () => import('../pages/admin/AdminBugReportsPage'),
+  () => import('../pages/admin/SystemHealthPage'),
+];
+function preloadPages(admin: boolean) {
+  const run = () => (admin ? [...PRELOADS, ...ADMIN_PRELOADS] : PRELOADS).forEach((load, i) => setTimeout(() => void load().catch(() => undefined), i * 400));
   const idle = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void }).requestIdleCallback;
   if (idle) idle(run, { timeout: 4000 });
   else setTimeout(run, 2000);
@@ -102,7 +123,7 @@ function AppRoutes() {
   }, [currentUser?.id, firstTime]);
 
   useEffect(() => {
-    if (bootstrapped && currentUser) preloadPages();
+    if (bootstrapped && currentUser) preloadPages(!!currentUser.permissions?.includes('department.manage'));
   }, [bootstrapped, currentUser?.id]);
 
   if (failed) return <ConnectionProblem onRetry={retry} />;
@@ -179,6 +200,7 @@ export function App() {
         <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <AppRoutes />
           <PageLoaderHost />
+          <NativeBridge />
         </BrowserRouter>
       </QueryClientProvider>
     </ErrorBoundary>

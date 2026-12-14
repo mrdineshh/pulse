@@ -9,3 +9,5 @@ scorecard-*.csv
 **/node_modules
 **/dist
 .git
+# the phone app project is built on a developer computer, never in the cloud build
+mobile

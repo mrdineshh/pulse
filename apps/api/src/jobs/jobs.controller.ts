@@ -60,10 +60,6 @@ export class JobsController {
     private readonly issues: IssuesService,
   ) {}
 
-  private lastHolidaySync = 0;
-  private lastEstimateSync = 0;
-  private lastHolidaySyncFromFeed = false;
-
   private assertToken(provided: string | undefined) {
     const expected = this.config.get<string>('JOBS_TOKEN');
     if (!expected || !provided) throw new ForbiddenException('Jobs endpoint is not enabled');
@@ -101,18 +97,21 @@ export class JobsController {
     await run('holidays', async () => {
       // Once a day is plenty for a calendar that changes a few times a year; retry hourly while the
       // live feed is unreachable (the bundled snapshot keeps things working meanwhile).
-      const wait = this.lastHolidaySyncFromFeed ? 24 * 60 * 60 * 1000 : 60 * 60 * 1000;
-      if (Date.now() - this.lastHolidaySync < wait) return 'skipped (synced recently)';
-      this.lastHolidaySync = Date.now();
+      // kept in the database, so a restart or a second server copy does not fetch the feed again
+      const last = await getState<{ at?: number; fromFeed?: boolean }>(this.prisma, 'jobs.holidays.last', {});
+      const wait = last.fromFeed ? 24 * 60 * 60 * 1000 : 60 * 60 * 1000;
+      if (last.at && Date.now() - last.at < wait) return 'skipped (synced recently)';
+      await setState(this.prisma, 'jobs.holidays.last', { at: Date.now(), fromFeed: last.fromFeed ?? false });
       const result = await this.holidaySync.sync();
-      this.lastHolidaySyncFromFeed = result.source === 'feed';
+      await setState(this.prisma, 'jobs.holidays.last', { at: Date.now(), fromFeed: result.source === 'feed' });
       return result;
     });
     await run('estimates', async () => {
       // an hourly check that a days estimate always equals the working days from start to end
-      if (Date.now() - this.lastEstimateSync < 60 * 60 * 1000) return 'skipped (checked recently)';
+      const last = await getState<{ at?: number }>(this.prisma, 'jobs.estimates.last', {});
+      if (last.at && Date.now() - last.at < 60 * 60 * 1000) return 'skipped (checked recently)';
       const result = await this.tasks.syncDaysEstimates();
-      if (typeof result !== 'string') this.lastEstimateSync = Date.now(); // a skipped run (holidays not loaded yet) is retried on the next tick
+      if (typeof result !== 'string') await setState(this.prisma, 'jobs.estimates.last', { at: Date.now() }); // a skipped run (holidays not loaded yet) is retried on the next tick
       return result;
     });
     await run('leave', () => this.tasks.leaveSweep());

@@ -97,3 +97,6 @@ export async function orgTodayUtcMidnight(prisma: Pick<PrismaClient, 'organizati
     }, {});
   return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
 }
+
+/** The Sunday that closes the week of this day (both as UTC midnight): "this week" is Monday to Sunday, as on the Home calendar. */
+export const weekEndMs = (dayUtcMs: number) => dayUtcMs + ((7 - new Date(dayUtcMs).getUTCDay()) % 7) * 86_400_000;

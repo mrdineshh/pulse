@@ -43,7 +43,7 @@ function FullScoreNote({ m, own }: { m: NonNullable<Scorecard['marks']>; own: bo
   const left = v.your_marks >= v.full_marks - 0.05 ? 0 : Math.ceil(Math.max(0, needed - have) * 10 - 1e-6) / 10;
   return (
     <div className="mt-2 max-w-2xl text-sm font-semibold leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-      <p>100 on 100 needs <strong style={{ color: 'var(--ink)' }}>{fmt(needed)} {unit}</strong>. {Who} {running ? 'have' : 'had'} <strong style={{ color: 'var(--ink)' }}>{fmt(have)}</strong>.</p>
+      <p>100 on 100 needs <strong style={{ color: 'var(--ink)' }}>{fmt(needed)} {unit}</strong>. {v.mode === 'balanced' ? (own ? 'Yours count as' : 'Theirs count as') : `${Who} ${running ? 'have' : 'had'}`} <strong style={{ color: 'var(--ink)' }}>{fmt(have)}</strong>.</p>
       <p>
         {left > 0 ? `${Who} ${running ? 'need' : 'were short by'} ${fmt(left)} ${running ? 'more' : 'marks'}.` : `That is full marks.`}
         {v.mode === 'bonus' && left > 0 && v.call_bonus > 0 ? ` Calls added ${fmt(v.call_bonus)} to the score.` : ''}
@@ -78,7 +78,7 @@ export function MarksSummary({ data }: { data: Scorecard }) {
                 {m!.split ? `Tasks ${m!.split.tasks_pct}% and calls ${m!.split.calls_pct}% of your score` : `${fmt(m!.top_marks)} marks is a score of 100`}
               </p>
             )}
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="m-score mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
               {[
                 { label: 'From calls', value: fmt(m!.calls), sub: `${m!.stats.calls} call${m!.stats.calls === 1 ? '' : 's'}`, color: 'var(--t-blue)' },
                 { label: 'From tasks', value: fmt(m!.tasks), sub: finishedText(m!.stats), color: 'var(--t-blue)' },

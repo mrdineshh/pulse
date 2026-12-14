@@ -1,0 +1,25 @@
+node_modules/
+# native build output
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/
+android/local.properties
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+ios/App/Pods/
+ios/App/build/
+ios/App/App/public/
+ios/App/App/capacitor.config.json
+ios/App/App/config.xml
+# keys and settings that belong to one person or one release: never committed
+android/app/google-services.json
+ios/App/App/GoogleService-Info.plist
+android/keystore.properties
+*.jks
+*.keystore
+*.p8
+*.mobileprovision
+.env*
+dist/

@@ -388,6 +388,8 @@ html.dark :is([class*="divide-slate-"], [class*="divide-gray-"]) > * + * { borde
 .pm-window { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; pointer-events: none; }
 .pm-window > * { animation: pmIn .18s ease-out backwards; }
 .pm-window.pm-now > * { animation: none; }
+/* a label never pushes the mark up: the mark stays in the middle of the window, the words sit under it */
+.pm-window > .pm-label { position: absolute; top: calc(50% + 68px); left: 1.5rem; right: 1.5rem; text-align: center; }
 .pm-window.pm-leave > * { animation: pmOut .12s ease-in forwards; }
 .pm-panel { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 7rem; padding: 1.25rem 0; animation: pmIn .3s ease .16s backwards; }
 /* one loader at a time: while the page waits in the middle, the panels on it stay quiet */
@@ -749,3 +751,7 @@ span[class*="rounded-full"][class*="px-"][class*="border-purple-"] { background:
 .rq-act { border-top: 1px solid var(--line); padding-top: .7rem; }
 @media (max-width: 520px) { .rq-lines > div { grid-template-columns: 1fr; gap: .1rem; } }
 
+/* Desktop: a side menu stays in view while the page scrolls (main is the scroll box). Doubled class so .neu-card cannot undo it. */
+@media (min-width: 1280px) {
+  .side-stick.side-stick { position: sticky; top: 0; max-height: calc(100dvh - 5.5rem); overflow-y: auto; scrollbar-width: thin; }
+}

@@ -313,7 +313,7 @@ const WRITERS: Record<string, Writer> = {
     tag('System problem', 'red'),
     'Open System health',
   ),
-  system_digest: (p) => msg(`System health: ${text(p.headline) || 'daily summary'}`, `${sentence(text(p.summary) || 'Nothing needs attention')} Open System health in Admin for the details.`, tag('Daily health'), 'Open System health'),
+  system_digest: (p) => msg(`System health: ${text(p.headline) || 'daily summary'}`, `${sentence(text(p.summary) || 'Nothing needs attention')} Open System health in Admin for the details.`, tag('Daily health', p.tone === 'red' || p.tone === 'amber' || p.tone === 'green' ? p.tone : 'blue'), 'Open System health'),
 };
 
 /** The words of one notification. A kind without its own words still says something readable. */

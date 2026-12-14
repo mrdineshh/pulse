@@ -7,7 +7,6 @@ import { ScorecardsService } from '../scorecards/scorecards.service';
 import { CallsService } from '../calls/calls.service';
 import { RequestRemindersService } from '../tasks/request-reminders.service';
 import { MonitoringService } from '../monitoring/monitoring.service';
-import { LeadershipService } from '../scorecards/leadership.service';
 import { VertexClient, type ModelContent } from './vertex.client';
 import { TOOL_DECLARATIONS, buildTools, loadProfile } from './tools';
 import { systemPrompt } from './knowledge';
@@ -26,7 +25,7 @@ export interface ChatTurn {
 
 const MAX_STEPS = 12;
 const ABOUT_ME = 'I am the Pulse Assistant. I can answer questions about your own tasks, hours, calls, requests and score, explain how Pulse and its scoring work, and tell you what changed lately. Managers and heads can also ask about their team and ask for charts. I only read and explain, I never change anything, and when you want to do something I show you how and give you a button to the right page. I cannot share how I work inside.';
-const INTERNALS = new RegExp('(answer_directly|find_app_data|read_app|system_health|list_tasks|find_people|get_timesheet|get_scorecard|get_leaderboard|get_calls_summary|list_calls|marks_calculator|team_overview|requests_to_answer|my_requests|my_activity|my_usage|my_requests_history|my_comments|work_summary|search_tasks|my_leave|org_structure|my_access|my_notifications|my_recognition|my_overtime|reference_info|saved_reports|admin_overview|attention_items|team_health|leadership_scorecard|my_settings|task_time_logs|audit_recent|score_history|app_updates|who_am_i|get_task)');
+const INTERNALS = new RegExp('(answer_directly|find_app_data|read_app|system_health|list_tasks|find_people|get_timesheet|get_scorecard|get_leaderboard|get_calls_summary|list_calls|marks_calculator|team_overview|requests_to_answer|my_requests|my_activity|my_usage|my_requests_history|my_comments|work_summary|search_tasks|my_leave|org_structure|my_access|my_notifications|my_recognition|my_overtime|reference_info|saved_reports|admin_overview|attention_items|team_health|my_settings|task_time_logs|audit_recent|score_history|app_updates|who_am_i|get_task)');
 const ACTION_WORDS = /\b(create|add|new|make|delete|remove|archive|mark|complete|finish|assign|reassign|change|update|edit|approve|decline|apply|request|log|set|move|reopen|submit|send|put|extend|cancel|deactivate|activate|rename|reset|give|grant|revoke|upload|how do i|how can i|where can i|where do i|where are|where is)\b/i;
 interface ChatMeta {
   tools: Set<string>;
@@ -54,13 +53,12 @@ export class AssistantService {
     calls: CallsService,
     reminders: RequestRemindersService,
     monitoring: MonitoringService,
-    leadership: LeadershipService,
     private readonly log: AssistantLogService,
     aliases: AliasesService,
     issues: IssuesService,
     checks: ChecksService,
   ) {
-    this.tools = buildTools(prisma, tasks, timesheet, scorecards, calls, reminders, monitoring, leadership, { aliases, issues, checks });
+    this.tools = buildTools(prisma, tasks, timesheet, scorecards, calls, reminders, monitoring, { aliases, issues, checks });
   }
 
   /**

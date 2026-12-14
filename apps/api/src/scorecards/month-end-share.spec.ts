@@ -23,7 +23,7 @@ async function marks(row: ReturnType<typeof task>, month: 'Oct' | 'Nov') {
   if (row.completedAt) history.push({ taskId: 'big', action: 'status_changed', createdAt: row.completedAt, metadata: { from: 'prog', to: 'done' } });
   const prisma = {
     scorecardConfig: { findFirst: async () => null },
-    department: { findUnique: async () => ({ name: 'Projects' }) },
+    department: { findUnique: async () => ({ name: 'GCP-Tech' }) },
     user: { findMany: async () => [{ id: 'A', fullName: 'A', workCountry: 'IN', workState: 'KA' }] },
     task: { findMany: async () => [row] },
     customerCall: { findMany: async () => [] },

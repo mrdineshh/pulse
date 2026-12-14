@@ -9,7 +9,7 @@ steps:
       - '-f'
       - apps/web/Dockerfile
       - '--build-arg'
-      - VITE_API_BASE_URL=${_API_URL}
+      - VITE_API_BASE_URL=${_BROWSER_API_URL}
       - '--build-arg'
       - VITE_FIREBASE_API_KEY=${_FIREBASE_API_KEY}
       - '--build-arg'
@@ -34,12 +34,17 @@ steps:
       - --image=${_IMAGE}
       - --region=us-central1
       - --project=testing-sujeeth
+      - --update-env-vars=API_ORIGIN=${_API_URL}
       - --quiet
 images:
   - '${_IMAGE}'
 substitutions:
   _IMAGE: us-central1-docker.pkg.dev/testing-sujeeth/taskapp-repo/web:latest
+  # The API service. The web server (server.mjs) passes the app's /api/... calls on to it, so browsers and the phone app call
+  # pulse.econz.cloud only and skip the permission check a second address costs (added 4 Dec 2026).
   _API_URL: https://taskapp-api-jnimlvkvmq-uc.a.run.app
+  # The address the app itself calls: empty means "this same address". To go back to calling the API directly, set it to _API_URL.
+  _BROWSER_API_URL: ''
   _FIREBASE_API_KEY: 'AIzaSyCA6Sgz5QUV9eWgeKTXwaXDXrvU7jJAfOg'
   # The address Google shows while signing in: our own, so the project name is not shown. server.mjs passes the sign-in pages through,
   # and https://pulse.econz.cloud/__/auth/handler is an "Authorized redirect URI" of the OAuth web client (added 28 Nov 2026).

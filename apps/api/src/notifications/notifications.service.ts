@@ -12,8 +12,7 @@ import { factsFor, messageFor } from './messages';
 import { startIsClosed } from '../tasks/past-entry.util';
 import { needsTask, stillTrue, type HeldTask } from './held-mail';
 import { renderEmailHtml, type EmailBars, type EmailChart, type EmailMeter, type EmailSection, type EmailStacked, type EmailStat } from './mail/mail-template';
-import { PushService } from './push/push.service';
-import { WebPushService } from './push/web-push.service';
+import { DevicePushService } from './push/device-push.service';
 
 type Payload = Record<string, unknown>;
 
@@ -39,6 +38,7 @@ export const NO_EMAIL_TYPES: ReadonlySet<string> = new Set([
   'on_leave_hold',
   'request_escalated',
   'start_task_reminder', // in the app and as a desktop alert, never by email
+  'week_warmup', // the Monday 'your week' mail was stopped on 14 Dec 2026 (owner)
 ]);
 
 /**
@@ -87,9 +87,8 @@ export class NotificationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
-    private readonly push: PushService,
-    private readonly webPush: WebPushService,
     private readonly config: ConfigService,
+    private readonly devicePush: DevicePushService,
   ) {}
 
   /**
@@ -135,10 +134,11 @@ export class NotificationsService {
       chart: payload.chart && typeof payload.chart === 'object' ? (payload.chart as EmailChart) : undefined,
       stats: Array.isArray(payload.stats) ? (payload.stats as EmailStat[]) : undefined,
       bars: payload.bars && typeof payload.bars === 'object' ? (payload.bars as EmailBars) : undefined,
-      stacked: payload.stacked && typeof payload.stacked === 'object' ? (payload.stacked as EmailStacked) : undefined,
+      stacked: payload.stacked === false ? false : payload.stacked && typeof payload.stacked === 'object' ? (payload.stacked as EmailStacked) : undefined,
       meter: payload.meter && typeof payload.meter === 'object' ? (payload.meter as EmailMeter) : undefined,
       button: link ? { label: message.button, url: link } : undefined,
       actions: Array.isArray(payload.actions) ? (payload.actions as { label: string; url: string; tone?: 'green' | 'amber' | 'blue' | 'red' }[]) : undefined,
+      next: typeof payload.next === 'string' && payload.next.trim() ? payload.next : undefined,
       tag: message.tag,
     });
   }
@@ -205,11 +205,6 @@ export class NotificationsService {
       const user = await this.prisma.user.findUnique({ where: { id: userId } });
       if (!user || !user.isActive) return;
 
-      // Push fires for the same event set as in-app/email once a device is registered
-      // (docs/05-FEATURES.md §2.6) — callers don't need to opt in per-call, they just get it
-      // automatically if (and only if) the user has ever registered a push token.
-      const withPush = user.pushToken && !channels.includes('push') ? [...channels, 'push' as const] : channels;
-
       // Per-event, per-channel opt-out (docs/05-FEATURES.md §1.5): a stored, explicit disable
       // is the only thing that removes a channel here — absence of a row means enabled, so this
       // never has to special-case new notification types or channels that predate a user's
@@ -224,10 +219,11 @@ export class NotificationsService {
             select: { channel: true },
           });
       const disabledChannels = new Set(disabled.map((d) => d.channel));
-      const effectiveChannels = withPush.filter((c) => c === 'in_app' || !disabledChannels.has(c));
+      const effectiveChannels = channels.filter((c) => c === 'in_app' || !disabledChannels.has(c));
       if (!effectiveChannels.includes('in_app') && channels.includes('in_app')) effectiveChannels.unshift('in_app');
       // some kinds are never emailed
-      if (NO_EMAIL_TYPES.has(type)) {
+      // the 'still on hold' reminder is not mailed either (14 Dec 2026, owner); a person putting your task on hold still is
+      if (NO_EMAIL_TYPES.has(type) || (type === 'task_on_hold' && payload.daysOnHold)) {
         const at = effectiveChannels.indexOf('email');
         if (at >= 0) effectiveChannels.splice(at, 1);
       }
@@ -249,8 +245,11 @@ export class NotificationsService {
           this.forgetList(userId);
 
           if (channel === 'in_app') {
-            // The alert on the person's desktop / phone browser, even when Pulse is not open.
-            if (!disabledChannels.has('push')) await this.webPush.sendToUser(userId, this.pushContent(type, payload, subject, notification.id));
+            // Phone app only. A browser raises its own alert from the open Pulse tab, so none arrives while Pulse is closed (or twice).
+            if (!disabledChannels.has('push')) {
+              const alert = this.pushContent(type, payload, subject, notification.id);
+              await this.devicePush.sendToUser(userId, alert);
+            }
           } else if (channel === 'email') {
             // Emails go out between 8:00 AM and 8:00 PM only. At any other time it is held, and sent when the window opens.
             const timed = isSystemTimedMail(type, payload);
@@ -261,9 +260,6 @@ export class NotificationsService {
               return;
             }
             await this.deliverEmail(notification.id, user, type, payload, subject, !timed);
-          } else if (channel === 'push' && user.pushToken) {
-            await this.push.send(user.pushToken, subject, messageFor(type, payload).body);
-            await this.prisma.notification.update({ where: { id: notification.id }, data: { sentAt: new Date() } });
           }
         } catch (err) {
           this.logger.warn(`Notification channel "${channel}" failed for ${type} → ${userId}: ${(err as Error).message}`);
@@ -327,8 +323,9 @@ export class NotificationsService {
     const dayKey = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
     for (const n of due) {
       try {
-        // released first: a crash mid-send must never send the same mail twice
-        await this.prisma.notification.update({ where: { id: n.id }, data: { scheduledFor: null } });
+        // claimed first: a crash mid-send, or a second tick reading the same rows, must never send the same mail twice
+        const claim = await this.prisma.notification.updateMany({ where: { id: n.id, scheduledFor: { not: null } }, data: { scheduledFor: null } });
+        if (claim.count === 0) continue;
         if (!n.user.isActive) continue;
         const written = (n.payload ?? {}) as Payload;
         // a reminder written last night is only sent if it is still true this morning
@@ -355,7 +352,7 @@ export class NotificationsService {
     return { ...task, endKey };
   }
 
-  /** What the browser alert says. Clicking it opens the notification in full. */
+  /** What the phone alert says. Tapping it opens the notification in full. */
   private pushContent(type: string, payload: Payload, subject: string, notificationId: string) {
     const announcement = type === 'announcement';
     return {

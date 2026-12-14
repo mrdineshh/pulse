@@ -107,16 +107,18 @@ export function FilterMenu({
   const badge = activeCount;
 
   return (
-    <div ref={wrapRef} className="relative inline-flex items-center gap-2">
+    // fm-wrap: on a phone this sits beside the search box; data-sortbar: the sort is chosen in here, so a table's own "Sort by" chips step aside
+    <div ref={wrapRef} className="fm-wrap relative inline-flex items-center gap-2" data-sortbar={sort && sortOptions ? '' : undefined}>
       <button
         ref={buttonRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className={`btn-neu !py-2 !px-4 gap-2 ${open || badge > 0 ? '!text-[color:var(--brand)]' : ''}`}
+        aria-label="Filters"
+        className={`fm-btn btn-neu !py-2 !px-4 gap-2 ${open || badge > 0 ? '!text-[color:var(--brand)]' : ''}`}
       >
         <SlidersHorizontal className="h-4 w-4" />
-        Filters
+        <span className="fm-word">Filters</span>
         {badge > 0 && (
           <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-bold text-white" style={{ background: 'var(--brand)' }}>
             {badge}
@@ -126,8 +128,8 @@ export function FilterMenu({
 
       {/* The one way to clear: shown whenever anything is filtered or searched, so a filter left on is never a surprise */}
       {onReset && badge > 0 && (
-        <button type="button" onClick={onReset} className="btn-ghost !py-2 !px-3 gap-1.5 text-xs font-bold" title="Clear every filter and search on this page">
-          <X className="h-3.5 w-3.5" /> Clear all
+        <button type="button" onClick={onReset} className="fm-clear btn-ghost !py-2 !px-3 gap-1.5 text-xs font-bold" title="Clear every filter and search on this page" aria-label="Clear all filters">
+          <X className="h-3.5 w-3.5" /> <span>Clear all</span>
         </button>
       )}
 

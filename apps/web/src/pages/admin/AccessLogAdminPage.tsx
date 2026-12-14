@@ -159,12 +159,13 @@ function ActivityLog() {
   return (
     <div className="space-y-3">
       <FilterBar>
-        <SearchBox value={q} onChange={change(setQ)} placeholder="Search a person, a button, a page or an action…" />
+        <SearchBox value={q} onChange={change(setQ)} placeholder="Search the history…" />
         <QuickChips label="Period" allowOff={false} options={PRESETS} value={preset === 'custom' ? '' : preset} onChange={(k) => { if (k) { setPreset(k as Preset); setPage(1); } }} />
         <span className="flex-1" />
-        <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>{isFetching ? 'Updating…' : `${(data?.total ?? 0).toLocaleString('en-IN')} events`}</span>
-        <button type="button" className="btn-neu !py-2 !px-3 gap-1.5 text-xs font-bold" onClick={exportCsv}><Download className="h-3.5 w-3.5" /> Export</button>
+        <span className="phone-hide text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>{isFetching ? 'Updating…' : `${(data?.total ?? 0).toLocaleString('en-IN')} events`}</span>
+        <button type="button" className="phone-hide btn-neu !py-2 !px-3 gap-1.5 text-xs font-bold" onClick={exportCsv}><Download className="h-3.5 w-3.5" /> Export</button>
         <FilterMenu activeCount={activeCount} onReset={reset} align="right">
+          <button type="button" className="btn-neu gap-1.5 text-xs font-bold md:hidden" onClick={exportCsv}><Download className="h-3.5 w-3.5" /> Export these events</button>
           <FilterField label="Person">
             <NeuSelect value={user} onChange={change(setUser)} options={[{ value: '', label: 'Everyone' }, ...(people ?? []).map((p) => ({ value: p.user_id, label: `${p.name} (${p.events})` }))]} style={{ width: '100%' }} />
           </FilterField>
@@ -191,7 +192,7 @@ function ActivityLog() {
       </FilterBar>
 
       <div className="neu-card !p-0 overflow-x-auto">
-        <table className="w-full text-sm">
+        <table className="m-log w-full text-sm">
           <thead>
             <tr className="text-left text-xs uppercase tracking-wider" style={{ color: 'var(--text-faint)' }}>
               <th className="px-4 py-3">Date and time</th>
@@ -221,7 +222,7 @@ function ActivityLog() {
                     {r.kind === 'history' ? <span style={{ color: 'var(--text-muted)' }}>{r.path ?? ''}</span> : (
                       <>
                         <span className="font-semibold">{r.kind === 'api' ? 'Sent from the app' : pageName(r.path) || (r.kind === 'auth' ? 'Sign-in page' : '')}</span>
-                        {r.path && r.path !== '/' && <span className="block text-xs break-all" style={{ color: 'var(--text-muted)' }}>{r.path}</span>}
+                        {r.path && r.path !== '/' && <span className="phone-hide block text-xs break-all" style={{ color: 'var(--text-muted)' }}>{r.path}</span>}
                       </>
                     )}
                   </td>

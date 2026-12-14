@@ -1,10 +1,12 @@
 import { PulseLogo } from '../../components/PulseLogo';
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { hideBootSplash } from "../../lib/bootSplash";
 import { useNavigate } from "react-router-dom";
 import { apiClient } from "../../lib/api-client/client";
 import { useSessionStore } from "../../lib/auth/session-store";
-import { firebaseEnabled, signInWithGoogle } from "../../lib/firebase/client";
+import { finishGoogleRedirect, firebaseEnabled, signInWithGoogle, startGoogleRedirect } from "../../lib/firebase/client";
+import { isNativeApp } from "../../lib/native/platform";
+import { HANDOVER_EVENT, handoverRequest, sealForApp, startBrowserSignIn, takeHandoverToken } from "../../lib/native/browserSignIn";
 import { Spinner } from "../../components/Spinner";
 import { CalendarClock, ListChecks, Mail, RefreshCw, Sparkles, Trophy } from "lucide-react";
 
@@ -25,6 +27,9 @@ const FEATURES = [
  * recoverable errors and exposes a manual Retry button on persistent failures
  * so users never need to reload the page.
  */
+/** Remembers, for this one phone sign-in, that the page already went to Google once, so a cancelled sign-in does not loop. */
+const handoverTriedKey = (state: string) => `pulse.handover.tried.${state}`;
+
 export function LoginPage() {
   const [email, setEmail]       = useState("");
   const [error, setError]       = useState<string | null>(null);
@@ -32,6 +37,12 @@ export function LoginPage() {
   const { setTokens, setCurrentUser } = useSessionStore();
   const navigate = useNavigate();
   useEffect(() => { hideBootSplash(); }, []);
+
+  // Phone app: the Google sign-in runs in the phone's browser. This page is then used in two places:
+  //  - in the phone's browser (opened by the app, "handover" is set): sign in with Google, then pass the result back to the app;
+  //  - in the app: start that, and pick the result up when the app comes to the front again.
+  const handover = useMemo(() => (isNativeApp() ? null : handoverRequest()), []);
+  const [backLink, setBackLink] = useState<string | null>(null);
 
   // Only on a developer's own machine (the vite dev server). A built site can never show it, whatever settings the build picked up.
   // (It is also left out when the local screens are looking at the live server, which refuses it.)
@@ -70,25 +81,70 @@ export function LoginPage() {
     );
   }
 
-  async function attemptGoogleSignIn(): Promise<{ access_token: string; refresh_token: string }> {
-    const idToken = await signInWithGoogle();
+  async function attemptGoogleSignIn(preIdToken?: string): Promise<{ access_token: string; refresh_token: string }> {
+    const idToken = preIdToken ?? (await signInWithGoogle());
     return apiClient.auth.google(idToken);
   }
 
-  async function handleGoogleLogin() {
+  /** The phone's browser: go to Google (no pop-up), and when Google sends us back, lock the result for the app and open the app. */
+  async function handleBrowserHandover() {
+    if (!handover) return;
     setLoading(true); setError(null);
     try {
+      sessionStorage.setItem(handoverTriedKey(handover.state), '1');
+      await startGoogleRedirect(); // leaves this page for Google
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Google sign-in failed");
+      setLoading(false);
+    }
+  }
+
+  // The phone's browser page waits for the person to press Continue (so another app cannot start a sign-in unseen); back from Google, the result goes to the app.
+  useEffect(() => {
+    if (!handover || !firebaseEnabled) return;
+    let alive = true;
+    void (async () => {
+      setLoading(true);
+      try {
+        const idToken = await finishGoogleRedirect();
+        if (!alive) return;
+        if (idToken) {
+          sessionStorage.removeItem(handoverTriedKey(handover.state));
+          const link = await sealForApp(handover, idToken);
+          setBackLink(link);
+          window.location.href = link;
+          return;
+        }
+        if (sessionStorage.getItem(handoverTriedKey(handover.state))) setError("Google sign-in did not finish. Tap Continue with Google to try again.");
+      } catch (err) {
+        if (alive) setError(err instanceof Error ? err.message : "Google sign-in failed");
+      }
+      if (alive) setLoading(false);
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function handleGoogleLogin(preIdToken?: string) {
+    if (handover) return handleBrowserHandover();
+    setLoading(true); setError(null);
+    try {
+      if (isNativeApp() && !preIdToken) {
+        // the Google page opens in the phone's browser; the answer arrives in the effect below
+        await startBrowserSignIn();
+        return;
+      }
       // First attempt
       let tokens: { access_token: string; refresh_token: string };
       try {
-        tokens = await attemptGoogleSignIn();
+        tokens = await attemptGoogleSignIn(preIdToken);
       } catch (firstErr: any) {
         const msg = firstErr?.message ?? '';
         // Auto-retry once on transient Firebase/network issues
         if (isTransientFirebaseError(msg)) {
           // Brief pause before retry to let transient conditions clear
           await new Promise(r => setTimeout(r, 800));
-          tokens = await attemptGoogleSignIn();
+          tokens = await attemptGoogleSignIn(preIdToken);
         } else {
           throw firstErr;
         }
@@ -108,6 +164,16 @@ export function LoginPage() {
         setError(msg);
     } finally { setLoading(false); }
   }
+
+  // Phone app: the browser sign-in finished and the app is back in front with the Google result.
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    const finish = () => { const token = takeHandoverToken(); if (token) void handleGoogleLogin(token); };
+    finish();
+    window.addEventListener(HANDOVER_EVENT, finish);
+    return () => window.removeEventListener(HANDOVER_EVENT, finish);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div className="auth-page">
@@ -141,19 +207,19 @@ export function LoginPage() {
 
       <main className="auth-side">
         <div className="neu-card login-card animate-pop-in w-full">
-          <h2 className="auth-welcome">Welcome back</h2>
-          <p className="auth-welcome-sub">Sign in with your work account.</p>
+          <h2 className="auth-welcome">{handover ? "Sign in to the Pulse app?" : "Welcome back"}</h2>
+          <p className="auth-welcome-sub">{handover ? "Only continue if you just tapped Sign in inside the Pulse app on this phone. Choose your work account, then the app opens again, signed in." : "Sign in with your work account."}</p>
 
           {error && (
             <div className="mb-4 rounded-2xl px-4 py-3 text-sm animate-fade-in" style={{ background: 'var(--fill-coral)', color: 'var(--ink-coral)' }} role="alert">
               <p className="font-semibold">{error}</p>
-              <button type="button" onClick={handleGoogleLogin} disabled={loading} className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-bold hover:underline disabled:opacity-50">
+              <button type="button" onClick={() => void handleGoogleLogin()} disabled={loading} className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-bold hover:underline disabled:opacity-50">
                 <RefreshCw className="h-3.5 w-3.5" /> Try again
               </button>
             </div>
           )}
 
-          <button id="btn-google-signin" type="button" onClick={handleGoogleLogin} disabled={!firebaseEnabled || loading} className="google-btn w-full disabled:cursor-not-allowed disabled:opacity-50">
+          <button id="btn-google-signin" type="button" onClick={() => void handleGoogleLogin()} disabled={!firebaseEnabled || loading} className="google-btn w-full disabled:cursor-not-allowed disabled:opacity-50">
             {loading ? <Spinner className="h-4 w-4" /> : (
               <svg className="h-[1.1rem] w-[1.1rem] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path fill="#4285f4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
@@ -164,6 +230,16 @@ export function LoginPage() {
             )}
             {loading ? 'Signing in…' : 'Continue with Google'}
           </button>
+
+          {isNativeApp() && !loading && (
+            <p className="mt-3 text-center text-xs" style={{ color: 'var(--ink-3)' }}>Google opens in your phone's browser for the sign-in, then brings you back here.</p>
+          )}
+
+          {backLink && (
+            <a href={backLink} className="btn-neu mt-3 flex w-full items-center justify-center font-bold" style={{ minHeight: '2.75rem' }}>
+              Open the Pulse app
+            </a>
+          )}
 
           {!firebaseEnabled && !devLoginEnabled && (
             <p className="mt-3 text-center text-xs" style={{ color: 'var(--ink-3)' }}>Google sign-in is not set up in this build.</p>

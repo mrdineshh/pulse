@@ -14,9 +14,8 @@ COPY packages/config/package.json packages/config/package.json
 RUN npm ci
 
 FROM deps AS build
-# Vite bakes import.meta.env.VITE_* in at build time, not runtime — this must be the real
-# deployed API URL (apps/web/src/lib/api-client/client.ts falls back to a relative "" path,
-# which only works when Vite's dev-server proxy exists; there's no such proxy in production).
+# Vite bakes import.meta.env.VITE_* in at build time, not runtime. Empty (production since 4 Dec 2026): the app calls its own address
+# and server.mjs passes /api/... on to the API service (API_ORIGIN). Set it to the API's URL to call the API directly instead.
 ARG VITE_API_BASE_URL
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 # Firebase Web SDK config (docs/10-OPEN-DECISIONS.md §M4) — apiKey/authDomain/projectId/appId

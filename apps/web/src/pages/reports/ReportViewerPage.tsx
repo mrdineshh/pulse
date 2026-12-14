@@ -52,7 +52,7 @@ export function ReportViewerPage() {
 
   return (
     <div className="space-y-5 animate-fade-in">
-      <PageHeader
+      <PageHeader keepTitle
         icon={<BarChart3 className="w-5 h-5" />}
         title={report.name}
         subtitle={<Link to="/reports" className="inline-flex items-center gap-1 font-semibold hover:underline" style={{ color: 'var(--brand)' }}><ChevronLeft className="w-3.5 h-3.5" /> All reports</Link>}

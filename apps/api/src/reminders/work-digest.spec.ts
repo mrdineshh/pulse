@@ -37,18 +37,15 @@ describe('the daily work reminder', () => {
     expect(lines(sent[0].payload)).not.toContain('Pulse Integration: due');
   });
 
-  it('says nothing about holding tasks unless a task is on hold, and lists late work first', async () => {
+  it('never mentions tasks on hold, and lists late work first', async () => {
     const late = await digestFor([row({ title: 'Late one', dueDate: inDays(-3) }), row({ title: 'Soon', dueDate: inDays(1) })]);
     expect(String(late[0].payload.summary)).not.toMatch(/hold/i);
+    expect(String(late[0].payload.next)).not.toMatch(/hold/i);
     expect(lines(late[0].payload).indexOf('Late one')).toBeLessThan(lines(late[0].payload).indexOf('Soon'));
     expect(late[0].payload.overdue).toBe(1);
-    const held = await digestFor([row({ title: 'Paused', status: { category: 'in_progress', requiresHoldReason: true }, onHoldSince: inDays(-4), onHoldReason: { label: 'Other' } })]);
-    expect(String(held[0].payload.summary)).toMatch(/hold/i);
-    expect(lines(held[0].payload)).toContain('has been on hold for 4 days (Other)');
-    expect(lines(held[0].payload)).toContain('send it for review, or cancel it');
-    const fresh = await digestFor([row({ title: 'Just paused', status: { category: 'in_progress', requiresHoldReason: true }, onHoldSince: inDays(-1) })]);
-    expect(lines(fresh[0].payload)).toContain('on hold for 1 day');
-    expect(lines(fresh[0].payload)).not.toContain('cancel it');
+    // no on-hold reminders by mail (14 Dec 2026): somebody with only held work gets nothing
+    const held = await digestFor([row({ title: 'Paused', dueDate: inDays(-3), status: { category: 'in_progress', requiresHoldReason: true }, onHoldSince: inDays(-4), onHoldReason: { label: 'Other' } })]);
+    expect(held).toHaveLength(0);
   });
 
   it('reminds about a task whose start date has passed and is still in To Do', async () => {

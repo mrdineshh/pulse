@@ -1,5 +1,6 @@
+import { prefetchTask } from '../../features/tasks/hooks';
 import { endOf } from '../../lib/utils/overdue';
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { taskPath, taskState } from '../../lib/utils/taskPath';
 import { FilterBar, SearchBox } from '../../components/ui/FilterBar';
 import { UserRound } from 'lucide-react';
@@ -88,7 +89,7 @@ function TaskCard({ task, canDrag, isMine, canOpen }: { task: BoardTask; canDrag
         </p>
       )}
       {canOpen ? (
-        <Link to={taskPath(task)} state={taskState(task)} onPointerDown={(e) => e.stopPropagation()} className="block text-sm font-bold leading-snug break-words hover:underline" style={{ color: "var(--ink)" }}>
+        <Link to={taskPath(task)} state={taskState(task)} onMouseEnter={() => prefetchTask(task.id)} onPointerDown={(e) => e.stopPropagation()} className="block text-sm font-bold leading-snug break-words hover:underline" style={{ color: "var(--ink)" }}>
           {task.title}
         </Link>
       ) : (
@@ -237,6 +238,16 @@ export function KanbanBoardPage({ embedded = false, newTaskOpen = false, onNewTa
     }
   }
 
+  // phones show one column at a time: the tabs above jump to a column, and swiping moves the marked tab along
+  const lanes = useRef<HTMLDivElement>(null);
+  const [lane, setLane] = useState(0);
+  const showLane = (i: number) => (lanes.current?.children[i] as HTMLElement | undefined)?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+  const onLaneScroll = () => {
+    const el = lanes.current;
+    const first = el?.children[0] as HTMLElement | undefined;
+    if (el && first) setLane(Math.round(el.scrollLeft / (first.offsetWidth + 12)));
+  };
+
   function onDragStart(e: DragStartEvent) {
     setActiveTask(tasks.find((t) => t.id === e.active.id) ?? null);
   }
@@ -335,7 +346,14 @@ export function KanbanBoardPage({ embedded = false, newTaskOpen = false, onNewTa
         <ContentLoader />
       ) : (
         <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActiveTask(null)}>
-          <div className={`flex gap-3 overflow-x-auto pb-3 ${moving ? "opacity-70" : ""}`}>
+          <div className="m-chips m-lanes md:hidden">
+            {sortedStatuses.map((s, i) => (
+              <button key={s.id} type="button" className="m-chip" aria-pressed={lane === i} onClick={() => showLane(i)}>
+                {s.label} <b>{tasks.filter((t) => t.status_id === s.id).length}</b>
+              </button>
+            ))}
+          </div>
+          <div ref={lanes} onScroll={onLaneScroll} className={`flex gap-3 overflow-x-auto pb-3 ${moving ? "opacity-70" : ""}`}>
             {sortedStatuses.map((s, i) => (
               <Column
                 key={s.id}

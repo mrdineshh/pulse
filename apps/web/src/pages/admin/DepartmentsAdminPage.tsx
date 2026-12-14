@@ -49,12 +49,12 @@ export function DepartmentsAdminPage() {
 
   return (
     <div className="space-y-4">
-      <form onSubmit={handleCreate} className="flex gap-2 neu-card !p-4">
+      <form onSubmit={handleCreate} className="flex flex-wrap gap-2 neu-card !p-4">
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Department name"
-          className="flex-1 neu-input"
+          className="flex-1 min-w-[10rem] neu-input"
         />
         <input
           value={slug}
@@ -77,7 +77,7 @@ export function DepartmentsAdminPage() {
         {isLoading && <ContentLoader compact />}
         {!isLoading && sortedDepartments.length > 0 && (
         <div className="neu-card !p-0 overflow-x-auto">
-          <table className="neu-table admin-list w-full">
+          <table className="m-fold neu-table admin-list w-full">
             <thead>
               <tr>
                 <th>Department</th>
@@ -130,8 +130,8 @@ export function DepartmentsAdminPage() {
                       </span>
                     </span>
                   </td>
-                  <td>
-                    <span className="flex min-w-[17rem] items-center gap-2">
+                  <td className="dept-head-cell">
+                    <span className="flex md:min-w-[17rem] items-center gap-2">
                       <NeuSelect
                         value={currentVal}
                         onChange={(v) => setHeadToAssign((prev) => ({ ...prev, [d.id]: v }))}

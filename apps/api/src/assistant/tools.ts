@@ -8,7 +8,6 @@ import { ScorecardsService } from '../scorecards/scorecards.service';
 import { CallsService } from '../calls/calls.service';
 import { RequestRemindersService } from '../tasks/request-reminders.service';
 import { MonitoringService } from '../monitoring/monitoring.service';
-import { LeadershipService } from '../scorecards/leadership.service';
 import { can } from '../common/permissions.util';
 import { effectiveDueDate, isOverdueOnBusinessDay } from '../common/business-days.util';
 import { grantCoversPerson, grantScope } from '../common/access-grants.util';
@@ -21,7 +20,7 @@ import type { IssuesService } from '../system-health/issues.service';
 import type { ChecksService } from '../system-health/checks.service';
 import { plannedSpan } from './marks-span';
 import { PERMISSION_INFO, getOrgHolidays } from '@taskapp/shared-types';
-import { DEFAULT_SCORECARD_STYLES, defaultStyleForDepartment } from '@taskapp/shared-types';
+import { DEFAULT_SCORECARD_STYLES, styleForDepartment } from '@taskapp/shared-types';
 import { doingWhere } from '../common/team.util';
 
 type Args = Record<string, unknown>;
@@ -132,11 +131,6 @@ export const TOOL_DECLARATIONS = [
     parameters: { type: 'OBJECT', properties: {} },
   },
   {
-    name: 'leadership_scorecard',
-    description: 'For managers, heads and Management: how managers and heads are doing on the leadership scorecard (answering requests, reviewing, team results, overdue team work, activity) for a period.',
-    parameters: { type: 'OBJECT', properties: { from: prop('STRING', 'YYYY-MM-DD, default the first of this month'), to: prop('STRING', 'YYYY-MM-DD, default today') } },
-  },
-  {
     name: 'my_settings',
     description: 'The asker settings: which notifications and emails they get or switched off, their work location, who they report to.',
     parameters: { type: 'OBJECT', properties: {} },
@@ -170,7 +164,7 @@ export const TOOL_DECLARATIONS = [
         text: prop('STRING', 'Words in the task title'),
         include_subtasks: prop('BOOLEAN', 'Subtasks are listed by default (marked part_of); set false to hide them'),
         overdue: prop('BOOLEAN', 'Only overdue open tasks'),
-        due_this_week: prop('BOOLEAN', 'Only open tasks ending within 7 days'),
+        due_this_week: prop('BOOLEAN', 'Only open tasks ending this week (by Sunday)'),
         date_field: prop('STRING', 'due, start, created or completed (used with date_from and date_to)'),
         date_from: prop('STRING', 'YYYY-MM-DD'),
         date_to: prop('STRING', 'YYYY-MM-DD'),
@@ -353,7 +347,7 @@ export const TOOL_DECLARATIONS = [
 ];
 
 /** The assistant can only read. Every tool goes through the same services the screens use, so it sees exactly what the person could see there. */
-export function buildTools(prisma: PrismaService, tasks: TasksService, timesheet: TimesheetService, scorecards: ScorecardsService, calls: CallsService, reminders: RequestRemindersService, monitoring: MonitoringService, leadership: LeadershipService, health?: { aliases?: AliasesService; issues?: IssuesService; checks?: ChecksService }): Record<string, Fn> {
+export function buildTools(prisma: PrismaService, tasks: TasksService, timesheet: TimesheetService, scorecards: ScorecardsService, calls: CallsService, reminders: RequestRemindersService, monitoring: MonitoringService, health?: { aliases?: AliasesService; issues?: IssuesService; checks?: ChecksService }): Record<string, Fn> {
   const calls_ = calls;
   /** May this person look at that person's work? Themselves always; managers and above inside their scope. */
   /** A department named loosely (any case, hyphens or spaces, typing slips, the word team, a part of a name, or an id). */
@@ -639,12 +633,6 @@ export function buildTools(prisma: PrismaService, tasks: TasksService, timesheet
       return trim(res);
     },
 
-    async leadership_scorecard(user, a) {
-      const { from, to } = range(a);
-      const rows = await leadership.list(user.sub, new Date(`${from}T00:00:00+05:30`), new Date(`${to}T23:59:59+05:30`));
-      return trim({ period: { from, to }, people: rows });
-    },
-
     async my_settings(user) {
       const [me, off] = await Promise.all([
         prisma.user.findUnique({ where: { id: user.sub }, select: { workCountry: true, workState: true, onboardedAt: true, manager: { select: { fullName: true } } } }),
@@ -798,7 +786,7 @@ export function buildTools(prisma: PrismaService, tasks: TasksService, timesheet
       const target = await prisma.user.findUnique({ where: { id: person }, select: { primaryDepartmentId: true, fullName: true } });
       if (!target) return { error: 'Person not found' };
       const sc = await scorecards.getUserScorecard(person, target.primaryDepartmentId, new Date(`${from}T00:00:00+05:30`), new Date(`${to}T23:59:59+05:30`));
-      return sc ? trim({ person: target.fullName, ...(sc as object) }) : { note: 'No employee scorecard for this person. Managers and heads are judged on a leadership scorecard instead.' };
+      return sc ? trim({ person: target.fullName, ...(sc as object) }) : { note: 'No employee scorecard for this person. Only employees are scored.' };
     },
 
     async get_leaderboard(user, a) {
@@ -887,10 +875,11 @@ export function buildTools(prisma: PrismaService, tasks: TasksService, timesheet
         assignedByHigher: byManager,
         group: !!a.group,
       });
+      if (!worth) return { error: `${dept.name} has no scoring rules yet, so a task there is not worth marks. Only GCP-Tech and Pre-sales are scored so far.` };
       const cfg: any = await scorecards.getConfig();
       const s = cfg.settings;
-      const styleKey = s.department_styles?.[dept.id] ?? defaultStyleForDepartment(dept.name);
-      const style = { ...DEFAULT_SCORECARD_STYLES[styleKey as keyof typeof DEFAULT_SCORECARD_STYLES], ...(s.styles?.[styleKey] ?? {}) };
+      const styleKey = styleForDepartment(s.department_styles, dept.id, dept.name) as keyof typeof DEFAULT_SCORECARD_STYLES;
+      const style = { ...DEFAULT_SCORECARD_STYLES[styleKey], ...(s.styles?.[styleKey] ?? {}) };
       const byDays = style.task_basis === 'days';
       const r2 = (v: number) => Math.round(v * 100) / 100;
       // exact numbers, rounded only when shown

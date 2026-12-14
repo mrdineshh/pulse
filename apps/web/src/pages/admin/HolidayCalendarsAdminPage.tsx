@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { NeuSelect } from '../../components/NeuSelect';
 import { CalendarDays, MapPin, RefreshCw, Upload } from 'lucide-react';
 import {
   useAddHoliday,
@@ -90,7 +91,8 @@ function CalendarCard({ cal }: { cal: any }) {
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
+      <NeuSelect className="w-32 md:hidden" value={String(year)} onChange={(v) => setYear(Number(v))} options={years.map((y) => ({ value: String(y), label: String(y) }))} />
+      <div className="flex flex-wrap gap-1.5 max-md:hidden">
         {years.map((y) => (
           <button
             key={y}
@@ -107,7 +109,7 @@ function CalendarCard({ cal }: { cal: any }) {
 
       <div className="overflow-x-auto">
         <SortChips sort={sort} className="sticky left-0 px-4 py-2" />
-        <table className="neu-table">
+        <table className="m-fold neu-table">
           <thead>
             <tr>
               <SortTh label="Date" sortKey="date" sort={sort} className="px-4" />

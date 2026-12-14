@@ -10,6 +10,7 @@
 infra
 docs
 apps/mobile
+mobile
 apps/api/prisma/dev.db
 apps/api/.mock-storage
 **/*.log

@@ -24,7 +24,7 @@ function service(rows: unknown[], opts: { history?: unknown[]; pending?: string[
   const members = ['A', 'B'].map((id) => ({ id, fullName: id, workCountry: 'IN', workState: 'KA' }));
   const prisma = {
     scorecardConfig: { findFirst: async () => null },
-    department: { findUnique: async () => ({ name: 'Projects' }) },
+    department: { findUnique: async () => ({ name: 'GCP-Tech' }) },
     user: { findMany: async () => members },
     task: { findMany: async () => rows },
     customerCall: { findMany: async () => [] },

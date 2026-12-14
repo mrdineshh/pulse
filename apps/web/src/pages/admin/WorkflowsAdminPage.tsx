@@ -118,7 +118,7 @@ export function WorkflowsAdminPage() {
           placeholder="Select workflow…"
           style={{ minWidth: '200px' }}
         />
-        <button type="button" onClick={() => setNewWorkflowModalOpen(true)} className="btn-neu">
+        <button type="button" onClick={() => setNewWorkflowModalOpen(true)} className="m-extfab btn-neu">
           + New workflow
         </button>
         {currentWorkflow && !currentWorkflow.is_default && (
@@ -152,7 +152,7 @@ export function WorkflowsAdminPage() {
 
           <div className="neu-card !p-4">
             <h2 className="mb-2 text-sm font-semibold text-[color:var(--ink-2)]">Statuses</h2>
-            <div className="mb-3 flex flex-wrap items-center gap-2">
+            <div className="mb-3 flex flex-wrap items-center gap-2 max-md:hidden">
               {statuses?.map((s) => {
                 const isOrphan = orphanStatuses.some((o) => o.id === s.id);
                 return editingStatusId === s.id ? (
@@ -196,7 +196,7 @@ export function WorkflowsAdminPage() {
             </div>
             <div className="mb-4 overflow-x-auto">
               <SortChips sort={statusSort} className="sticky left-0 px-4 py-2" />
-              <table className="neu-table">
+              <table className="m-fold neu-table">
                 <thead>
                   <tr className="text-left text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-faint)' }}>
                     <SortTh label="Status" sortKey="label" sort={statusSort} className="px-3" />
@@ -209,7 +209,24 @@ export function WorkflowsAdminPage() {
                 <tbody>
                   {sortedStatuses.map((st) => (
                     <tr key={st.id} className="border-t border-[color:var(--line)]">
-                      <td className="px-3 font-semibold">{st.label}</td>
+                      <td className="px-3 font-semibold">
+                        {st.label}
+                        {orphanStatuses.some((o) => o.id === st.id) && <AlertTriangle className="ml-1 inline w-3.5 h-3.5 text-amber-500" aria-label="No transitions" />}
+                        <span data-more className="mt-2 flex flex-wrap items-center gap-2 md:hidden">
+                          {editingStatusId === st.id ? (
+                            <>
+                              <input value={editStatusLabel} onChange={(e) => setEditStatusLabel(e.target.value)} className="neu-input flex-1" aria-label="Status name" />
+                              <button type="button" onClick={() => saveStatusLabel(st.id)} className="btn-neu">Save</button>
+                              <button type="button" onClick={() => setEditingStatusId(undefined)} className="btn-neu">Cancel</button>
+                            </>
+                          ) : (
+                            <>
+                              <button type="button" onClick={() => { setEditingStatusId(st.id); setEditStatusLabel(st.label); }} className="btn-neu">Rename</button>
+                              <button type="button" onClick={() => removeStatus.mutate(st.id)} className="btn-danger">Delete status</button>
+                            </>
+                          )}
+                        </span>
+                      </td>
                       <td className="px-3">
                         <NeuSelect
                           value={st.category}

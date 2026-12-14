@@ -137,7 +137,7 @@ export class MailService {
       this.logger.log(`Email sent to=${to} via ${config.host}:${port} subject="${subject}"${attachmentNote}`);
       return true;
     } catch (err) {
-      // Non-fatal by design, matching PushService — a bad SMTP send shouldn't fail the caller's
+      // Non-fatal by design — a bad SMTP send shouldn't fail the caller's
       // own operation (task assignment, report scheduling, etc.), just the notification.
       this.logger.warn(`SMTP send failed to=${to} via ${config.host}:${port}: ${(err as Error).message}`);
       if (opts.throwOnError) throw err;

@@ -1,0 +1,9 @@
+{
+  "note": "Native plugins the released phone app contains. Updated with \"npm run check -- --update\" after each app release.",
+  "plugins": [
+    "App",
+    "Browser",
+    "PushNotifications",
+    "StatusBar"
+  ]
+}

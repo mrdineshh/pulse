@@ -19,7 +19,7 @@ export function ContentLoader({ compact = false, label }: { compact?: boolean; l
 
   if (wholePage) return <div className="pm-space" aria-hidden="true" />;
   return (
-    <div className="pm-panel" role="status" aria-live="polite" aria-label={label ?? 'Loading'}>
+    <div className={`pm-panel ${compact ? 'pm-compact' : 'pm-wide'}`} role="status" aria-live="polite" aria-label={label ?? 'Loading'}>
       <PulseMark size={compact ? 52 : 76} />
       {label && <p className="pm-label">{label}</p>}
     </div>

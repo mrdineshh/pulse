@@ -13,6 +13,43 @@ function ago(iso: string) {
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
+type ReviewItem = NonNullable<Awaited<ReturnType<typeof apiClient.dashboards.reviewQueue>>>[number];
+
+/** The tasks sent to this person for review (empty for anyone who approves nothing). One query shared by the header button and the phone menu. */
+export function useReviewQueue(): ReviewItem[] {
+  const { data } = useQuery({
+    queryKey: ['dashboards', 'review-queue'],
+    queryFn: () => apiClient.dashboards.reviewQueue(),
+    refetchInterval: 30_000,
+    retry: false,
+  });
+  return data ?? [];
+}
+
+/** The list itself: used in the desktop drop-down and in the phone's "More" sheet, so both always say the same thing. */
+export function ReviewQueueList({ items, onPick }: { items: ReviewItem[]; onPick?: () => void }) {
+  const navigate = useNavigate();
+  return (
+    <ul className="max-h-80 overflow-y-auto">
+      {items.map((t) => (
+        <li key={t.id} style={{ borderBottom: '1px solid var(--neu-dark)' }}>
+          <button
+            onClick={() => { onPick?.(); navigate(taskPath(t), { state: taskState(t) }); }}
+            className="flex w-full items-start justify-between gap-3 px-4 py-2.5 text-left hover:bg-[rgba(37,99,235,0.05)]"
+          >
+            <span className="min-w-0">
+              <span className="block break-words text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{t.title}</span>
+              {t.parent_title && <span className="block text-[11px]" style={{ color: 'var(--brand)' }}>Part of {t.parent_title}</span>}
+              <span className="block text-xs" style={{ color: 'var(--text-faint)' }}><FirstName name={t.assignee_name} fallback="The owner" /> asks you to check this{t.priority ? ` · ${t.priority} priority` : ''}</span>
+            </span>
+            <span className="shrink-0 text-[11px]" style={{ color: 'var(--text-faint)' }}>{ago(t.submitted_at)}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * Header shortcut for anyone who approves work: shows how many tasks were sent for review and opens a
  * short list to jump straight to them. Renders nothing when there is nothing waiting.
@@ -20,13 +57,7 @@ function ago(iso: string) {
 export function ReviewQueueButton() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const navigate = useNavigate();
-  const { data } = useQuery({
-    queryKey: ['dashboards', 'review-queue'],
-    queryFn: () => apiClient.dashboards.reviewQueue(),
-    refetchInterval: 30_000,
-    retry: false,
-  });
+  const items = useReviewQueue();
 
   useEffect(() => {
     function onDown(e: MouseEvent) {
@@ -36,7 +67,6 @@ export function ReviewQueueButton() {
     return () => document.removeEventListener('mousedown', onDown);
   }, []);
 
-  const items = data ?? [];
   if (items.length === 0) return null;
 
   return (
@@ -55,23 +85,7 @@ export function ReviewQueueButton() {
           <div className="px-4 py-3 text-xs font-semibold uppercase tracking-wider" style={{ borderBottom: '1px solid var(--neu-dark)', color: 'var(--text-faint)' }}>
             Waiting for your review ({items.length})
           </div>
-          <ul className="max-h-80 overflow-y-auto">
-            {items.map((t) => (
-              <li key={t.id} style={{ borderBottom: '1px solid var(--neu-dark)' }}>
-                <button
-                  onClick={() => { setOpen(false); navigate(taskPath(t), { state: taskState(t) }); }}
-                  className="flex w-full items-start justify-between gap-3 px-4 py-2.5 text-left hover:bg-[rgba(37,99,235,0.05)]"
-                >
-                  <span className="min-w-0">
-                    <span className="block break-words text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{t.title}</span>
-                    {t.parent_title && <span className="block text-[11px]" style={{ color: 'var(--brand)' }}>Part of {t.parent_title}</span>}
-                    <span className="block text-xs" style={{ color: 'var(--text-faint)' }}><FirstName name={t.assignee_name} fallback="The owner" /> asks you to check this{t.priority ? ` · ${t.priority} priority` : ''}</span>
-                  </span>
-                  <span className="shrink-0 text-[11px]" style={{ color: 'var(--text-faint)' }}>{ago(t.submitted_at)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <ReviewQueueList items={items} onPick={() => setOpen(false)} />
         </div>
       )}
     </div>

@@ -11,7 +11,7 @@ const calls = [
 async function callsIn(from: string, to: string) {
   const prisma = {
     scorecardConfig: { findFirst: async () => null },
-    department: { findUnique: async () => ({ name: 'Projects' }) },
+    department: { findUnique: async () => ({ name: 'GCP-Tech' }) },
     user: { findMany: async () => [{ id: 'A', fullName: 'A', workCountry: 'IN', workState: 'KA' }] },
     task: { findMany: async () => [] },
     // answers like the database: only the calls whose date falls between the two days asked for

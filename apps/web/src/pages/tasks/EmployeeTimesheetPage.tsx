@@ -350,15 +350,15 @@ function EmployeeTimesheetBody() {
 
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
-        <StatTile icon={<Users className="w-4 h-4" />} label="Team members" value={String(kpi.totalEmployees)} color="blue" />
+        <StatTile icon={<Users className="w-4 h-4" />} label="Team members" value={isLoading ? '…' : String(kpi.totalEmployees)} color="blue" />
         <StatTile icon={<Clock className="w-4 h-4" />} label="Hours worked" value={team ? fmt(kpi.totalMins) : '…'} sub="tasks + calls" color="violet" />
-        <StatTile icon={<CheckCircle2 className="w-4 h-4" />} label="Tasks completed" value={String(kpi.totalDone)} sub={`${kpi.totalActive} still active`} color="emerald" />
-        <StatTile icon={<AlertCircle className="w-4 h-4" />} label="Members with overdue" value={String(kpi.overdueCount)} color={kpi.overdueCount > 0 ? 'red' : 'slate'} />
+        <StatTile icon={<CheckCircle2 className="w-4 h-4" />} label="Tasks completed" value={isLoading ? '…' : String(kpi.totalDone)} sub={isLoading ? undefined : `${kpi.totalActive} still active`} color="emerald" />
+        <StatTile icon={<AlertCircle className="w-4 h-4" />} label="Members with overdue" value={isLoading ? '…' : String(kpi.overdueCount)} color={kpi.overdueCount > 0 ? 'red' : 'slate'} />
       </div>
 
       {/* Filters & Actions */}
       <FilterBar>
-        {isManagerOrAdmin && <SearchBox value={search} onChange={setSearch} placeholder="Search employee…" />}
+        {isManagerOrAdmin && <SearchBox value={search} onChange={setSearch} placeholder="Search people…" />}
         <QuickChips
           label="Period"
           allowOff={false}
@@ -398,6 +398,7 @@ function EmployeeTimesheetBody() {
       </FilterBar>
 
       <SortBar
+        className="phone-hide"
         sortKey={sortKey}
         sortDir={sortDir}
         onSort={(k, first) => { if (k === sortKey) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc')); else { setSortKey(k); setSortDir(first ?? 'asc'); } }}
@@ -427,7 +428,7 @@ function EmployeeTimesheetBody() {
       ) : (
         <div className="neu-card !p-0 overflow-hidden min-w-0">
           <div className="overflow-x-auto">
-            <table className="neu-table ts-table">
+            <table className="m-brief neu-table ts-table">
               <thead>
                 <tr className="border-b border-[color:var(--line)]">
                   <th className="w-10" aria-hidden />

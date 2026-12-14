@@ -32,12 +32,12 @@ function OrganizationBlock() {
   }
 
   return (
-    <form onSubmit={handleSave} className="space-y-4 max-w-3xl">
+    <form onSubmit={handleSave} className="space-y-3">
       {isLoading ? (
         <ContentLoader compact />
       ) : (
         <>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
             <div>
               <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Organization name</label>
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="eConz Enterprise" className="neu-input w-full" />
@@ -46,16 +46,14 @@ function OrganizationBlock() {
               <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Timezone</label>
               <NeuSelect value={timezone} onChange={setTimezone} options={timezones} placeholder="Asia/Kolkata" style={{ width: '100%' }} />
             </div>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
-              Timers and reports use this timezone.
-            </p>
-            <button type="submit" disabled={update.isPending} className="btn-primary gap-1.5">
+            <button type="submit" disabled={update.isPending} className="btn-primary gap-1.5 justify-self-start">
               {update.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
               Save changes
             </button>
           </div>
+          <p className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
+            Timers and reports use this timezone.
+          </p>
         </>
       )}
     </form>
@@ -79,7 +77,7 @@ export function OrgSettingsAdminPage() {
   const part = PARTS.find((p) => p.id === partId)!;
   return (
     <div className="space-y-5">
-      <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
+      <div className="m-tabs grid gap-3 grid-cols-2 lg:grid-cols-4">
         {PARTS.map((p) => {
           const Icon = p.icon;
           const on = p.id === partId;

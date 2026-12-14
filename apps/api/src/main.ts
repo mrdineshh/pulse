@@ -138,6 +138,9 @@ async function bootstrap() {
     allowedHeaders: ['Authorization', 'Content-Type', 'x-request-id'],
     exposedHeaders: ['x-request-id', 'x-instance-id', 'x-server-time'],
     credentials: true,
+    // Browsers may remember this permission answer for 2 hours (Chrome's limit). Without it they ask again before almost every call,
+    // which costs a second trip to the server (about a third of a second from India) on every request, most of all in the phone app.
+    maxAge: 7200,
   });
 
   // ── Body size limits ─────────────────────────────────────────────────────

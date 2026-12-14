@@ -70,7 +70,7 @@ export function NotifyAdminPage() {
   }
 
   return (
-    <div className="space-y-4 max-w-3xl">
+    <div className="space-y-4">
       <div className="flex items-center gap-3">
         <span className="icon-box"><BellRing className="w-5 h-5" /></span>
         <div>
@@ -85,8 +85,8 @@ export function NotifyAdminPage() {
         ))}
       </div>
 
-      <div className="neu-card !p-5 space-y-4">
-        <div>
+      <div className="neu-card !p-5 grid gap-4 xl:grid-cols-2 xl:items-start">
+        <div className="min-w-0">
           <label className="section-label">Who gets it</label>
           <div className="pill-tabs">
             {([['all', 'Everyone'], ['departments', 'Departments'], ['people', 'Chosen people']] as const).map(([k, l]) => (
@@ -111,9 +111,9 @@ export function NotifyAdminPage() {
           <label className="section-label">Title</label>
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Please log your customer calls" className="neu-input" maxLength={120} />
         </div>
-        <div>
+        <div className="xl:col-start-2 xl:row-start-1 xl:row-span-3">
           <label className="section-label">Message</label>
-          <textarea rows={5} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="What should people check or do?" className="neu-input resize-none !rounded-2xl" maxLength={2000} />
+          <textarea rows={8} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="What should people check or do?" className="neu-input resize-none !rounded-2xl" maxLength={2000} />
         </div>
         <div className="grid gap-3 sm:grid-cols-2 items-end">
           <div>
@@ -125,7 +125,7 @@ export function NotifyAdminPage() {
             Also send by email
           </label>
         </div>
-        <div className="flex justify-end">
+        <div className="flex justify-end xl:col-span-2">
           <button type="button" onClick={submit} disabled={!ready || send.isPending} className="btn-primary gap-2 disabled:opacity-50">
             <Send className="w-4 h-4" /> {send.isPending ? 'Sending…' : `Send to ${who}`}
           </button>

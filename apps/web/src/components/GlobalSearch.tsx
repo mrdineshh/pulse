@@ -16,7 +16,7 @@ interface SearchResult {
  * Global search — always visible search bar in the header with neumorphic styling,
  * responsive text cursor, clear button, and floating results dropdown.
  */
-export function GlobalSearch() {
+export function GlobalSearch({ autoFocus = false, onDone }: { autoFocus?: boolean; onDone?: () => void } = {}) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [open, setOpen] = useState(false);
@@ -26,6 +26,9 @@ export function GlobalSearch() {
   const containerRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navigate = useNavigate();
+
+  // on a phone the search row opens when its button is tapped: the keyboard should open with it
+  useEffect(() => { if (autoFocus) inputRef.current?.focus(); }, [autoFocus]);
 
   // ⌘K / Ctrl+K focuses search
   useEffect(() => {
@@ -39,11 +42,12 @@ export function GlobalSearch() {
         setOpen(false);
         setQuery('');
         inputRef.current?.blur();
+        onDone?.();
       }
     }
     document.addEventListener('keydown', onKeydown);
     return () => document.removeEventListener('keydown', onKeydown);
-  }, []);
+  }, [onDone]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -103,6 +107,7 @@ export function GlobalSearch() {
     setQuery('');
     setOpen(false);
     inputRef.current?.blur();
+    onDone?.();
   }
 
   function clearSearch() {

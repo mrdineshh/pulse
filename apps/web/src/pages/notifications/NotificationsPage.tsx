@@ -1,4 +1,6 @@
+import { appConfirm } from '../../components/ConfirmHost';
 import { MyRequestsPanel } from "../../features/tasks/MyRequestsPanel";
+import { NeuSelect } from '../../components/NeuSelect';
 import { useEffect } from "react";
 import { usePersistedState } from "../../lib/utils/usePersisted";
 import { PageHeader } from "../../components/ui/PageHeader";
@@ -40,12 +42,14 @@ export function NotificationsPage() {
   const visible       = filter === "unread" ? notifications.filter((n) => !n.is_read) : notifications;
 
   async function clearOne(id: string) {
+    if (!(await appConfirm({ title: 'Remove this notification?', message: 'It leaves your list for good.', confirmLabel: 'Remove', variant: 'danger' }))) return;
     qc.setQueryData<Notification[]>(["notifications"], (old) => (old ?? []).filter((x) => x.id !== id));
     await apiClient.notifications.clear(id).catch(() => undefined);
     qc.invalidateQueries({ queryKey: ["notifications"] });
   }
 
   async function clearAll(onlyRead: boolean) {
+    if (!(await appConfirm({ title: onlyRead ? 'Remove the read notifications?' : 'Remove all notifications?', message: 'They leave your list for good.', confirmLabel: 'Remove', variant: 'danger' }))) return;
     qc.setQueryData<Notification[]>(["notifications"], (old) => (onlyRead ? (old ?? []).filter((x) => !x.is_read) : []));
     await apiClient.notifications.clearAll(onlyRead).catch(() => undefined);
     qc.invalidateQueries({ queryKey: ["notifications"] });
@@ -75,7 +79,7 @@ export function NotificationsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 animate-fade-in">
+    <div className="space-y-5 animate-fade-in">
       <PageHeader
         title="Notifications"
         icon={<Bell className="w-5 h-5" />}
@@ -88,14 +92,18 @@ export function NotificationsPage() {
               </button>
             )}
             {notifications.length > 0 && (
-              <button onClick={() => clearAll(false)} className="btn-neu !py-2 !px-4 !text-xs" title="Remove every notification from this list">
+              <button onClick={() => clearAll(false)} className="btn-neu !py-2 !px-4 !text-xs max-md:hidden" title="Remove every notification from this list">
                 <Trash2 className="w-3.5 h-3.5" /> Clear all
               </button>
             )}
             {notifications.some((n) => n.is_read) && unreadCount > 0 && (
-              <button onClick={() => clearAll(true)} className="btn-neu !py-2 !px-4 !text-xs" title="Remove only the ones you have already read">
+              <button onClick={() => clearAll(true)} className="btn-neu !py-2 !px-4 !text-xs max-md:hidden" title="Remove only the ones you have already read">
                 <Trash2 className="w-3.5 h-3.5" /> Clear read
               </button>
+            )}
+            {notifications.length > 0 && (
+              <NeuSelect compact className="w-28 md:hidden" value="" placeholder="Clear" onChange={(v) => clearAll(v === 'read')}
+                options={[{ value: 'all', label: 'Clear all' }, ...(notifications.some((n) => n.is_read) && unreadCount > 0 ? [{ value: 'read', label: 'Clear read' }] : [])]} />
             )}
             <div className="pill-tabs">
               {(["all", "unread"] as const).map((f) => (
@@ -144,7 +152,7 @@ export function NotificationsPage() {
                     <p className="text-sm break-words" style={{ color: n.is_read ? "var(--text-muted)" : "var(--text-primary)", fontWeight: n.is_read ? 500 : 700 }}>
                       {headline(n)}
                     </p>
-                    {n.body && <p className="mt-0.5 text-xs break-words" style={{ color: "var(--text-muted)" }}>{shortText(n.body, 240)}</p>}
+                    {n.body && <p className="mt-0.5 text-xs break-words max-md:line-clamp-2" style={{ color: "var(--text-muted)" }}>{shortText(n.body, 240)}</p>}
                     <p className="mt-0.5 text-xs" style={{ color: "var(--text-faint)" }}>{timeAgo(n.created_at)}</p>
                   </div>
                   {!n.is_read && <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: "var(--brand)" }} aria-label="Unread" />}

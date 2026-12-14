@@ -66,7 +66,7 @@ export function OrgTreeAdminPage() {
     const manager = p.manager_id ? byId.get(p.manager_id) : undefined;
     return (
       <li>
-        <div className="neu-card !p-3.5 flex flex-wrap items-center gap-3 rounded-2xl">
+        <div data-fold className="neu-card !p-3.5 flex flex-wrap items-center gap-3 rounded-2xl">
           {kids.length > 0 ? (
             <button type="button" onClick={() => toggle(p.id)} aria-label={open ? 'Hide their team' : 'Show their team'} className="nav-icon-btn !h-7 !w-7 shrink-0">
               {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
@@ -80,7 +80,7 @@ export function OrgTreeAdminPage() {
             </p>
             <p className="break-words text-xs" style={{ color: 'var(--text-muted)' }}>{roleTitle(p)} · {deptName(p.primary_department_id) || 'No department'}{kids.length > 0 ? ` · ${kids.length} direct report${kids.length === 1 ? '' : 's'}` : ''}</p>
           </div>
-          <div className="w-full sm:w-64">
+          <div data-more className="w-full sm:w-64">
             <label className="mb-0.5 block text-[10px] font-bold uppercase tracking-wide" style={{ color: 'var(--text-faint)' }}>
               Reports to{p.manager_id && p.manager_is_auto ? ' (automatic)' : ''}
             </label>
@@ -98,7 +98,7 @@ export function OrgTreeAdminPage() {
           </div>
         </div>
         {kids.length > 0 && open && depth < 12 && (
-          <ul className="ml-5 mt-2 space-y-2 border-l-2 pl-4" style={{ borderColor: 'var(--line)' }}>
+          <ul className={`ml-5 mt-2 grid gap-2 border-l-2 pl-4 ${kids.every((k) => !children.get(k.id)?.length) ? 'xl:grid-cols-2' : ''}`} style={{ borderColor: 'var(--line)' }}>
             {kids.filter((k) => !trail.has(k.id)).map((k) => <Node key={k.id} p={k} depth={depth + 1} trail={new Set([...trail, p.id])} />)}
           </ul>
         )}

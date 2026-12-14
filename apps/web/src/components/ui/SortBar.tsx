@@ -1,5 +1,7 @@
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import type { SortDir } from '../../lib/utils/useSort';
+import { useIsMobile } from '../../lib/useIsMobile';
+import { NeuSelect } from '../NeuSelect';
 
 export interface SortOption<K extends string> {
   key: K;
@@ -25,8 +27,36 @@ export function SortBar<K extends string>({
   onSort: (key: K, firstDir?: SortDir) => void;
   className?: string;
 }) {
+  // on a phone a row of nine buttons would fill the screen: one pick list and one direction button say the same thing
+  if (useIsMobile()) {
+    return (
+      <div className={`flex items-center gap-2 ${className}`} role="group" aria-label="Sort by" data-sortbar>
+        <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+          <ArrowUpDown className="w-3 h-3" /> Sort
+        </span>
+        <NeuSelect
+          className="min-w-0 flex-1"
+          style={{ width: '100%' }}
+          compact
+          placeholder="Choose"
+          value={sortKey ?? ''}
+          options={options.map((o) => ({ value: o.key, label: o.label }))}
+          onChange={(key) => { if (key !== sortKey) onSort(key as K, options.find((o) => o.key === key)?.firstDir); }}
+        />
+        <button
+          type="button"
+          disabled={!sortKey}
+          onClick={() => sortKey && onSort(sortKey)}
+          className="nav-icon-btn shrink-0"
+          aria-label={sortDir === 'asc' ? 'Sorted low to high: press to reverse' : 'Sorted high to low: press to reverse'}
+        >
+          {sortDir === 'asc' ? <ArrowUp className="w-4 h-4" /> : <ArrowDown className="w-4 h-4" />}
+        </button>
+      </div>
+    );
+  }
   return (
-    <div className={`flex flex-wrap items-center gap-1.5 ${className}`} role="group" aria-label="Sort by">
+    <div className={`flex flex-wrap items-center gap-1.5 ${className}`} role="group" aria-label="Sort by" data-sortbar>
       <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide mr-1" style={{ color: 'var(--text-muted)' }}>
         <ArrowUpDown className="w-3 h-3" /> Sort
       </span>

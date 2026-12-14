@@ -14,7 +14,7 @@ async function today(start: string, created: string, history: unknown[], more: R
   };
   const prisma = {
     scorecardConfig: { findFirst: async () => null },
-    department: { findUnique: async () => ({ name: 'Projects' }) },
+    department: { findUnique: async () => ({ name: 'GCP-Tech' }) },
     user: { findMany: async () => [{ id: 'A', fullName: 'A', workCountry: 'IN', workState: 'KA' }] },
     task: { findMany: async () => [row, ...more.map((o) => ({ ...row, ...o }))] },
     customerCall: { findMany: async () => [] },

@@ -1,4 +1,6 @@
-import { Navigate } from 'react-router-dom';
+import { prefetchTask } from '../../features/tasks/hooks';
+import { useState } from 'react';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { useViewOnly } from '../../lib/permissions/useViewOnly';
 import { endOf } from '../../lib/utils/overdue';
 import { WORK_DAY_MINUTES } from '@taskapp/shared-types';
@@ -16,6 +18,10 @@ import { WeekPlanner } from '../../features/tasks/WeekPlanner';
 import { CountUp } from '../../components/ui/CountUp';
 import { HoldNote } from "../../components/ui/HoldNote";
 import { FirstName } from '../../components/ui/FirstName';
+import { PhoneTaskRow } from '../../components/ui/PhoneTaskRow';
+import { Fab } from '../../components/ui/Fab';
+import { useIsMobile } from '../../lib/useIsMobile';
+import { usePermission } from '../../lib/permissions/usePermission';
 
 function TaskTimerActionButton({ taskId, isRunning }: { taskId: string; isRunning: boolean }) {
   const clockIn  = useClockIn(taskId);
@@ -55,6 +61,10 @@ function MyTasksBody() {
   const { data, isLoading, isError } = usePersonalDashboard();
   const currentUser = useSessionStore((s) => s.currentUser);
   const myId = currentUser?.id;
+  const [allDone, setAllDone] = useState(false);
+  const isMobile = useIsMobile();
+  const canCreate = usePermission('task.create');
+  const navigate = useNavigate();
 
   if (isLoading) return <ContentLoader />;
 
@@ -90,24 +100,13 @@ function MyTasksBody() {
   // counted by the server in pieces of work (subtasks included) against what was finished this month
   const doneCount = d.progress?.done_pieces ?? recentlyCompleted.length;
   const progressPct = d.progress?.percent ?? (openTasks.length + doneCount > 0 ? Math.round((doneCount / (openTasks.length + doneCount)) * 100) : 0);
+  // what the percentage is out of: what is still open plus what was finished this month
+  const pieceCount = doneCount + (d.progress?.open_pieces ?? openTasks.length);
   const inProgressCount = (openTasks as any[]).filter((t) => t.status?.category === "in_progress" && !t.status?.requires_hold_reason).length;
   const today = new Date();
   const tileTone = ["tile-coral", "tile-violet", "tile-blue"];
 
-  return (
-    <div className="space-y-5 animate-fade-in">
-      {/* Greeting */}
-      <div className="page-head !mb-0">
-        <div>
-          <p className="text-sm font-semibold" style={{ color: "var(--ink-3)" }}>{today.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</p>
-          <h1>{hello}, <span style={{ color: "var(--brand)" }}>{firstName}</span></h1>
-        </div>
-      </div>
-
-      <CollaboratorInvitesBanner />
-
-      {/* A clock that is stopped by itself (6:30 PM or its planned time) asks the person to clock in again. */}
-      {(() => {
+  const pausedNote = (() => {
         const paused = (openTasks as any[]).filter((t) =>
           t.status?.category === "in_progress" && !t.status?.requires_hold_reason && !t.status?.is_review_status &&
           (t.estimate_unit ?? t.estimateUnit) === 'hours' && !(t.timerStartedAt ?? t.timer_started_at));
@@ -124,12 +123,102 @@ function MyTasksBody() {
             {paused.length === 1 && <TaskTimerActionButton taskId={paused[0].id} isRunning={false} />}
           </div>
         );
-      })()}
+      })();
+
+  if (isMobile) {
+    const finished = allDone ? recentlyCompleted : recentlyCompleted.slice(0, 3);
+    return (
+      <div className="m-home animate-fade-in">
+        <div className="m-hello">
+          <p>{today.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</p>
+          <h1>{hello}, {firstName}</h1>
+        </div>
+        <div className="m-figures">
+          {stats.map((st) => (
+            <Link key={st.label} to={st.href} style={{ color: st.value > 0 ? st.color : undefined }}>
+              <b>{st.value}</b><span>{st.label}</span>
+            </Link>
+          ))}
+        </div>
+        <div className="m-progress" role="img" aria-label={`${progressPct}% of this month's work is finished`}>
+          <div><i style={{ width: `${progressPct}%` }} /></div>
+          <span>{doneCount} of {pieceCount} finished this month · {progressPct}%</span>
+        </div>
+
+        <CollaboratorInvitesBanner />
+        {pausedNote}
+
+        <h2 className="m-head">Open tasks <Link to="/tasks" state={{ myTasks: true }}>See all</Link></h2>
+        <div className="m-list">
+          {openTasks.map((t: any) => {
+            const hasTimer = Boolean(t.timerStartedAt ?? t.timer_started_at);
+            const loggedMins = t.totalLoggedMinutes ?? t.total_logged_minutes ?? 0;
+            const isDayBased = !((t.estimate_unit ?? t.estimateUnit) === 'hours' && Number(t.estimate_value ?? t.estimateValue ?? 0) > 0);
+            const working = t.status?.category === "in_progress" && !t.status?.requires_hold_reason && !t.status?.is_review_status;
+            return (
+              <PhoneTaskRow key={t.id} t={t} extra={isDayBased ? (
+                <WorkSessionTimer timerStartedAt={null} totalLoggedMinutes={0} size="chip" estimateUnit="days" paused={!!t.status?.requires_hold_reason} estimateMinutes={t.estimate_value ? t.estimate_value * WORK_DAY_MINUTES : null} dueDate={t.effective_due_date ?? t.due_date ?? t.dueDate ?? null} startDate={t.start_date ?? t.startDate ?? null} halfDay={!!t.day_portion} overdueWaived={!!(t.overdue_waived ?? t.overdueWaived)} overdue={typeof t.is_overdue === 'boolean' ? t.is_overdue : null} />
+              ) : (
+                <>
+                  {(hasTimer || loggedMins > 0) && <WorkSessionTimer timerStartedAt={t.timerStartedAt ?? t.timer_started_at ?? null} totalLoggedMinutes={loggedMins} size="chip" />}
+                  {working && <TaskTimerActionButton taskId={t.id} isRunning={hasTimer} />}
+                </>
+              )} />
+            );
+          })}
+          {openTasks.length === 0 && <p className="m-empty">All caught up. No open tasks.</p>}
+        </div>
+
+        {toReview.length > 0 && (
+          <>
+            <h2 className="m-head">Waiting for your review</h2>
+            <div className="m-list">
+              {toReview.map((t: any) => <PhoneTaskRow key={t.id} t={t} showOwner />)}
+            </div>
+          </>
+        )}
+
+        <h2 className="m-head">Your week</h2>
+        <div className="m-week"><WeekPlanner tasks={openTasks} finished={recentlyCompleted} past={d.calendar_done ?? []} /></div>
+
+        <h2 className="m-head">Recently finished</h2>
+        <div className="m-list">
+          {finished.map((t: any) => (
+            <Link key={`${t.kind}-${t.id}`} to={t.kind === 'call' ? `/tasks?view=calls&call=${t.id}` : taskPath(t)} className="m-item tone-green">
+              <span className="m-item-lead m-item-status"><CheckCircle2 className="h-5 w-5" /></span>
+              <span className="min-w-0 flex-1">
+                <span className="m-item-title">{t.title}</span>
+                <span className="m-item-meta"><span>{t.kind === 'call' ? 'Call' : t.kind === 'subtask' ? `Subtask of ${t.parent_title ?? 'a task'}` : 'Task'}</span></span>
+              </span>
+            </Link>
+          ))}
+          {recentlyCompleted.length === 0 && <p className="m-empty">Nothing yet.</p>}
+        </div>
+        {recentlyCompleted.length > 3 && <button type="button" className="m-textbtn" onClick={() => setAllDone((v) => !v)}>{allDone ? 'Show fewer' : `Show all ${recentlyCompleted.length}`}</button>}
+
+        {canCreate && <Fab actions={[{ label: 'New task', icon: Zap, onClick: () => navigate('/tasks?new=1') }]} />}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5 animate-fade-in">
+      {/* Greeting */}
+      <div className="page-head !mb-0">
+        <div>
+          <p className="text-sm font-semibold" style={{ color: "var(--ink-3)" }}>{today.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</p>
+          <h1>{hello}, <span style={{ color: "var(--brand)" }}>{firstName}</span></h1>
+        </div>
+      </div>
+
+      <CollaboratorInvitesBanner />
+
+      {pausedNote}
 
       {/* Progress hero + this week */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] items-stretch">
         {/* The card keeps the size it always had (the week planner beside it decides the height); its contents scale to that size */}
-        <section className="hero-card min-h-[19rem] lg:min-h-0 [container-type:size] overflow-hidden">
+        <section className="hero-card min-h-[15rem] sm:min-h-[19rem] lg:min-h-0 [container-type:size] overflow-hidden">
           <div className="relative z-10 flex h-full flex-col justify-between gap-[3cqh]">
             <div className="flex items-start justify-between gap-3">
               <p className="font-extrabold opacity-95" style={{ fontSize: "clamp(1.05rem, 7.5cqh, 1.9rem)" }}>Your progress</p>
@@ -152,7 +241,7 @@ function MyTasksBody() {
               </div>
             </div>
             <div>
-              <div className="flex items-center justify-between font-extrabold" style={{ fontSize: "clamp(0.9rem, 5.5cqh, 1.3rem)", marginBottom: "1.2cqh" }}><span>Finished</span><span className="tabular-nums">{progressPct}%</span></div>
+              <div className="flex items-center justify-between font-extrabold" style={{ fontSize: "clamp(0.9rem, 5.5cqh, 1.3rem)", marginBottom: "1.2cqh" }}><span>{doneCount} of {pieceCount} finished</span><span className="tabular-nums">{progressPct}%</span></div>
               <div className="rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,0.25)", height: "max(0.6rem, 3cqh)" }}>
                 <div className="h-full rounded-full" style={{ width: `${progressPct}%`, background: "#ffffff" }} />
               </div>
@@ -160,21 +249,21 @@ function MyTasksBody() {
           </div>
         </section>
 
-        <WeekPlanner tasks={openTasks} finished={recentlyCompleted} />
+        <WeekPlanner tasks={openTasks} finished={recentlyCompleted} past={d.calendar_done ?? []} />
       </div>
 
-      {/* Numbers */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {/* Numbers: three across everywhere (on a phone, small tiles with the icon above the number instead of three full-width bars) */}
+      <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
         {stats.map((s, i) => {
           const Icon = s.icon;
           return (
-            <Link key={s.label} to={s.href} className={`group flex items-center gap-3.5 rounded-[18px] p-4 hover:-translate-y-0.5 transition-transform ${tileTone[i].replace("tile-", "tone-")}`} style={{ background: "var(--tone-soft)", border: "1px solid color-mix(in srgb, var(--tone) 28%, var(--surface))" }}>
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full" style={{ background: "var(--surface)", color: "var(--tone)", border: "1px solid color-mix(in srgb, var(--tone) 30%, var(--surface))" }}><Icon className="w-5 h-5" /></span>
+            <Link key={s.label} to={s.href} className={`group flex min-w-0 flex-col items-start gap-2 rounded-[18px] p-3 sm:flex-row sm:items-center sm:gap-3.5 sm:p-4 hover:-translate-y-0.5 transition-transform ${tileTone[i].replace("tile-", "tone-")}`} style={{ background: "var(--tone-soft)", border: "1px solid color-mix(in srgb, var(--tone) 28%, var(--surface))" }}>
+              <span className="flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full" style={{ background: "var(--surface)", color: "var(--tone)", border: "1px solid color-mix(in srgb, var(--tone) 30%, var(--surface))" }}><Icon className="w-4 h-4 sm:w-5 sm:h-5" /></span>
               <div className="min-w-0">
                 <p className="text-2xl font-extrabold leading-none" style={{ color: "var(--ink)" }}><CountUp value={s.value} /></p>
                 <p className="mt-1 text-xs font-semibold" style={{ color: "var(--ink-3)" }}>{s.label}</p>
               </div>
-              <ChevronRight className="ml-auto w-4 h-4 opacity-0 group-hover:opacity-100 transition-opacity" style={{ color: "var(--ink-3)" }} />
+              <ChevronRight className="ml-auto hidden sm:block w-4 h-4 opacity-0 group-hover:opacity-100 transition-opacity" style={{ color: "var(--ink-3)" }} />
             </Link>
           );
         })}
@@ -201,7 +290,7 @@ function MyTasksBody() {
               <div key={t.id} className="list-row flex-wrap">
                 <span className={`tile tile-solid ${tone}`}><StatusIcon className="w-5 h-5" /></span>
                 <div className="min-w-0 flex-1 basis-56">
-                  <Link to={taskPath(t)} state={taskState(t)} className="font-bold hover:underline break-words leading-snug block w-fit max-w-full" style={{ color: "var(--ink)" }}>{t.title}</Link>
+                  <Link to={taskPath(t)} state={taskState(t)} onMouseEnter={() => prefetchTask(t.id)} className="font-bold hover:underline break-words leading-snug block w-fit max-w-full" style={{ color: "var(--ink)" }}>{t.title}</Link>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs" style={{ color: "var(--ink-3)" }}>
                     {t.status && <span className={`chip ${tone.replace('tile-', 'chip-')}`}>{t.status.label}</span>}
                     {(t.subtask_count ?? 0) > 0 && (
@@ -214,7 +303,7 @@ function MyTasksBody() {
                 <div className="flex items-center gap-2 shrink-0">
                   {isInProgress && !isDayBased && <TaskTimerActionButton taskId={t.id} isRunning={hasTimer} />}
                   {isDayBased ? (
-                    <WorkSessionTimer timerStartedAt={null} totalLoggedMinutes={0} size="chip" estimateUnit="days" estimateMinutes={t.estimate_value ? t.estimate_value * WORK_DAY_MINUTES : null} dueDate={t.effective_due_date ?? t.due_date ?? t.dueDate ?? null} startDate={t.start_date ?? t.startDate ?? null} halfDay={!!t.day_portion} overdueWaived={!!(t.overdue_waived ?? t.overdueWaived)} overdue={typeof t.is_overdue === 'boolean' ? t.is_overdue : null} />
+                    <WorkSessionTimer timerStartedAt={null} totalLoggedMinutes={0} size="chip" estimateUnit="days" paused={!!t.status?.requires_hold_reason} estimateMinutes={t.estimate_value ? t.estimate_value * WORK_DAY_MINUTES : null} dueDate={t.effective_due_date ?? t.due_date ?? t.dueDate ?? null} startDate={t.start_date ?? t.startDate ?? null} halfDay={!!t.day_portion} overdueWaived={!!(t.overdue_waived ?? t.overdueWaived)} overdue={typeof t.is_overdue === 'boolean' ? t.is_overdue : null} />
                   ) : (hasTimer || loggedMins > 0) ? (
                     <WorkSessionTimer timerStartedAt={t.timerStartedAt ?? t.timer_started_at ?? null} totalLoggedMinutes={loggedMins} size="chip" />
                   ) : null}
@@ -258,7 +347,8 @@ function MyTasksBody() {
       </div>
 
           <section className="neu-card">
-            <div className="card-head"><h2>Recently finished</h2><span className="chip chip-green">{doneCount}</span></div>
+            {/* the count of what is listed here (it showed the month's finished count, which leaves out calls and last month's work) */}
+            <div className="card-head"><h2>Recently finished</h2><span className="chip chip-green">{recentlyCompleted.length}</span></div>
             <ul className="grid gap-x-6 gap-y-0.5 sm:grid-cols-2 xl:grid-cols-3">
               {recentlyCompleted.map((t: any) => {
                 const kind: 'task' | 'subtask' | 'call' = t.kind === 'call' ? 'call' : t.kind === 'subtask' ? 'subtask' : 'task';
@@ -267,7 +357,7 @@ function MyTasksBody() {
                     <div className="list-row !px-1.5 text-sm">
                       <span className="tile tile-green !w-8 !h-8"><CheckCircle2 className="w-4 h-4" /></span>
                       <span className="min-w-0 flex-1">
-                        <Link to={kind === 'call' ? `/calls?call=${t.id}` : taskPath(t)} className="block w-fit max-w-full font-semibold break-words leading-snug hover:underline" style={{ color: "var(--ink)" }}>{kind === 'subtask' && t.parent_title ? t.parent_title : t.title}</Link>
+                        <Link to={kind === 'call' ? `/tasks?view=calls&call=${t.id}` : taskPath(t)} className="block w-fit max-w-full font-semibold break-words leading-snug hover:underline" style={{ color: "var(--ink)" }}>{kind === 'subtask' && t.parent_title ? t.parent_title : t.title}</Link>
                         {kind === 'subtask' && t.parent_title && <span className="block text-[11px] break-words" style={{ color: "var(--ink-3)" }}>↳ {t.title}</span>}
                       </span>
                       <span className={`chip ${kind === 'call' ? 'chip-teal' : 'chip-blue'}`}>{kind === 'call' ? 'Call' : kind === 'subtask' ? 'Subtask' : 'Task'}</span>

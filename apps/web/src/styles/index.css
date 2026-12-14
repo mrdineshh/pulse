@@ -1682,9 +1682,9 @@ button.cal-day:hover { background: var(--brand-soft) !important; color: var(--br
 .fm-sort { padding-top: .8rem; border-top: 1px solid var(--line); }
 
 /* anything still using the plain input look for dates or times stays inside the same family */
-input[type="date"], input[type="time"], input[type="datetime-local"], input[type="month"] { color-scheme: light; min-height: 2.5rem; border-radius: 999px; }
+input[type="date"], input[type="time"], input[type="datetime-local"], input[type="month"] { color-scheme: light; min-height: var(--field-h); border-radius: 999px; }
 .dark input[type="date"], .dark input[type="time"], .dark input[type="datetime-local"], .dark input[type="month"] { color-scheme: dark; }
-.pk-time { width: 11rem; flex-shrink: 0; min-height: 2.5rem; padding: .45rem .8rem; border-radius: 999px; font: 600 .84rem var(--font-sans, inherit); background: var(--surface) !important; color: var(--ink) !important; border: 1px solid var(--line) !important; }
+.pk-time { width: 11rem; flex-shrink: 0; min-height: var(--field-h); padding: .45rem .8rem; border-radius: 999px; font: 600 .84rem var(--font-sans, inherit); background: var(--surface) !important; color: var(--ink) !important; border: 1px solid var(--line) !important; }
 .pk-time:disabled { opacity: .5; }
 .cal { width: 23rem; padding: 1rem .95rem .8rem; }
 .cal-title { font-size: 1.1rem; }
@@ -1744,7 +1744,8 @@ input[type="date"], input[type="time"], input[type="datetime-local"], input[type
 }
 
 /* ═══ Fields: every text box, text area, tick box and file box in one look (same family as the dropdowns) ═══ */
-:root { --field-h: 2.65rem; }
+:root { --field-h: 2.35rem; } /* the same height as a button and a drop-down, so a box beside either lines up */
+@media (max-width: 767px) { :root { --field-h: 2.65rem; } } /* a thumb needs the taller box */
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([type="hidden"]):not(.nsel-search):not(.pk-time):not(.filter-search input):not(.dd-search input):not([style*="transparent"]),
 .neu-input {
   border-radius: 999px !important; background-color: var(--surface) !important; border: 1px solid var(--line) !important; color: var(--ink);

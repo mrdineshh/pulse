@@ -1,9 +1,10 @@
 import { Body, Controller, Get, Headers, Param, Patch, Post, Query } from '@nestjs/common';
-import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { ApiTags } from '@nestjs/swagger';
 import { NotificationsService } from './notifications.service';
 import { WebPushService } from './push/web-push.service';
+import { DevicePushService } from './push/device-push.service';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { AccessTokenPayload } from '../auth/auth.service';
@@ -26,6 +27,29 @@ class WebPushUnsubscribeDto {
   @IsString()
   @MaxLength(1000)
   endpoint!: string;
+}
+
+/** A phone running the Pulse app tells the server how to reach it (a Firebase Cloud Messaging token). */
+class RegisterDeviceDto {
+  @IsString()
+  @MinLength(20)
+  @MaxLength(4096)
+  token!: string;
+
+  @IsIn(['android', 'ios'])
+  platform!: 'android' | 'ios';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  app_version?: string;
+}
+
+class UnregisterDeviceDto {
+  @IsString()
+  @MinLength(20)
+  @MaxLength(4096)
+  token!: string;
 }
 
 class BroadcastDto {
@@ -73,6 +97,7 @@ export class NotificationsController {
     private readonly notifications: NotificationsService,
     private readonly prisma: PrismaService,
     private readonly webPush: WebPushService,
+    private readonly devicePush: DevicePushService,
   ) {}
 
   /** The public key a browser needs to subscribe to push alerts. */
@@ -91,11 +116,23 @@ export class NotificationsController {
     return this.webPush.unsubscribe(user.sub, dto.endpoint);
   }
 
-  /** Sends a test alert to every browser the caller has registered. */
+  /** The phone app registers itself so the server can send it alerts (a person may have several phones). */
+  @Post('devices')
+  registerDevice(@CurrentUser() user: AccessTokenPayload, @Body() dto: RegisterDeviceDto) {
+    return this.devicePush.register(user.sub, { token: dto.token, platform: dto.platform, appVersion: dto.app_version });
+  }
+
+  /** Stops alerts to one phone (signing out of the app). */
+  @Post('devices/unregister')
+  unregisterDevice(@CurrentUser() user: AccessTokenPayload, @Body() dto: UnregisterDeviceDto) {
+    return this.devicePush.unregister(user.sub, dto.token);
+  }
+
+  /** Sends a test alert to every phone the caller has registered (a browser tests itself, in the page). */
   @Post('web-push/test')
   async webPushTest(@CurrentUser() user: AccessTokenPayload) {
-    const delivered = await this.webPush.sendToUser(user.sub, { title: 'Pulse test alert', body: 'Alerts are working on this device.', url: '/notifications', tag: `test-${Date.now()}` });
-    return { delivered, devices: await this.webPush.count(user.sub) };
+    const alert = { title: 'Pulse test alert', body: 'Alerts are working on this device.', url: '/notifications', tag: `test-${Date.now()}` };
+    return { phone: await this.devicePush.sendToUser(user.sub, alert) };
   }
 
   /** Admin only: send a message to everyone, some departments, or chosen people. */

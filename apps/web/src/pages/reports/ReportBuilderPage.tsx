@@ -108,7 +108,7 @@ function ReportBuilderBody() {
 
   return (
     <div className="space-y-5 animate-fade-in">
-      <div className="page-banner"><div className="flex items-center gap-3.5">
+      <div className="page-banner m-plain"><div className="flex items-center gap-3.5">
         <span className="page-banner-ico"><BarChart3 className="w-5 h-5" /></span>
         <div>
           <h1>{isEditing ? "Edit Report" : "New Report"}</h1>
@@ -251,7 +251,7 @@ function ReportBuilderBody() {
         </div>
 
         {/* Preview panel */}
-        <div className="space-y-4">
+        <div className="flex flex-col gap-4">
           {previewReport.isError && (
             <div className="neu-card flex items-center gap-3 tone-coral" style={{ background: "var(--tone-soft)" }}>
               <AlertCircle className="w-5 h-5 shrink-0" />
@@ -284,7 +284,7 @@ function ReportBuilderBody() {
             </div>
           ))}
           {!previewReport.data && (
-            <div className="neu-card flex flex-col items-center py-14 text-center">
+            <div className="neu-card flex flex-1 flex-col items-center justify-center py-14 text-center">
               <span className="tile tile-violet !w-14 !h-14 !rounded-2xl mb-3"><BarChart3 className="w-7 h-7" /></span>
               <p className="text-sm font-semibold" style={{ color: "var(--text-muted)" }}>Pick metrics and click Preview</p>
               <p className="text-xs mt-1" style={{ color: "var(--text-faint)" }}>Your report data will appear here.</p>

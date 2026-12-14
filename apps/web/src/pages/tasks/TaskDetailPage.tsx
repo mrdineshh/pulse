@@ -1,3 +1,4 @@
+import { useIsMobile } from '../../lib/useIsMobile';
 import { useViewOnly } from '../../lib/permissions/useViewOnly';
 import { earliestPastDate, lastExtensionDay } from '../../features/tasks/backdate';
 import { RemindFromMine } from '../../components/ui/RemindFromMine';
@@ -37,7 +38,7 @@ import { sanitizeHtml } from '../../lib/utils/sanitize';
 import { Badge } from '../../components/Badge';
 import { NeuSelect } from '../../components/NeuSelect';
 import { NeuDatePicker } from '../../components/NeuDatePicker';
-import { ListTree, Phone, ShieldAlert, ClipboardCheck, Plus, Moon, Users, Clock, CheckCircle, CheckCircle2, RotateCcw, Play, Archive, Trash2, Pencil, AlertTriangle, X, Paperclip, FileText, Activity, ChevronRight, Calendar, MessageSquare, Send, Pause, History, Hourglass, MessageSquarePlus } from 'lucide-react';
+import { ListTree, Phone, ShieldAlert, ClipboardCheck, Plus, Moon, Users, Clock, CheckCircle, CheckCircle2, RotateCcw, Play, Archive, Trash2, Pencil, AlertTriangle, X, Paperclip, FileText, Activity, ChevronRight, Calendar, MessageSquare, Send, Pause, History, Hourglass, MessageSquarePlus, MoreVertical } from 'lucide-react';
 import { ApprovalBanner } from '../../features/tasks/ApprovalBanner';
 import { Popup, AttentionChip } from '../../components/ui/Popup';
 import { UpdatedEnd } from '../../features/tasks/UpdatedEnd';
@@ -62,11 +63,33 @@ import { CountUp } from '../../components/ui/CountUp';
 import { FirstName } from '../../components/ui/FirstName';
 import { useShortName } from '../../lib/names';
 
+/** What can be done next: part of the page on a computer, a bar fixed at the bottom of the screen on a phone. */
+function NextSteps({ phone, children }: { phone: boolean; children: React.ReactNode }) {
+  const [all, setAll] = useState(false);
+  if (!phone) return (
+    <div className="mt-5 pt-4" style={{ borderTop: '1px solid var(--line)' }}>
+      <p className="section-label">Next step</p>
+      {children}
+    </div>
+  );
+  return (
+    <Portal>
+      <div className={`m-actionbar ${all ? 'all' : ''}`} role="group" aria-label="Next step">
+        {children}
+        <button type="button" className="m-actionbar-more" onClick={() => setAll((v) => !v)} aria-expanded={all} aria-label="All next steps"><MoreVertical className="h-5 w-5" /></button>
+      </div>
+    </Portal>
+  );
+}
+
 export function TaskDetailPage() {
   return <TaskRoute>{(id) => <TaskDetailView key={id} id={id} />}</TaskRoute>;
 }
 
 function TaskDetailView({ id }: { id: string }) {
+  const isMobile = useIsMobile();
+  // on a phone the page is three tabs; a link to the subtasks opens that one
+  const [tab, setTab] = useState<'details' | 'updates' | 'subtasks'>(() => (window.location.hash === '#subtasks' ? 'subtasks' : 'details'));
   const [timeRequestOpen, setTimeRequestOpen] = useState(false);
   const [completeDialog, setCompleteDialog] = useState<{ toStatusId: string; late: boolean; noTime: boolean; offDay: boolean } | null>(null);
   const queryClient = useQueryClient();
@@ -427,6 +450,8 @@ function TaskDetailView({ id }: { id: string }) {
     if (currentStatus?.category === 'done' && !isManagerOrAdmin) return false;
     const to = statuses?.find((st: any) => st.id === t.to_status_id);
     if (to?.requires_hold_reason) return false;
+    // "Resume work" already does this move; showing "In progress" beside it is the same button twice.
+    if (canResumeNow && to?.id === workStatus?.id) return false;
     if (pastLocked && to?.category === 'in_progress' && !to?.is_review_status) return false;
     if (to?.category === 'todo' && currentStatus?.category !== 'todo' && !isManagerOrAdmin) return false;
     return true;
@@ -598,49 +623,57 @@ function TaskDetailView({ id }: { id: string }) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 m-task" data-tab={tab}>
       {endDateDialog}
+      {isMobile && (
+        <div className="m-tabsrow" role="tablist" aria-label="Parts of this task">
+          {([['details', 'Details'], ['updates', `Updates${comments?.length ? ` (${comments.length})` : ''}`], ...(isSubtask ? [] : [['subtasks', `Subtasks${subtasks?.items?.length ? ` (${subtasks.items.length})` : ''}`]])] as ['details' | 'updates' | 'subtasks', string][]).map(([key, label]) => (
+            <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>{label}</button>
+          ))}
+        </div>
+      )}
+      {/* above both columns, so the title card and the Stage panel start on the same line */}
+      <TaskPageTools taskId={id!} />
+      {/* What needs attention on this task: small buttons that open a pop-up, instead of boxes in the page */}
+      <div className="flex flex-wrap items-center gap-2 empty:hidden">
+        <ApprovalBanner taskId={id!} />
+        {isManagerOrAdmin && <TaskChangeRequests taskId={id!} />}
+        {(task as any).collaborated && !isProject && isAssignee && !isManagerOrAdmin && currentStatus?.category === 'todo' && (
+          <AttentionChip label="Your turn on this shared task" tone="blue" icon={<Users className="h-3.5 w-3.5" />} onClick={() => setAttention('turn')} />
+        )}
+        {currentStatus?.category === 'cancelled' && isManagerOrAdmin && !(task as any)?.marks_status && (
+          <AttentionChip label="Decide the marks of this cancelled task" tone="amber" icon={<AlertTriangle className="h-3.5 w-3.5" />} onClick={() => setAttention('cancelled')} />
+        )}
+        {(task as any)?.marks_status === 'pending' && (
+          <AttentionChip label={isManagerOrAdmin ? 'Marks waiting for your decision' : viewOnly ? 'Marks waiting for a decision' : 'Marks waiting for your manager'} tone="amber" icon={<AlertTriangle className="h-3.5 w-3.5" />} onClick={() => setAttention('marks')} />
+        )}
+        {pendingActionRequest && (
+          <AttentionChip label={`${pendingActionRequest.action_type === 'archive' ? 'Archive' : pendingActionRequest.action_type === 'convert_to_call' ? 'Convert-to-call' : actionTitle(pendingActionRequest.action_type)} request pending`} tone="amber" icon={<AlertTriangle className="h-3.5 w-3.5" />} onClick={() => setAttention('request')} />
+        )}
+        {isAssignee && !pendingActionRequest && finishedLate(task as any) && (
+          <AttentionChip label="Counted as late: finished earlier?" tone="amber" icon={<Clock className="h-3.5 w-3.5" />} onClick={() => setAttention('finish')} />
+        )}
+        {isReviewStatus && !isSubtask && (
+          canReviewTask
+            ? <AttentionChip label="Review this task" tone="violet" icon={<Clock className="h-3.5 w-3.5" />} onClick={() => setAttention('review')} />
+            : null
+        )}
+        {isMissingSchedule && !viewOnly && (
+          <AttentionChip label="Add the dates and planned time to start" tone="amber" icon={<AlertTriangle className="h-3.5 w-3.5" />} onClick={() => setAttention('schedule')} />
+        )}
+        {canMarkOverdue && (task as any).entered_for_past_dates && !(task as any).overdue_marked_at && (
+          <button
+            type="button"
+            disabled={markOverdue.isPending}
+            onClick={async () => { if (await appConfirm({ title: 'Mark this entry overdue?', message: 'It will then count as overdue.', confirmLabel: 'Mark overdue', variant: 'danger' })) markOverdue.mutate(undefined); }}
+            className="btn-neu !py-1 !px-3 !text-xs !text-red-500 disabled:opacity-50"
+          >
+            Mark as overdue
+          </button>
+        )}
+      </div>
       <div className="grid gap-5 items-start xl:grid-cols-[minmax(0,1fr)_21rem]">
       <div className="space-y-4 min-w-0">
-        <TaskPageTools taskId={id!} />
-        {/* What needs attention on this task: small buttons that open a pop-up, instead of boxes in the page */}
-        <div className="flex flex-wrap items-center gap-2 empty:hidden">
-          <ApprovalBanner taskId={id!} />
-          {isManagerOrAdmin && <TaskChangeRequests taskId={id!} />}
-          {(task as any).collaborated && !isProject && isAssignee && !isManagerOrAdmin && currentStatus?.category === 'todo' && (
-            <AttentionChip label="Your turn on this shared task" tone="blue" icon={<Users className="h-3.5 w-3.5" />} onClick={() => setAttention('turn')} />
-          )}
-          {currentStatus?.category === 'cancelled' && isManagerOrAdmin && !(task as any)?.marks_status && (
-            <AttentionChip label="Decide the marks of this cancelled task" tone="amber" icon={<AlertTriangle className="h-3.5 w-3.5" />} onClick={() => setAttention('cancelled')} />
-          )}
-          {(task as any)?.marks_status === 'pending' && (
-            <AttentionChip label={isManagerOrAdmin ? 'Marks waiting for your decision' : viewOnly ? 'Marks waiting for a decision' : 'Marks waiting for your manager'} tone="amber" icon={<AlertTriangle className="h-3.5 w-3.5" />} onClick={() => setAttention('marks')} />
-          )}
-          {pendingActionRequest && (
-            <AttentionChip label={`${pendingActionRequest.action_type === 'archive' ? 'Archive' : pendingActionRequest.action_type === 'convert_to_call' ? 'Convert-to-call' : actionTitle(pendingActionRequest.action_type)} request pending`} tone="amber" icon={<AlertTriangle className="h-3.5 w-3.5" />} onClick={() => setAttention('request')} />
-          )}
-          {isAssignee && !pendingActionRequest && finishedLate(task as any) && (
-            <AttentionChip label="Counted as late: finished earlier?" tone="amber" icon={<Clock className="h-3.5 w-3.5" />} onClick={() => setAttention('finish')} />
-          )}
-          {isReviewStatus && !isSubtask && (
-            canReviewTask
-              ? <AttentionChip label="Review this task" tone="violet" icon={<Clock className="h-3.5 w-3.5" />} onClick={() => setAttention('review')} />
-              : null
-          )}
-          {isMissingSchedule && !viewOnly && (
-            <AttentionChip label="Add the dates and planned time to start" tone="amber" icon={<AlertTriangle className="h-3.5 w-3.5" />} onClick={() => setAttention('schedule')} />
-          )}
-          {canMarkOverdue && (task as any).entered_for_past_dates && !(task as any).overdue_marked_at && (
-            <button
-              type="button"
-              disabled={markOverdue.isPending}
-              onClick={async () => { if (await appConfirm({ title: 'Mark this entry overdue?', message: 'It will then count as overdue.', confirmLabel: 'Mark overdue', variant: 'danger' })) markOverdue.mutate(undefined); }}
-              className="btn-neu !py-1 !px-3 !text-xs !text-red-500 disabled:opacity-50"
-            >
-              Mark as overdue
-            </button>
-          )}
-        </div>
 
         {attention === 'schedule' && isMissingSchedule && (
           <Popup title="Add the dates and the planned time to start this task" subtitle={isManagerOrAdmin ? 'Add the dates and planned time so work can start.' : 'Add the dates and planned time to start.'} icon={<Calendar className="h-5 w-5" />} onClose={() => setAttention(null)}>
@@ -841,7 +874,7 @@ function TaskDetailView({ id }: { id: string }) {
           </Popup>
         )}
 
-        <div className="neu-card !p-0 relative">
+        <div className="neu-card !p-0 relative m-p-details">
           <div className="p-5 sm:p-6">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div>
@@ -1044,9 +1077,8 @@ function TaskDetailView({ id }: { id: string }) {
           </div>
 
           {!viewOnly && (visibleTransitions.length > 0 || canHoldNow || canResumeNow) && (
-            <div className="mt-5 pt-4" style={{ borderTop: '1px solid var(--line)' }}>
-              <p className="section-label">Next step</p>
-              <div className="step-grid">
+            <NextSteps phone={isMobile}>
+              <div className="step-grid m-compact">
                 {canResumeNow && (
                   <button type="button" onClick={() => workStatus && handleTransition(workStatus.id)} disabled={transitionTask.isPending} className="step-card tone-green" title="Start working on this task again">
                     <span className="step-ico"><Play className="h-4 w-4" /></span><span><b>Resume work</b><small>Pick it up again</small></span>
@@ -1093,7 +1125,7 @@ function TaskDetailView({ id }: { id: string }) {
                   </button>
                 )}
               </div>
-            </div>
+            </NextSteps>
           )}
 
           </div>
@@ -1102,22 +1134,26 @@ function TaskDetailView({ id }: { id: string }) {
 
 
 
+        <div className="m-p-details empty:hidden">
         {!isSubtask && <CustomFieldsWidget
           taskId={id!}
           departmentId={task.department_id}
           existingValues={(task as any).customFieldValues ?? (task as any).custom_field_values}
           canEdit={canEditTaskSettings}
         />}
+        </div>
 
         {/* Subtasks: a small version of the All Tasks list, right here (no separate page) */}
         {!isSubtask && (
-          <SubtaskMiniList
-            items={subtasks?.items ?? []}
-            footer={canManageSubtasks && !isDoneCategory && !(task as any).parent_task_id ? <SubtaskForm parent={task as any} /> : undefined}
-          />
+          <div className="m-p-subtasks">
+            <SubtaskMiniList
+              items={subtasks?.items ?? []}
+              footer={canManageSubtasks && !isDoneCategory && !(task as any).parent_task_id ? <SubtaskForm parent={task as any} /> : undefined}
+            />
+          </div>
         )}
 
-        <div className="neu-card">
+        <div className="neu-card m-p-updates">
           <div className="mb-3 flex items-start justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span className="tile tile-blue !w-9 !h-9 !rounded-xl shrink-0"><MessageSquare className="h-4 w-4" /></span>
@@ -1223,7 +1259,7 @@ function TaskDetailView({ id }: { id: string }) {
       )}
 
       {/* Details panel */}
-      <aside className="task-aside space-y-4">
+      <aside className="task-aside space-y-4 m-p-details">
         <section className="neu-card">
           {(() => {
             const st: any = (task as any).status;
@@ -1264,7 +1300,7 @@ function TaskDetailView({ id }: { id: string }) {
                   </p>
                   {!daysOnly && mineMinutes !== null && <p className="mt-1 text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>{Math.round((totalLoggedMinutes / 60) * 10) / 10}h by everyone</p>}
                   <p className="mt-1 text-xs font-semibold" style={{ color: 'var(--ink-3)' }}>
-                    {isDoneCategory ? `Finished ${fmtK(endRaw ? dk(new Date(endRaw)) : endK)}` : dueK ? `Due ${fmtK(dueK)}` : 'No end date yet'}
+                    {isDoneCategory ? `Finished ${fmtK(endRaw ? dk(new Date(endRaw)) : endK)}` : dueK ? `Due ${fmtK(((task as any).effective_due_date ?? '').slice(0, 10) || dueK)}` : 'No end date yet'}
                   </p>
                   {!daysOnly && ((task as any).planned_counted_minutes ?? 0) > 0 && (
                     <p className="mt-1 text-xs" style={{ color: 'var(--ink-3)' }}>
@@ -1447,7 +1483,7 @@ function TaskDetailView({ id }: { id: string }) {
           noTime={completeDialog.noTime}
           offDay={completeDialog.offDay}
           dayBased={((task as any)?.estimate_unit ?? (task as any)?.estimateUnit) === 'days'}
-          dueDate={task?.due_date ? String(task.due_date).slice(0, 10) : null}
+          dueDate={task?.due_date ? String((task as any).effective_due_date ?? task.due_date).slice(0, 10) : null}
           startDate={task?.start_date ? String(task.start_date).slice(0, 10) : null}
           busy={transitionTask.isPending}
           onAddTime={() => { setCompleteDialog(null); setTimeRequestOpen(true); }}
@@ -1482,8 +1518,8 @@ function TaskDetailView({ id }: { id: string }) {
                   const waiting = Boolean(pendingActionRequest);
                   type Item = { key: string; tone: string; icon: JSX.Element; title: string; text: string; run: () => void; show: boolean; off?: string | false; serious?: boolean };
                   const items: Item[] = [
-                    { key: 'dates', tone: 'blue', icon: <Calendar className="w-4 h-4" />, title: isManagerOrAdmin ? 'Change the dates' : 'Change my dates', text: isManagerOrAdmin ? 'Set a new start or end date.' : datesLocked ? 'Change the start date (up to 2 working days back). The end date is changed by a manager.' : mayMoveLater ? 'Move the start date back (up to 2 working days) or extend the end date once.' : 'Move the start date back (up to 2 working days). For a later end date, use Request a change.', run: () => { setPanel(null); setTimelineEditing(true); }, show: canDates && !closed },
-                    { key: 'moretime', tone: 'amber', icon: <MessageSquarePlus className="w-4 h-4" />, title: 'Ask for more time or an earlier start', text: 'Ask your manager for a later end date, or a start date more than 2 working days back.', run: () => setPanel('moretime'), show: !isManagerOrAdmin && !closed && (isAssignee || isAcceptedCollaborator || isCreator) },
+                    { key: 'dates', tone: 'blue', icon: <Calendar className="w-4 h-4" />, title: isManagerOrAdmin ? 'Change the dates' : 'Change my dates', text: isManagerOrAdmin ? 'Set a new start or end date.' : datesLocked ? 'Change the start date (up to 2 working days back). The end date is changed by a manager.' : mayMoveLater ? 'Move the start date back (up to 2 working days) or extend the end date once.' : 'Move the start date back (up to 2 working days). Need more than that? You can ask your manager from there.', run: () => { setPanel(null); setTimelineEditing(true); }, show: canDates && !closed },
+                    { key: 'moretime', tone: 'amber', icon: <MessageSquarePlus className="w-4 h-4" />, title: 'Ask for more time or an earlier start', text: 'Ask your manager for a later end date, or a start date more than 2 working days back.', run: () => setPanel('moretime'), show: !canDates && !isManagerOrAdmin && !closed && (isAssignee || isAcceptedCollaborator || isCreator) }, // with the date editor on offer, "Ask your manager" sits inside it
                     { key: 'estimate', tone: 'teal', icon: <Clock className="w-4 h-4" />, title: 'Hours a day', text: 'Change how many hours a day this task is planned for (8 at most).', run: () => setPanel('estimate'), show: hoursTask && canEditTaskSettings && !isSubtask && !closed },
                     { key: 'time', tone: 'green', icon: <Plus className="w-4 h-4" />, title: 'Add time by hand', text: 'Add time for a day inside the task dates.', run: () => { if (isManagerOrAdmin || canReviewTask) setPanel('time'); else { setPanel(null); setTimeRequestOpen(true); } }, show: hoursTask && (isAssignee || isManagerOrAdmin || canReviewTask) },
                     { key: 'overtime', tone: 'violet', icon: <Moon className="w-4 h-4" />, title: 'Worked outside working hours', text: 'Ask to count work outside working hours.', run: () => setPanel('overtime'), show: !(task as any).is_group && (isAssignee || isAcceptedCollaborator || isManagerOrAdmin || canReviewTask) && currentStatus?.category !== 'todo' },

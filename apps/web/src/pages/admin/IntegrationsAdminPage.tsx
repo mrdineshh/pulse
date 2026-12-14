@@ -53,7 +53,7 @@ function SmtpCard() {
         {isLoading ? (
           <ContentLoader compact />
         ) : (
-          <>
+          <div className="grid gap-4 xl:grid-cols-2 items-start">
             <div>
               <label className="block text-xs font-medium mb-1.5" style={{ color: "var(--text-muted)" }}>Host</label>
               <input value={host} onChange={(e) => setHost(e.target.value)} placeholder="smtp-relay.gmail.com" className="neu-input" />
@@ -86,7 +86,7 @@ function SmtpCard() {
               />
             </div>
 
-            <div className="flex items-center gap-3 pt-1">
+            <div className="flex items-center gap-3 pt-1 xl:col-span-2">
               <button type="submit" disabled={upsert.isPending} className="btn-primary gap-2">
                 {upsert.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
                 Save Settings
@@ -98,7 +98,7 @@ function SmtpCard() {
             </div>
 
             {test.data && (
-              <div className={`flex items-center gap-2 rounded-xl p-3 text-xs bg-[var(--surface)] border-2 text-[color:var(--ink)]  ${(test.data as any).success === false ? 'border-red-600' : 'border-emerald-600'}`}>
+              <div className={`xl:col-span-2 flex items-center gap-2 rounded-xl p-3 text-xs bg-[var(--surface)] border-2 text-[color:var(--ink)]  ${(test.data as any).success === false ? 'border-red-600' : 'border-emerald-600'}`}>
                 {(test.data as any).success === false ? (
                   <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
                 ) : (
@@ -109,12 +109,12 @@ function SmtpCard() {
             )}
 
             {test.isError && (
-              <div className="flex items-center gap-2 rounded-xl p-3 text-xs bg-[var(--surface)] border-2 border-red-600 text-[color:var(--ink)] ">
+              <div className="xl:col-span-2 flex items-center gap-2 rounded-xl p-3 text-xs bg-[var(--surface)] border-2 border-red-600 text-[color:var(--ink)] ">
                 <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
                 <span>Failed to send test email. Check server configuration.</span>
               </div>
             )}
-          </>
+          </div>
         )}
       </form>
     </div>
@@ -126,9 +126,7 @@ export function IntegrationsAdminPage() {
   return (
     <div className="space-y-4">
       <p className="text-sm" style={{ color: 'var(--text-muted)' }}>What Pulse connects to: outgoing email is the only integration.</p>
-      <div className="grid gap-4 xl:grid-cols-2 items-start">
-        <SmtpCard />
-      </div>
+      <SmtpCard />
     </div>
   );
 }

@@ -160,7 +160,7 @@ export function PrioritiesAdminPage() {
               <p className="text-xs text-[color:var(--ink-3)]">Configure priority levels, badge colors, and default selection</p>
             </div>
           </div>
-          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[var(--surface-3)] text-[color:var(--ink-2)]">
+          <span className="shrink-0 whitespace-nowrap text-xs font-semibold px-2.5 py-1 rounded-full bg-[var(--surface-3)] text-[color:var(--ink-2)]">
             {priorities?.length ?? 0} Priorities
           </span>
         </div>
@@ -196,7 +196,7 @@ export function PrioritiesAdminPage() {
         {/* Priorities table */}
         <div className="overflow-x-auto">
           <SortChips sort={prioritySort} className="sticky left-0 px-4 py-2" />
-          <table className="neu-table">
+          <table className="m-fold neu-table">
             <thead>
               <tr>
                 <SortTh label="Preview" sortKey="label" sort={prioritySort} className="px-4" />
@@ -365,7 +365,7 @@ export function PrioritiesAdminPage() {
         {/* Custom fields table */}
         <div className="overflow-x-auto">
           <SortChips sort={fieldSort} className="sticky left-0 px-4 py-2" />
-          <table className="neu-table">
+          <table className="m-fold neu-table">
             <thead>
               <tr>
                 <SortTh label="Order" sortKey="order" sort={fieldSort} align="center" className="px-3 w-20 text-center" />

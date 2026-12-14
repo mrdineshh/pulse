@@ -1,8 +1,8 @@
-import { appConfirm, markConfirmed, recentlyConfirmed, type ConfirmOptions } from '../components/ConfirmHost';
+import { appConfirm, recentlyConfirmed, takeYes, type ConfirmOptions } from '../components/ConfirmHost';
 
 /**
  * Pulse asks before it does anything big: something that changes access, rules, settings or scores for other people, or that cannot be
- * undone. This is the one list of those actions. It sits in front of every change the app sends to the server, so a new button or page
+ * undone, and before every delete. This is the one list of those actions. It sits in front of every change the app sends to the server, so a new button or page
  * is covered without anybody having to remember. A pop-up that a page already showed for the same click is not shown twice.
  */
 type Body = Record<string, unknown> | undefined;
@@ -37,7 +37,11 @@ const RULES: Rule[] = [
   { method: 'PATCH', path: /^\/departments\/[^/]+$/, ask: (b) => warn('Change this department?', b && 'is_active' in b ? 'Switching a department on or off changes who sees its tasks, calls and scores.' : 'Its name changes everywhere it is shown.') },
   { method: 'PATCH', path: /^\/organization-settings$/, ask: () => warn('Save the organisation settings?', 'The name and the time zone change for everyone. The time zone moves every due date, reminder and the hours emails are sent.', 'Save the settings') },
   { method: 'POST', path: /^\/holiday-calendars\/sync$/, ask: () => warn('Update the holidays from the live calendar?', 'Working days, due dates, overdue work and scores change for people in the regions that are updated.', 'Update holidays') },
-  { method: ['POST', 'DELETE'], path: /^\/holiday-calendars/, ask: () => warn('Change the holiday calendar?', 'Working days, due dates, overdue work and scores change for everyone in that region.') },
+  { method: 'DELETE', path: /^\/holiday-calendars\/[^/]+\/holidays\//, ask: () => danger('Remove this holiday?', 'Working days, due dates, overdue work and scores change for everyone in that region.', 'Remove it') },
+  { method: 'DELETE', path: /^\/holiday-calendars\//, ask: () => danger('Delete this holiday calendar?', 'All its holidays go with it, and due dates and scores change for everyone in that region. This cannot be undone.', 'Delete it') },
+  { method: 'DELETE', path: /^\/users\/[^/]+\/access-grants\//, ask: () => danger('Remove this extra access?', 'The person loses it straight away.', 'Remove it') },
+  { method: 'DELETE', path: /^\/leave\//, ask: () => danger('Cancel this leave?', 'It is removed and your team no longer sees it.', 'Cancel the leave') },
+  { method: 'POST', path: /^\/holiday-calendars/, ask: () => warn('Change the holiday calendar?', 'Working days, due dates, overdue work and scores change for everyone in that region.') },
   { method: ['POST', 'PATCH'], path: /^\/priorities/, ask: () => warn('Save this priority?', 'It changes for every task and everyone who picks priorities.') },
   { method: 'DELETE', path: /^\/priorities\//, ask: () => danger('Delete this priority?', 'Tasks that use it are moved to the default priority. This cannot be undone.', 'Delete it') },
   { method: ['POST', 'PATCH'], path: /^\/custom-fields/, ask: () => warn('Save this extra field?', 'It changes the task form for everyone.') },
@@ -65,13 +69,16 @@ const matches = (rule: Rule, method: string, path: string) => (Array.isArray(rul
 /** Called before every change is sent. Returns false when the person says no (nothing is sent). */
 export async function confirmWrite(method: string, rawPath: string, body: unknown): Promise<boolean> {
   const path = rawPath.split('?')[0].replace(/\/+$/, '') || '/';
+  const isDelete = method === 'DELETE';
   const rule = RULES.find((r) => matches(r, method, path));
-  if (!rule) return true;
-  const options = rule.ask((body ?? undefined) as Body, path);
+  // a delete always asks, listed above or not
+  const options = rule ? rule.ask((body ?? undefined) as Body, path) : isDelete ? danger('Delete this?', 'This cannot be undone.', 'Delete') : null;
   if (!options) return true;
+  // only a change that needs a yes uses one up (background writes must not), so one yes never covers a second delete
+  const fresh = takeYes();
   // the page just asked the same person about this same click: once is enough
-  if (recentlyConfirmed()) return true;
+  if (isDelete ? fresh : recentlyConfirmed()) return true;
   const ok = await appConfirm(options);
-  if (ok) markConfirmed();
+  takeYes();
   return ok;
 }

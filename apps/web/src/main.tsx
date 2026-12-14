@@ -3,6 +3,8 @@ import ReactDOM from 'react-dom/client';
 import { App } from './app/App';
 import './styles/index.css';
 import './styles/premium.css';
+// last, so the phone layout wins over the desktop rules (see the note at the top of that file)
+import './styles/mobile.css';
 
 import { reloadForNewVersion } from './lib/chunkReload';
 import { useIndianFormats } from './lib/locale';

@@ -91,7 +91,7 @@ describe('email template', () => {
     expect(html).toContain('Average'); // the chart's summary line
     expect(html).toContain('▲ +3'); // the change since the last bar
     expect(html).toContain('Against your best');
-    expect(html).toContain('How it adds up'); // two lists are summarised in one split bar
+    expect(html).not.toContain('How it adds up'); // the tiles and headings already give the counts
     expect(html).toContain('#e2566c'); // the overdue list is red (coral)
     expect(html).not.toMatch(/<script|<canvas|<svg/i);
   });

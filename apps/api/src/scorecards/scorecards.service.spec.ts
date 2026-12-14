@@ -30,7 +30,7 @@ function service(rows: unknown[], opts: { members?: string[]; style?: string; hi
   const members = (opts.members ?? ['A', 'B']).map((id) => ({ id, fullName: id, workCountry: 'IN', workState: 'KA' }));
   const prisma = {
     scorecardConfig: { findFirst: async () => null },
-    department: { findUnique: async () => ({ name: opts.style ?? 'Projects' }) },
+    department: { findUnique: async () => ({ name: opts.style ?? 'GCP-Tech' }) },
     user: { findMany: async () => members },
     task: { findMany: async () => rows },
     customerCall: { findMany: async () => opts.calls ?? [] },
@@ -107,7 +107,7 @@ describe('ScorecardsService.computeDepartmentScorecards edge cases', () => {
   it('works for every scoring style, including calls with no tasks and tasks with no calls', async () => {
     const calls = [{ ownerId: 'A', detailsPending: false, customerName: 'X', callDate: D('2026-10-07'), durationMinutes: 30 }];
     const rows = [row({ status: { category: 'done', requiresHoldReason: false, isReviewStatus: false }, completedAt: D('2026-10-08') })];
-    for (const style of ['Projects', 'GCP-Tech', 'Pre-sales', 'Sales', 'Support']) {
+    for (const style of ['GCP-Tech', 'Pre-sales']) {
       expectSane(await service(rows, { style, calls }).computeDepartmentScorecards('d', start, end));
       expectSane(await service([], { style, calls }).computeDepartmentScorecards('d', start, end));
       expectSane(await service(rows, { style }).computeDepartmentScorecards('d', start, end));

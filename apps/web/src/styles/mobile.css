@@ -1,0 +1,575 @@
+/* ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+   PHONE LAYOUT  (screens up to 767px wide, and the Pulse phone app)
+
+   This is the only place that reshapes the app for a phone. It is loaded last, so it wins over the desktop rules.
+   The phone app (/mobile) is this same web app in a native frame, so everything here shows in the app as well.
+
+   How a new screen stays right on a phone without extra work:
+   - Pop-ups: any `role="dialog" aria-modal="true"` is drawn as a bottom sheet (rule "Pop-ups become sheets" below). Build pop-ups with <Popup>.
+   - Pick lists (NeuSelect, .pk-pop) open as a sheet from the bottom.
+   - Wide tables sit in a box that scrolls sideways instead of widening the page.
+   - Menu places come from app/navigation.ts: the bottom bar and "More" sheet are drawn from the same list as the sidebar.
+   Check every new screen at 390px wide (apps/web/scripts/mobile-check.mjs does it for the main pages).
+
+   767px here must stay equal to MOBILE_MAX_WIDTH in src/lib/useIsMobile.ts.
+   ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --m-tab-h: 3.6rem;
+  --m-touch: 2.75rem;
+}
+
+/* ─── Inside the phone app: it behaves like an app, not like a web page ─── */
+html.is-native { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; overscroll-behavior: none; }
+html.is-native :where(button, a, nav, header, .m-tabbar, .m-topbar) { -webkit-user-select: none; user-select: none; }
+/* pages drawn outside the shell (sign-in) keep clear of the status bar and the gesture bar; inside the shell the bars do it themselves */
+html.is-native .auth-page { padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
+
+/* ─── The bits that only exist on a phone (drawn by app/Shell.tsx, app/MobileNav.tsx) ─── */
+.app-shell-phone { padding-top: var(--safe-top); padding-left: var(--safe-left); padding-right: var(--safe-right); gap: 0; overflow: clip; }
+.app-shell-phone .app-panel { background: transparent; }
+
+.m-topbar {
+  flex: 0 0 auto; display: flex; align-items: center; gap: .5rem;
+  min-height: 3.5rem; padding: .35rem .75rem; background: transparent;
+}
+.m-logo { display: flex; align-items: center; justify-content: center; width: var(--m-touch); height: var(--m-touch); flex: 0 0 auto; }
+.m-title { display: flex; align-items: center; }
+.m-title nav { flex-wrap: nowrap; min-width: 0; }
+/* the phone shows where you are, not the whole trail: the Back button is the way up */
+.m-title nav > span:not(:last-child) { display: none; }
+.m-title nav > span:last-child { min-width: 0; }
+.m-title nav > span:last-child > span[aria-hidden] { display: none; }
+.m-title nav > span:last-child > span { font-size: 1.05rem; line-height: 1.2; font-weight: 800; overflow-wrap: anywhere; }
+.m-topbar .btn-back { width: var(--m-touch); min-height: var(--m-touch); height: var(--m-touch); padding: 0; border-radius: 999px; flex: 0 0 auto; justify-content: center; }
+.m-topbar .btn-back span { display: none; }
+.m-topbar .nav-icon-btn { width: var(--m-touch); height: var(--m-touch); flex: 0 0 auto; }
+.m-dot { position: absolute; top: -.1rem; right: -.1rem; width: .65rem; height: .65rem; border-radius: 999px; background: var(--solid-coral, #ef4444); box-shadow: 0 0 0 2px var(--surface); }
+.m-searchrow { flex: 0 0 auto; padding: 0 .75rem .6rem; }
+.m-searchrow > div { width: 100%; }
+.m-searchrow .top-search { width: 100% !important; min-width: 0 !important; }
+
+.m-tabbar {
+  flex: 0 0 auto; display: flex; align-items: stretch; z-index: 30;
+  height: calc(var(--m-tab-h) + var(--safe-bottom)); padding: .3rem .4rem var(--safe-bottom);
+  background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -10px 24px -18px rgba(20, 30, 80, .45);
+}
+.m-tab { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .15rem; border-radius: 14px; color: var(--ink-3); font-weight: 700; background: transparent; border: 0; cursor: pointer; }
+.m-tab-ico { position: relative; display: flex; align-items: center; justify-content: center; width: 3.1rem; height: 1.9rem; border-radius: 999px; transition: background .18s ease, color .18s ease; }
+.m-tab-label { font-size: .68rem; line-height: 1.1; letter-spacing: .01em; }
+.m-tab.active { color: var(--brand); }
+.m-tab.active .m-tab-ico { background: var(--brand-soft); }
+.m-tab.active .m-tab-label { font-weight: 800; }
+.m-tab-ico .m-dot { top: .1rem; right: .55rem; }
+
+/* ─── Sheets (the More menu, and every pop-up below) ─── */
+.sheet-backdrop { position: fixed; inset: 0; z-index: 9000; display: flex; align-items: flex-end; justify-content: center; background: rgba(15, 23, 42, .45); animation: sheetFade .2s ease-out; }
+.sheet-panel {
+  position: relative; width: 100%; max-height: 90dvh; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--pop-bg, var(--surface)); border: 1px solid var(--line); border-bottom: 0; border-radius: 24px 24px 0 0;
+  box-shadow: 0 -18px 50px -18px rgba(15, 23, 42, .5); animation: sheetUp .26s cubic-bezier(.2, .8, .2, 1);
+}
+.sheet-grab { flex: 0 0 auto; width: 2.6rem; height: .28rem; margin: .55rem auto .15rem; border-radius: 999px; background: var(--line-strong); }
+.sheet-close { display: flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; flex: 0 0 auto; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); border: 0; }
+@keyframes sheetUp { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes sheetFade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .sheet-backdrop, .sheet-panel { animation: none; } }
+
+.m-more .m-profile { display: flex; align-items: center; gap: .8rem; padding: .5rem 1rem .9rem; }
+.m-profile-name { font-size: 1rem; font-weight: 800; line-height: 1.2; color: var(--ink); overflow-wrap: anywhere; }
+.m-profile-role { font-size: .78rem; font-weight: 700; color: var(--ink-3); }
+.m-body { min-height: 0; flex: 1 1 auto; overflow-y: auto; padding: 0 1rem calc(1rem + var(--safe-bottom)); display: grid; gap: 1.1rem; align-content: start; }
+.m-body > .mb-4 { margin-bottom: 0; padding: 0; }
+.m-group { display: grid; gap: .3rem; }
+.m-group-title { padding: 0 .25rem; font-size: .68rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.m-row { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 3rem; padding: .35rem .6rem; border-radius: 14px; background: var(--surface-2); color: var(--ink); font-size: .92rem; font-weight: 700; text-align: left; border: 0; }
+.m-row:active, .m-tile:active { filter: brightness(.96); }
+.m-row-ico { display: flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; flex: 0 0 auto; border-radius: 10px; background: var(--surface); color: var(--brand); }
+.m-row-ico.coral { background: var(--coral-soft); color: var(--coral); }
+.m-row-ico.amber { background: var(--amber-soft); color: var(--amber); }
+.m-row-text { flex: 1 1 auto; min-width: 0; }
+.m-row-go { width: 1rem; height: 1rem; flex: 0 0 auto; color: var(--ink-3); transition: transform .18s ease; }
+.m-row.danger { color: var(--coral); }
+.m-count { min-width: 1.4rem; height: 1.4rem; padding: 0 .4rem; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--solid-coral, #ef4444); color: #fff; font-size: .72rem; font-weight: 800; }
+.m-review { margin-top: .2rem; border-radius: 14px; overflow: hidden; background: var(--surface-2); }
+.m-review ul { max-height: 14rem; }
+.m-leave > button { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 3rem; justify-content: flex-start; border: 0 !important; border-radius: 14px !important; padding: .35rem .6rem !important; font-size: .92rem !important; font-weight: 700 !important; background: var(--surface-2) !important; color: var(--ink) !important; }
+.m-leave > button svg { width: 2rem; height: 2rem; padding: .5rem; flex: 0 0 auto; border-radius: 10px; background: var(--surface); color: var(--brand); }
+.m-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.m-tile { display: flex; flex-direction: column; align-items: center; gap: .4rem; padding: .8rem .3rem; border-radius: 16px; background: var(--surface-2); color: var(--ink); font-size: .78rem; font-weight: 700; text-align: center; }
+.m-tile-ico { display: flex; align-items: center; justify-content: center; width: 2.6rem; height: 2.6rem; border-radius: 14px; background: var(--surface); color: var(--brand); }
+.m-tile.active .m-tile-ico { background: var(--brand); color: #fff; }
+
+/* ═══ Everything below only applies on a phone-sized screen ═══ */
+@media (max-width: 767px) {
+
+  /* List rows that wrap (icon, text, then time chip and arrow): the extra part sits under the text, on the same left edge as the text,
+     instead of dropping to the far left under the icon */
+  .list-row.flex-wrap:has(> .tile:first-child) { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: .75rem; row-gap: .4rem; }
+  .list-row.flex-wrap:has(> .tile:first-child) > :nth-child(n+3) { grid-column: 2; justify-self: start; }
+  /* Filter bar on one line: search, the period drop-down and the Filters icon; anything else follows underneath */
+  .filter-bar > .filter-search { flex: 1 1 0; max-width: none; min-width: 10rem; order: -3; }
+  .filter-bar > .filter-drop { order: -2; }
+  .filter-bar:has(> .filter-search) > .fm-wrap { order: -1; }
+  .fm-btn, .fm-clear { min-width: 0 !important; padding-left: .75rem !important; padding-right: .75rem !important; }
+  .fm-btn > .fm-word, .fm-clear > span { display: none; }
+  .filter-drop { flex: 0 1 auto; }
+  .filter-drop > [role="combobox"] { width: 100%; }
+  .phone-hide { display: none !important; }
+
+  /* The top bar already names the page: the banner is just its buttons, with no card around them. The title stays for screen readers */
+  .page-banner.m-plain { padding: 0 !important; gap: 0 !important; background: none !important; border: 0 !important; box-shadow: none !important; overflow: visible; }
+  .page-banner.m-plain::before, .page-banner.m-plain::after { display: none; }
+  .page-banner.m-plain > div:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .page-banner:not(.m-plain) { padding: .8rem 1rem !important; gap: .6rem !important; }
+  .page-banner-ico { display: none !important; }
+  .page-banner h1 { font-size: 1.15rem; }
+  /* the board: one column at a time, the next one peeking in, and a swipe stops at a column */
+  /* the next column peeks in, so a card can still be dragged across to it */
+  .kb-col { width: calc(100% - 2.5rem) !important; scroll-snap-align: start; }
+  :has(> .kb-col) { scroll-snap-type: x mandatory; }
+  .m-lanes { margin-top: .5rem !important; }
+
+  /* ── Tables become cards ── (the cell labels come from lib/usePhoneTables.ts; a table that must stay a grid carries data-table="keep") */
+  main table.phone-cards.phone-cards { display: block; width: 100% !important; min-width: 0 !important; overflow: visible; background: none; table-layout: auto; }
+  main table.phone-cards.phone-cards thead { display: block; padding: .65rem 1rem .25rem; }
+  main table.phone-cards.phone-cards thead:not(:has(th[data-sortable])) { display: none; }
+  main table.phone-cards.phone-cards thead tr { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; align-items: center; gap: .4rem; background: none !important; border: 0 !important; }
+  main table.phone-cards.phone-cards thead th { display: none; width: auto !important; padding: .4rem .75rem !important; border: 0 !important; border-radius: 999px; background: var(--surface-2); font-size: 11px !important; line-height: 1.1; }
+  main table.phone-cards.phone-cards thead th[data-sortable] { display: inline-flex; align-items: center; }
+  /* a page that already has a sort drop-down does not need the heading chips as well */
+  main:has([data-sortbar]) table.phone-cards.phone-cards thead { display: none; }
+  main table.phone-cards.phone-cards :is(tbody, tfoot) { display: block; }
+  /* one entry = a title line, then its facts side by side as "label value": three or four entries show where one did */
+  main table.phone-cards.phone-cards :is(tbody, tfoot) > tr { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .8rem; padding: .6rem .75rem; border-top: 1px solid var(--line); background: none !important; }
+  main table.phone-cards.phone-cards :is(tbody, tfoot) > tr > :is(td, th) { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: .3rem; min-width: 0; max-width: 100%; width: auto !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; text-align: left !important; white-space: normal !important; overflow-wrap: anywhere; font-size: .78rem; }
+  main table.phone-cards.phone-cards td[data-label]:not([data-label=""])::before { content: attr(data-label); font-size: .68rem; font-weight: 600; color: var(--ink-3); }
+  main table.phone-cards.phone-cards td:not([data-primary]):not([colspan]) :is(p, span, a) { font-size: .78rem; margin-top: 0; }
+  main table.phone-cards.phone-cards td:empty { display: none; }
+  main table.phone-cards.phone-cards td[data-primary] { display: block; flex: 0 0 100%; padding-right: 1.5rem !important; font-size: .9rem; font-weight: 700; }
+  main table.phone-cards.phone-cards td[data-primary][data-label]:not([data-label=""])::before { display: none; }
+  main table.phone-cards.phone-cards td[colspan] { display: block; flex: 0 0 100%; }
+  /* an unlabelled first cell is an open/close arrow: it sits in the corner of the card */
+  main table.phone-cards.phone-cards :is(tbody, tfoot) > tr > td[data-label=""]:not([colspan]):first-child { position: absolute; right: .6rem; top: .8rem; width: auto !important; }
+
+  /* these headings say nothing the value does not: a name, a chip or a status explains itself */
+  main table.phone-cards.phone-cards td[data-label]:is([data-label="Person"], [data-label="Kind"], [data-label="Assignee"], [data-label="Status"], [data-label="Departments"], [data-label="Roles"], [data-label="Holiday"], [data-label="Source"], [data-label="Department"], [data-label="Actions"])::before,
+  main table.m-log.phone-cards.phone-cards td[data-label]::before { content: none; }
+  main table.m-brief.phone-cards.phone-cards td[data-label]:is([data-label="Department"], [data-label="Start"]) { display: none; }
+
+  main table.phone-cards.phone-cards :is(tbody, tfoot) > tr { margin: 0; padding: .75rem 0; border-width: 0 0 1px; border-style: solid; border-color: var(--line); border-radius: 0; }
+  .admin-page table.phone-cards.phone-cards, table.row-cards.phone-cards.phone-cards { border-spacing: 0 !important; }
+
+  html { font-size: 14.5px; }
+
+  /* Fields: 16px text stops iPhones zooming the page when a field is tapped; bigger touch targets everywhere */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea, .neu-input, .nsel-search, .ProseMirror { font-size: 16px !important; }
+  :root { --ctl-h: 2.75rem; }
+  .btn-primary, .btn-neu, .btn-ghost, .btn-danger, .btn-back { min-height: var(--m-touch); }
+  .nav-icon-btn { width: var(--m-touch); height: var(--m-touch); }
+  .chip, .badge { min-height: 1.5rem; }
+  /* a word button is never a round dot: give it a minimum width (icon-only buttons stay square) */
+  main :is(.btn-primary, .btn-neu, .btn-ghost, .btn-danger):not(:has(> svg:only-child)) { min-width: 4.5rem; justify-content: center; }
+  /* small add-forms: each box gets its own full row so the hint text is readable */
+  main :is(form, div).flex-wrap > input.neu-input { flex: 1 1 100%; width: 100%; min-width: 0; }
+
+  /* The page area: a little air at the sides, room for the floating assistant above the bottom bar */
+  .app-shell-phone main { padding-left: .75rem; padding-right: .75rem; padding-bottom: 5rem; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
+  h1 { font-size: 1.45rem; }
+  .page-head { align-items: flex-start; flex-direction: column; gap: .6rem; }
+  .page-head > * { max-width: 100%; }
+
+  /* Cards: lighter padding so more of the screen is content */
+  .neu-card { padding: 1rem; border-radius: 18px; }
+  .neu-card::before { display: none; }
+
+  /* Wide tables and grids scroll sideways inside their own box instead of widening the page */
+  main table {
+    display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch;
+    /* soft shadows at the edges that still have more to scroll to */
+    background:
+      linear-gradient(to right, var(--surface) 30%, transparent) 0 0 / 2.5rem 100% no-repeat local,
+      linear-gradient(to left, var(--surface) 30%, transparent) 100% 0 / 2.5rem 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, rgba(20, 30, 80, .22), transparent) 0 0 / .8rem 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, rgba(20, 30, 80, .22), transparent) 100% 0 / .8rem 100% no-repeat scroll;
+  }
+  main [class*="overflow-x-auto"] { -webkit-overflow-scrolling: touch; }
+
+  /* Alerts banner: one line (message, Turn on, close) */
+  .perm-banner { flex-wrap: nowrap !important; padding: .45rem .7rem !important; }
+  .perm-banner > svg, .perm-banner > p > span { display: none; }
+
+  /* Number tiles: one slim row that slides sideways if it must: number and name only */
+  main :is(.grid, [class*="grid-cols"]):has(> .stat-tile), .m-strip { display: flex !important; gap: .45rem !important; overflow-x: auto; scrollbar-width: none; }
+  .stat-tile, .m-strip > * { flex: 1 1 0 !important; min-width: min-content; flex-direction: column; align-items: flex-start !important; gap: .15rem !important; padding: .55rem .65rem !important; border-radius: 14px !important; }
+  .stat-tile > span:first-child, .m-strip > * > :first-child, .stat-tile > div > p:nth-child(3), .m-strip > * > div > p:nth-child(3), .m-strip > * > svg { display: none !important; }
+  .stat-tile > div > p:first-child, .m-strip > * > :nth-child(2) > :first-child { font-size: 1.15rem !important; white-space: nowrap; }
+  /* section switchers (Settings, Organisation): one row of short tabs, without the icons and explanations */
+  .m-tabs { display: flex !important; gap: .35rem !important; overflow-x: auto; scrollbar-width: none; }
+  .m-tabs > * { flex: 1 1 0; min-width: min-content; width: auto !important; justify-content: center; text-align: center; padding: .4rem .5rem !important; min-height: 2.6rem; }
+  .m-tabs span { font-size: .75rem !important; text-align: center; overflow-wrap: normal !important; word-break: normal !important; }
+  .m-tabs > * > :first-child, .m-tabs > * > span > span + span { display: none !important; }
+  /* the profile card on Settings: a small picture beside the name */
+  .m-profile { padding: .8rem !important; }
+  .m-profile > div { gap: .8rem !important; }
+  .m-profile img.h-20, .m-profile span.h-20 { width: 3.5rem; height: 3.5rem; border-radius: 18px; }
+  .m-profile p.text-2xl { font-size: 1.05rem; }
+  .perm-banner p { font-size: .75rem; }
+  /* the alerts reminder is asked on Home only, not on top of every page */
+  body:not(:has(.m-home)) .perm-banner { display: none !important; }
+
+  /* the Admin areas are one list under a small heading, like a phone's own settings */
+  .m-areas { grid-template-columns: minmax(0, 1fr) !important; gap: 0 !important; }
+  .m-areas > * { align-items: center !important; margin: 0 !important; padding: .7rem 0 !important; border-radius: 0 !important; }
+  .m-areas > * > svg { margin: 0 !important; }
+  section:has(> .m-areas) .card-head h2 { font-size: .8rem; color: var(--brand); }
+  section:has(> .m-areas) .card-head .chip { display: none; }
+
+  /* the scorecard's three sources of marks, side by side */
+  .m-score { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: .4rem !important; margin-top: .6rem !important; }
+  .m-score > div { padding: .5rem .55rem !important; }
+  .m-score p:first-child { font-size: .62rem !important; letter-spacing: 0 !important; }
+  .m-score p:first-child span { display: none; }
+  .m-score p:nth-child(2) { font-size: 1.4rem !important; }
+  .m-score p + p + p { font-size: .65rem !important; margin-top: .25rem !important; }
+  /* a new-notification pop-up: title, one line, and the button */
+  .bubble { padding: .55rem .65rem !important; gap: .55rem !important; }
+  .bubble-title { font-size: .82rem !important; }
+  .bubble:has(.bubble-act) .bubble-detail { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+  .bubble-act { margin-top: .3rem !important; }
+  /* a task's next steps: two to a row, names only */
+  .step-grid.m-compact { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem !important; }
+  .step-grid.m-compact .step-card { min-height: 0; padding: .45rem .55rem !important; gap: .45rem !important; }
+  .step-grid.m-compact small { display: none; }
+  /* one person's four numbers in one row */
+  .m-kpis { display: flex !important; gap: .45rem !important; overflow-x: auto; scrollbar-width: none; }
+  .m-kpis > * { flex: 1 1 0; min-width: min-content; flex-direction: column; justify-content: flex-start; align-items: flex-start !important; gap: 0 !important; padding: .55rem .6rem !important; }
+  .m-kpis > * > :first-child, .m-kpis p + p + p { display: none; }
+  .m-kpis p { font-size: .68rem !important; }
+  .m-kpis p + p { margin-top: auto; font-size: 1rem !important; white-space: nowrap; }
+
+  /* Pop-ups become sheets ─ every centred pop-up, however it was written: a role="dialog" aria-modal="true", or the common hand-made shape
+     (a fixed full-screen layer, items-center, drawn in the overlay layer or the page body). Written before or after today. */
+  :is([role="dialog"][aria-modal="true"], :is(#overlay-root > [class~="inset-0"], body > [class~="fixed"][class~="inset-0"])[class~="items-center"]):not(.sheet-backdrop, [role="status"], [role="alert"]) {
+    align-items: flex-end !important; justify-content: center !important; padding: 0 !important;
+  }
+  :is([role="dialog"][aria-modal="true"], :is(#overlay-root > [class~="inset-0"], body > [class~="fixed"][class~="inset-0"])[class~="items-center"]):not(.sheet-backdrop, [role="status"], [role="alert"]) > * {
+    width: 100% !important; max-width: none !important; max-height: 92dvh !important; margin: 0 !important;
+    border-radius: 24px 24px 0 0 !important; border-bottom: 0 !important; overflow-y: auto;
+    padding-bottom: max(var(--safe-bottom), 1rem); animation: sheetUp .26s cubic-bezier(.2, .8, .2, 1) !important;
+  }
+  :is([role="dialog"][aria-modal="true"], :is(#overlay-root > [class~="inset-0"], body > [class~="fixed"][class~="inset-0"])[class~="items-center"]):not(.sheet-backdrop, [role="status"], [role="alert"]) > .flex-col { overflow: hidden; }
+  /* tall pop-ups that scroll as a whole (aligned to the top): just less margin */
+  #overlay-root > [class~="inset-0"][class~="items-start"] { padding: .5rem !important; }
+
+  /* Pick lists (NeuSelect and the other pickers) open from the bottom, full width */
+  .pk-pop {
+    position: fixed !important; left: 0 !important; right: 0 !important; top: auto !important; bottom: 0 !important;
+    width: 100% !important; min-width: 0 !important; max-height: 70dvh !important;
+    border-radius: 22px 22px 0 0 !important; padding-bottom: max(var(--safe-bottom), .5rem); z-index: 9500 !important; animation: sheetUp .22s cubic-bezier(.2, .8, .2, 1) !important;
+  }
+  .pk-pop .pk-list { max-height: calc(70dvh - 5rem) !important; }
+  .pk-opt { min-height: var(--m-touch); }
+
+  /* Notifications: a small drop-down under the bell over a dimmed page, not a second screen */
+  .notif-panel { position: fixed !important; right: .5rem !important; left: auto !important; top: calc(var(--safe-top) + 3.6rem) !important; width: min(20rem, calc(100vw - 1rem)) !important; max-width: none !important; max-height: min(62dvh, 30rem); display: flex; flex-direction: column; z-index: 8000 !important; box-shadow: 0 0 0 100vmax rgba(15, 23, 60, .28) !important; }
+  .notif-panel > ul { flex: 1 1 auto; min-height: 0; }
+  .notif-panel-head { padding: .6rem .65rem !important; gap: .35rem !important; }
+  .notif-panel-head .chip { display: none; }
+  .notif-panel-head .notif-head-btn { padding: .3rem .55rem !important; font-size: .68rem !important; white-space: nowrap; }
+  .notif-panel-head .notif-head-btn svg { display: none; }
+  .notif-panel .notif-row { padding: .45rem .55rem; gap: .55rem; }
+  .notif-panel .notif-ico { width: 1.9rem; height: 1.9rem; border-radius: 10px; }
+  .notif-panel .notif-row p:first-child { font-size: .85rem; }
+  .notif-panel .notif-row p + p { margin-top: .1rem; font-size: .7rem; }
+  .notif-panel .round-act { width: 1.6rem !important; height: 1.6rem !important; }
+  .notif-panel-foot { padding: .55rem !important; }
+
+  /* the assistant is opened from the top bar */
+  .ai-fab { display: none !important; }
+  .ai-panel { right: 0; left: 0; bottom: 0; width: 100%; height: 88dvh; border-radius: 22px 22px 0 0; padding-bottom: var(--safe-bottom); z-index: 9100; }
+
+  /* Tab strips stay on one line and slide sideways instead of wrapping inside their pill */
+  .pill-tabs { display: flex; flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .pill-tabs::-webkit-scrollbar { display: none; }
+  .pill-tabs > * { flex: 0 0 auto; }
+
+  /* Departments: the head-of-department picker (with its Set button) takes the whole row */
+  main table.phone-cards.phone-cards td.dept-head-cell { grid-column: 1 / -1; }
+
+  /* A page-wide loader inside a page that is already showing (a list being changed) waits in the middle of the free space, not just under the filters */
+  .pm-panel.pm-wide { min-height: 50dvh; }
+
+  /* Score figures are one list: name on the left, figure on the right */
+  main .ts-score.ts-score { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  main .ts-score > .ts-figure { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: .75rem; padding: .65rem 0; border-width: 0 0 1px; border-radius: 0; }
+  main .ts-score > .ts-figure > small { grid-column: 1 / -1; }
+}
+
+/* A finger has no hover: the lift effects only get in the way */
+@media (hover: none) {
+  .btn-primary:hover:not(:disabled) { translate: none; filter: none; }
+}
+
+/* ═══ The app look (Android style): flat surfaces, edge-to-edge lists, one floating action ═══ */
+@media (max-width: 767px) {
+  .neu-card { box-shadow: none; }
+  .neu-card::after { display: none !important; }
+
+  /* App bar: plain, big title on the main places */
+  .m-topbar { min-height: 3.75rem; padding: .35rem .5rem .35rem .75rem; gap: .15rem; }
+  .m-topbar :is(.nav-icon-btn, .btn-back) { background: transparent !important; border: 0 !important; box-shadow: none !important; color: var(--ink) !important; }
+  .m-topbar.m-root .m-title nav > span:last-child > span { font-size: 1.5rem; }
+  .m-topbar.m-root .m-title { padding-left: .35rem; }
+  .m-sub .m-title nav > span:last-child > span:not([aria-hidden]) { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 1.05rem; }
+  .app-shell-phone main { padding-left: 1rem; padding-right: 1rem; }
+  .m-sub main > div { animation: m-push .22s ease-out; }
+  .m-tabbar { box-shadow: none; background: var(--surface-2); border-top: 0; }
+
+  /* Underline tabs under the app bar (List / Board / Calls, and the parts of a task) */
+  .seg.m-views, .m-tabsrow { display: flex; position: sticky; top: 0; z-index: 20; margin: 0 -1rem !important; padding: 0 !important; background: var(--surface) !important; border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; box-shadow: none !important; }
+  .seg.m-views > .seg-btn, .m-tabsrow > button { flex: 1 1 0; justify-content: center; min-height: 3rem; padding: 0 .25rem; border: 0; border-bottom: 3px solid transparent; border-radius: 0 !important; background: none !important; box-shadow: none !important; color: var(--ink-3) !important; font-size: .88rem; font-weight: 800; }
+  .seg.m-views > .seg-btn[aria-pressed="true"], .m-tabsrow > button[aria-selected="true"] { color: var(--brand) !important; border-bottom-color: var(--brand); }
+
+  /* Search, then one swipeable row of quick filters */
+  .m-filters { margin-top: .75rem !important; }
+  .m-searchline { display: flex; align-items: center; gap: .4rem; }
+  .m-searchline > .filter-search { flex: 1 1 0; max-width: none; min-width: 0; height: 3rem; border: 0 !important; border-radius: 999px !important; background: var(--surface-2) !important; box-shadow: none !important; }
+  .m-chips { display: flex; gap: .5rem; overflow-x: auto; scrollbar-width: none; margin: .65rem -1rem 0; padding: 0 1rem; }
+  .m-chip { flex: 0 0 auto; display: inline-flex; align-items: center; gap: .35rem; min-height: 2.25rem; padding: 0 .85rem; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--ink-2); font-size: .8rem; font-weight: 700; white-space: nowrap; }
+  .m-chip b { color: var(--ink-3); font-weight: 700; }
+  .m-chip[aria-pressed="true"] { background: var(--brand-soft); border-color: transparent; color: var(--brand); }
+  .m-chip[aria-pressed="true"] b { color: var(--brand); }
+  .m-month { display: flex; justify-content: center; margin-top: .35rem; }
+  .m-month .nav-icon-btn { background: transparent !important; border: 0 !important; box-shadow: none !important; }
+
+  /* Lists run from edge to edge */
+  .m-list { margin: .25rem -1rem 0 !important; }
+  .m-item { position: relative; display: flex; align-items: flex-start; gap: .85rem; padding: .75rem 1rem; border: 0 !important; color: var(--ink); }
+  .m-item + .m-item::before { content: ""; position: absolute; top: 0; left: 4.35rem; right: 0; height: 1px; background: var(--line); }
+  .m-item:active, .m-item.selected { background: var(--brand-soft); }
+  .m-item-lead { position: relative; z-index: 2; flex: 0 0 auto; width: 2.75rem; height: 2.75rem; display: flex; align-items: center; justify-content: center; border: 0; padding: 0; background: none; }
+  .m-item-lead > i { position: absolute; right: -.05rem; bottom: -.05rem; display: flex; padding: 1px; border-radius: 999px; background: var(--surface); color: var(--tone); }
+  .m-item-status { border-radius: 999px; background: var(--tone-soft); color: var(--tone); }
+  .m-item-check { display: flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; border-radius: 999px; background: var(--brand); color: #fff; }
+  .m-item-title { display: -webkit-box; flex: 1 1 auto; min-width: 0; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: .95rem; font-weight: 700; line-height: 1.3; color: var(--ink); }
+  /* the whole row opens the task; controls inside it stay above this */
+  a.m-item-title::after { content: ""; position: absolute; inset: 0; }
+  .m-item-date { flex: 0 0 auto; font-size: .75rem; font-weight: 700; color: var(--ink-3); }
+  .m-item-date.late { color: var(--t-coral); }
+  .m-item-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: .45rem; margin-top: .1rem; font-size: .8rem; color: var(--ink-3); }
+  .m-item-meta > * { display: inline-flex; align-items: center; gap: .2rem; }
+  .m-item-meta > * + *::before { content: "·"; margin-right: .25rem; }
+  .m-item-meta b { color: var(--tone); font-weight: 800; }
+  .m-item-meta .hot { color: var(--t-coral); font-weight: 700; }
+  .m-item-note { font-size: .78rem; color: var(--ink-3); line-height: 1.35; }
+  .m-item-extra { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .35rem; pointer-events: none; }
+  .m-item-extra:empty, .m-item-extra:not(:has(*:not(div))) { display: none; }
+  .m-item-extra :is(button, a) { pointer-events: auto; }
+  .m-empty { padding: 1rem; font-size: .85rem; color: var(--ink-3); }
+  .m-textbtn { display: block; width: 100%; min-height: var(--m-touch); border: 0; background: none; color: var(--brand); font-size: .85rem; font-weight: 800; }
+
+  /* Home */
+  .m-hello p { font-size: .8rem; font-weight: 700; color: var(--ink-3); }
+  .m-hello h1 { font-size: 1.5rem; line-height: 1.2; }
+  .m-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: .9rem; border-radius: 20px; background: var(--surface-2); }
+  .m-figures > a { display: flex; flex-direction: column; align-items: center; gap: .15rem; padding: .8rem .25rem; color: var(--ink); text-align: center; }
+  .m-figures b { font-size: 1.75rem; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .m-figures span { font-size: .72rem; font-weight: 700; color: var(--ink-3); }
+  .m-progress { margin-top: .6rem; }
+  .m-progress > div { height: .3rem; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+  .m-progress i { display: block; height: 100%; background: var(--brand); }
+  .m-progress span { display: block; margin-top: .3rem; font-size: .72rem; font-weight: 700; color: var(--ink-3); }
+  .m-head { display: flex; align-items: baseline; justify-content: space-between; margin-top: 1.4rem; font-size: .8rem !important; font-weight: 800; letter-spacing: .02em; color: var(--brand) !important; }
+  .m-head a { font-size: .8rem; color: var(--brand); }
+  .m-week > .neu-card { margin-top: .4rem; padding: 0; border: 0 !important; background: none !important; box-shadow: none !important; }
+  .m-week .card-head h2 { font-size: .95rem; }
+  body:not(:has(.m-home)) .perm-banner { display: none !important; }
+
+  /* One floating action, above the bottom bar */
+  .m-fab-wrap { position: fixed; right: 1rem; bottom: calc(var(--m-tab-h) + var(--safe-bottom) + 1rem); z-index: 60; display: flex; flex-direction: column; align-items: flex-end; gap: .75rem; }
+  .m-fab, .m-fab-item i { display: flex; align-items: center; justify-content: center; border: 0; }
+  .m-fab { position: relative; width: 3.75rem; height: 3.75rem; border-radius: 18px; background: var(--brand); color: #fff; box-shadow: 0 10px 22px -8px rgba(30, 50, 160, .6); }
+  .m-fab > svg { transition: rotate .18s ease; }
+  .m-fab.open > svg { rotate: 45deg; }
+  .m-fab-scrim { position: fixed; inset: 0; border: 0; background: color-mix(in srgb, var(--surface) 85%, transparent); }
+  .m-fab-item { position: relative; display: flex; align-items: center; gap: .75rem; border: 0; padding: 0 .35rem 0 0; background: none; font-size: .9rem; font-weight: 800; color: var(--ink); animation: m-push .16s ease-out; }
+  .m-fab-item i { width: 3rem; height: 3rem; border-radius: 14px; background: var(--brand-soft); color: var(--brand); }
+  body:has(#overlay-root > [class~="inset-0"], .sheet-open, .m-bulk, .notif-panel) .m-fab-wrap { display: none; }
+  .m-bulk { bottom: calc(var(--m-tab-h) + var(--safe-bottom) + .6rem) !important; }
+  .m-newtask { overflow-y: auto; background: var(--surface); }
+  .m-newtask-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: .5rem; padding: .5rem .5rem; background: var(--surface); }
+  .m-newtask-bar > button { display: flex; align-items: center; justify-content: center; width: 3rem; height: 3rem; border: 0; background: none; color: var(--ink); }
+  .m-newtask-bar > h2 { font-size: 1.15rem; }
+  .m-newtask .neu-card { border: 0 !important; background: none !important; box-shadow: none !important; }
+
+  /* The task page: one part at a time, sections without boxes, the next steps fixed at the bottom */
+  .m-task[data-tab="details"] :is(.m-p-updates, .m-p-subtasks), .m-task[data-tab="updates"] :is(.m-p-details, .m-p-subtasks), .m-task[data-tab="subtasks"] :is(.m-p-details, .m-p-updates) { display: none !important; }
+  .m-task .neu-card { border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; padding-left: 0 !important; padding-right: 0 !important; }
+  .m-task .neu-card > .p-5 { padding: 0 !important; }
+  .m-task aside > .neu-card { border-top: 8px solid var(--surface-2) !important; margin-left: -1rem; margin-right: -1rem; padding: 1rem !important; }
+  .m-task h1 { font-size: 1.35rem !important; }
+  .app-shell-phone main:has(.m-task) { padding-bottom: 6rem; }
+  .m-actionbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: flex; align-items: flex-end; gap: .5rem; padding: .65rem .75rem calc(.65rem + var(--safe-bottom)); background: var(--surface-2); }
+  .m-actionbar > .step-grid.m-compact { flex: 1 1 auto; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem !important; }
+  .m-actionbar .step-card { justify-content: center; min-height: 3rem; border-radius: 999px; padding: .35rem .6rem !important; }
+  .m-actionbar .step-card .step-ico { width: 1.6rem; height: 1.6rem; }
+  /* closed, only the steps that move the work forward show; the three dots show the rest */
+  .m-actionbar:not(.all):has(.step-card:is(.tone-green, .tone-violet, .tone-blue)) .step-card:not(.tone-green, .tone-violet, .tone-blue) { display: none; }
+  .m-actionbar-more { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 3rem; height: 3rem; border: 0; border-radius: 999px; background: var(--surface); color: var(--ink); }
+}
+@keyframes m-push { from { opacity: 0; translate: 1.25rem 0; } to { opacity: 1; translate: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .m-sub main > div, .m-fab-item { animation: none !important; } }
+
+/* ═══ Every page: the same app look for the shared pieces, so a new page gets it without extra work ═══
+   (pop-ups live in #overlay-root inside main and keep their own shape) */
+@media (max-width: 767px) {
+  /* no boxes: a section is separated from the next by a line */
+  .app-shell-phone main :is(.neu-card, .neu-card-sm, .admin-box):not(#overlay-root *, .m-task *) { border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; padding-left: 0 !important; padding-right: 0 !important; }
+  .app-shell-phone main :is(.neu-card, .neu-card-sm, .admin-box):not(#overlay-root *) :is(.neu-card, .neu-card-sm, .admin-box) { border: 0 !important; }
+  .app-shell-phone main .neu-card:last-child:not(#overlay-root *, .m-task *) { border-bottom: 0 !important; }
+
+  /* rows drawn as cards (notifications and the like) */
+  .app-shell-phone main .row-card:not(#overlay-root *) { border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; box-shadow: none !important; padding: .8rem 1rem; background: transparent; }
+  .app-shell-phone main .row-card.selected:not(#overlay-root *) { background: var(--brand-soft); }
+  main ul:has(> li > .row-card) { margin-left: -1rem; margin-right: -1rem; }
+  main ul:has(> li > .row-card) > li { margin: 0 !important; }
+  main ul:has(> li > .row-card) > li > .row-card { padding-right: 3rem; }
+
+  /* number tiles: one quiet strip, as on Home */
+  .app-shell-phone main :is(.grid, [class*="grid-cols"]):has(> .stat-tile), .app-shell-phone main :is(.m-strip, .m-kpis) { gap: 0 !important; padding: .25rem !important; border-radius: 20px; background: var(--surface-2); }
+  .app-shell-phone main :is(.stat-tile, .m-strip > *, .m-kpis > *) { border: 0 !important; background: none !important; box-shadow: none !important; align-items: center !important; text-align: center; }
+
+  /* search and filters sit on the page, not in a bar */
+  .app-shell-phone main .filter-bar { padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; }
+  .app-shell-phone main .filter-search input { min-height: 3rem; }
+  /* fields: soft corners, not pills (the search box stays round) */
+  .app-shell-phone :is(input.neu-input, textarea.neu-input, select.neu-input, [role="combobox"]):not(.filter-search input) { border-radius: 12px !important; }
+
+  /* every tab switcher is a row of underlined tabs */
+  .app-shell-phone main :is(.pill-tabs, .seg, .m-tabs):not(#overlay-root *) { display: flex !important; width: 100%; gap: 0 !important; padding: 0 !important; border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; overflow-x: auto; scrollbar-width: none; }
+  .app-shell-phone main :is(.pill-tabs > .pill, .seg > .seg-btn, .m-tabs > *):not(#overlay-root *) { flex: 1 0 auto; justify-content: center; min-height: 3rem; border: 0 !important; border-bottom: 3px solid transparent !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; color: var(--ink-3) !important; font-weight: 800; }
+  .app-shell-phone main :is(.pill-tabs > .pill.active, .seg > .seg-btn[aria-pressed="true"], .m-tabs > [aria-pressed="true"], .m-tabs > [aria-current]):not(#overlay-root *) { color: var(--brand) !important; border-bottom-color: var(--brand) !important; }
+  .app-shell-phone main .m-tabs > * span { color: inherit !important; }
+
+  /* buttons inside a list row are plain words, not pills */
+  .app-shell-phone main table.phone-cards td :is(.btn-neu, .btn-ghost, .btn-danger) { min-width: 0 !important; padding: 0 .6rem !important; border: 0 !important; background: none !important; box-shadow: none !important; color: var(--brand); font-weight: 800; }
+  .app-shell-phone main table.phone-cards td :is(.btn-danger, [class*="text-red"]) { color: var(--t-coral) !important; }
+  .app-shell-phone main table.phone-cards td :disabled { opacity: .4; }
+
+  /* the page's own "new ..." button floats where the + does */
+  .app-shell-phone .m-extfab { position: fixed !important; right: 1rem; bottom: calc(var(--m-tab-h) + var(--safe-bottom) + 1rem); z-index: 60; width: auto !important; min-height: 3.5rem; padding: 0 1.25rem !important; border: 0 !important; border-radius: 18px !important; background: var(--brand) !important; color: #fff !important; font-size: .9rem !important; box-shadow: 0 10px 22px -8px rgba(30, 50, 160, .6) !important; }
+  body:has(#overlay-root > [class~="inset-0"], .sheet-open, .notif-panel) .m-extfab { display: none !important; }
+  .app-shell-phone main:has(.m-extfab) { padding-bottom: 6rem; }
+}
+
+@media (max-width: 767px) {
+  .app-shell-phone main ul > li > .row-card:not(#overlay-root *) { padding-right: 3rem; }
+  .app-shell-phone main .page-banner.m-plain > div:last-child:not(:first-child) { width: 100%; }
+  .app-shell-phone main .page-banner:not(.m-plain) { border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; padding: 0 0 .8rem !important; }
+  .app-shell-phone main .page-banner:not(.m-plain)::before, .app-shell-phone main .page-banner:not(.m-plain)::after { display: none; }
+
+  /* report templates and metric picks are list rows */
+  .app-shell-phone main :is(.report-tpl, .metric-pick) { border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; padding-left: 0 !important; padding-right: 0 !important; margin: 0 !important; }
+  .app-shell-phone main :is(.report-tpl, .metric-pick) > span { color: var(--ink); }
+  .app-shell-phone main .report-tpl-ico { background: var(--tone-soft) !important; color: var(--tone) !important; }
+
+  /* Settings: the account header sits on the page, picture in the middle */
+  .app-shell-phone main .m-profile.hero-card { background: none !important; border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; box-shadow: none !important; text-align: center; }
+  .app-shell-phone main .m-profile.hero-card::before, .app-shell-phone main .m-profile.hero-card::after { display: none !important; }
+  .app-shell-phone main .m-profile > div { flex-direction: column; justify-content: center; gap: .5rem !important; }
+  .app-shell-phone main .m-profile > div > div { text-align: center; justify-content: center; margin: 0; }
+  .app-shell-phone main .m-profile p { color: var(--ink) !important; }
+  .app-shell-phone main .m-profile p + p { color: var(--ink-3) !important; }
+  .app-shell-phone main .m-profile > div > button, .app-shell-phone main .m-profile > div > a { margin: 0 !important; background: var(--brand-soft) !important; color: var(--brand) !important; }
+}
+
+/* Sign-in is one screen: the name in the middle, the button at the thumb */
+@media (max-width: 767px) {
+  .auth-page { display: flex !important; flex-direction: column; min-height: 100dvh; background: transparent !important; }
+  .auth-page > .auth-brand { order: 0; flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; margin: 0; padding: 2rem 1.5rem 1rem; border-radius: 0; background: none !important; box-shadow: none; text-align: center; }
+  .auth-page > .auth-brand :is(.auth-rings, .auth-features, .auth-beat, .auth-foot, .auth-sub) { display: none !important; }
+  .auth-page .auth-brand-inner { display: flex; flex-direction: column; align-items: center; gap: 1rem; margin: 0; }
+  .auth-page .auth-name { flex-direction: column; margin: 0; color: var(--ink) !important; }
+  .auth-page .auth-name * { color: var(--ink); }
+  .auth-page .auth-mark { background: var(--brand) !important; }
+  .auth-page .auth-mark * { color: #fff; }
+  .auth-page .auth-title { margin: 0; color: var(--ink-3) !important; font-size: 1.05rem; font-weight: 700; line-height: 1.4; }
+  .auth-page > .auth-side { order: 1; flex: 0 0 auto; min-height: 0; padding: 0 1.25rem calc(1.5rem + var(--safe-bottom)); }
+  html .auth-page .auth-side .neu-card.login-card { padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; text-align: center; }
+  .auth-page .google-btn { min-height: 3.25rem; }
+}
+
+/* ═══ Tap to open: a long admin list shows names only; the rest of an entry appears when it is tapped (lib/usePhoneTables.ts) ═══ */
+@media (max-width: 767px) {
+  .app-shell-phone main table.m-fold.phone-cards.phone-cards > tbody > tr, .app-shell-phone [data-fold] { position: relative; cursor: pointer; }
+  .app-shell-phone main table.m-fold.phone-cards.phone-cards > tbody > tr { padding-right: 2rem; }
+  .app-shell-phone main table.m-fold > tbody > tr::after, .app-shell-phone [data-fold]::after { content: ""; display: block !important; position: absolute; left: auto; bottom: auto; z-index: 1; border-radius: 0; right: .55rem; top: 1.35rem; width: .45rem; height: .45rem; border: solid var(--ink-3); border-width: 0 2px 2px 0; rotate: 45deg; }
+  .app-shell-phone main table.m-fold > tbody > tr[data-open]::after, .app-shell-phone [data-fold][data-open]::after { rotate: 225deg; top: 1.5rem; }
+  .app-shell-phone main table.m-fold.phone-cards.phone-cards > tbody > tr:not([data-open]) > td:not([data-primary], [colspan]) { display: none !important; }
+  .app-shell-phone main table.m-fold > tbody > tr:not([data-open]) [data-more], .app-shell-phone [data-fold]:not([data-open]) [data-more] { display: none !important; }
+  .app-shell-phone main [data-fold]:not(#overlay-root *) { padding-right: 1.75rem !important; }
+
+  .app-shell-phone main .m-plainbox { padding: .5rem 0 !important; border: 0 !important; border-radius: 0 !important; background: none !important; }
+  .app-shell-phone main .m-members { display: block !important; }
+  /* outranks the site-wide outlined-pill rule */
+  .app-shell-phone main .m-members.m-members.m-members > span { display: flex; width: 100%; min-height: 3rem; padding: .25rem 0; border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; background: transparent !important; color: var(--ink) !important; box-shadow: none !important; font-size: .9rem; }
+  .app-shell-phone main .m-members > span > button { margin-left: auto; width: 2.75rem; height: 2.75rem; }
+}
+@media (max-width: 767px) {
+  /* rows sit straight on the page's doodle: no white strip behind a cell */
+  .app-shell-phone main table.phone-cards.phone-cards :is(tbody, tfoot) > tr > :is(td, th):not(#overlay-root *) { background: transparent !important; }
+}
+
+@media (max-width: 767px) {
+  /* the doodle stays, but faded enough that text reads cleanly over it */
+  body, .app-shell, html.dark body, html.dark .app-shell {
+    background-image: linear-gradient(color-mix(in srgb, var(--bg) 78%, transparent), color-mix(in srgb, var(--bg) 78%, transparent)), var(--doodle) !important;
+    background-size: auto, 520px 520px !important;
+  }
+  /* Timeline: title, then person and status, then due date and hours, in two fixed columns that line up from row to row */
+  main table.m-timeline.phone-cards.phone-cards > tbody > tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .45rem .75rem; align-items: center; padding: .8rem 0 .8rem 1.1rem; }
+  main table.m-timeline.phone-cards.phone-cards td[data-primary] { grid-column: 1 / -1; padding-right: 0 !important; }
+  main table.m-timeline.phone-cards.phone-cards td .m-prio { position: absolute; left: .15rem; top: 1.2rem; }
+  main table.m-timeline.phone-cards.phone-cards td[data-label="Assignee"] { grid-column: 1; }
+  main table.m-timeline.phone-cards.phone-cards td[data-label="Status"] { grid-column: 2; justify-self: end; }
+  main table.m-timeline.phone-cards.phone-cards > tbody > tr:not(:has(td[data-label="Assignee"])) td[data-label="Status"] { grid-column: 1; justify-self: start; }
+  main table.m-timeline.phone-cards.phone-cards td:is([data-label="Due Date"], [data-label="Hours Logged"]) { display: block; align-self: start; }
+  main table.m-timeline.phone-cards.phone-cards td:is([data-label="Due Date"], [data-label="Hours Logged"])::before { display: block; margin-bottom: .1rem; }
+  main table.m-timeline.phone-cards.phone-cards td[data-label="Due Date"] { grid-column: 1; }
+  main table.m-timeline.phone-cards.phone-cards td[data-label="Hours Logged"] { grid-column: 2; justify-self: end; text-align: right !important; }
+}
+
+@media (max-width: 767px) {
+  /* the sticky List / Board / Calls bar must be solid, or the list shows through it while scrolling */
+  .app-shell-phone main .seg.m-views:not(#overlay-root *) { background: var(--surface) !important; width: auto !important; }
+  /* a search box takes the whole line: the desktop spacer was taking half of it */
+  .filter-bar:has(> .filter-search) > span.flex-1 { display: none; }
+  /* "Remind every [3] days" stays one sentence */
+  .app-shell-phone main .m-inline.m-inline input.neu-input:not(#overlay-root *) { width: 4.5rem !important; flex: 0 0 4.5rem; }
+  /* sort buttons start on the same line as the rows under them */
+  .app-shell-phone main table.phone-cards.phone-cards thead { padding-left: 0; padding-right: 0; }
+  /* Access History: who and what kind, then what happened, then where, each on its own line */
+  main table.m-log.phone-cards.phone-cards td:is([data-label="What happened"], [data-label="On which page"]) { flex: 0 0 100%; }
+  main table.m-log.phone-cards.phone-cards td[data-label="On which page"], main table.m-log.phone-cards.phone-cards td[data-label="On which page"] span { color: var(--ink-3) !important; font-weight: 500 !important; }
+  main table.m-log.phone-cards.phone-cards td[data-label="On which page"]:has(span:not(:empty))::before { content: "Page:"; }
+}
+@media (max-width: 767px) {
+  /* a person's day: date, what was done and the day's total on one line; Add time sits under the words */
+  main .ts-day-head.ts-day-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .5rem .75rem; }
+  main .ts-day-head > .ts-day-title { min-width: 0; }
+  main .ts-day-head > .ts-total { grid-column: 3; grid-row: 1; min-width: 0; }
+  main .ts-day-head > button { grid-column: 2 / -1; grid-row: 2; justify-self: start; }
+}
+
+/* tables with many details: two even columns, each label above its value, so nothing runs together */
+@media (max-width: 767.98px) {
+  main table.m-grid.phone-cards.phone-cards > tbody > tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem .75rem; align-items: start; }
+  main table.m-grid.phone-cards.phone-cards > tbody > tr > td { display: block; }
+  main table.m-grid.phone-cards.phone-cards td:is([data-primary], [colspan], [data-label="Actions"]) { grid-column: 1 / -1; }
+  main table.m-grid.phone-cards.phone-cards td[data-label]:not([data-label=""], [data-label="Actions"], [data-primary])::before { content: attr(data-label); display: block; margin-bottom: .1rem; }
+}

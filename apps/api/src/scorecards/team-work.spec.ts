@@ -29,7 +29,7 @@ const history = (to: string | null = '2026-11-13') => [
 async function score(row: ReturnType<typeof task>, events: unknown[], leave: { userId: string; fromDate: Date; toDate: Date }[] = []) {
   const prisma = {
     scorecardConfig: { findFirst: async () => null },
-    department: { findUnique: async () => ({ name: 'Projects' }) },
+    department: { findUnique: async () => ({ name: 'GCP-Tech' }) },
     user: { findMany: async () => ['A', 'B'].map((id) => ({ id, fullName: id, workCountry: 'IN', workState: 'KA' })) },
     task: { findMany: async () => [row] },
     customerCall: { findMany: async () => [] },

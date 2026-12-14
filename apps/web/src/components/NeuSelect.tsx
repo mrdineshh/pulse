@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
+import { useIsMobile } from '../lib/useIsMobile';
 
 export interface NeuSelectOption {
   value: string;
@@ -106,10 +107,15 @@ export function NeuSelect({
     }
   }
 
+  // On a phone a short list needs no search box, and the box never takes the focus by itself (that would push the keyboard up over the
+  // list the person just opened); they can still tap it on a long list. On a computer the box is always there and ready to type in.
+  const phone = useIsMobile();
+  const showSearch = !phone || options.length > 8;
+
   // Focus the search box as soon as the list opens.
   useEffect(() => {
-    if (open) searchRef.current?.focus();
-  }, [open]);
+    if (open && !phone) searchRef.current?.focus();
+  }, [open, phone]);
 
   // Close on outside click or reposition on scroll/resize
   useEffect(() => {
@@ -224,7 +230,7 @@ export function NeuSelect({
               maxHeight: `${coords.maxHeight}px`,
             }}
           >
-            <div className="dd-search mb-1" onMouseDown={(e) => e.stopPropagation()}>
+            {showSearch && <div className="dd-search mb-1" onMouseDown={(e) => e.stopPropagation()}>
               <Search style={{ width: '0.85rem', height: '0.85rem', flexShrink: 0 }} />
               <input
                 ref={searchRef}
@@ -234,7 +240,7 @@ export function NeuSelect({
                 aria-label="Search options"
                 className="nsel-search w-full"
               />
-            </div>
+            </div>}
             <div className="pk-list" style={{ maxHeight: `${Math.max(80, coords.maxHeight - 64)}px` }}>
               {visible.length === 0 && <div className="pk-empty">No matches</div>}
               {visible.map((opt, i) => {

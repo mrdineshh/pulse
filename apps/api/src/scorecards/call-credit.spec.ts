@@ -1,6 +1,5 @@
 import { callReferenceMinutes, scoreCalls } from './call-credit';
 
-// (each call is with its own customer unless a test says otherwise)
 const call = (id: string, minutes: number, extra: Partial<{ person: string; day: string; outside: boolean; customer: string }> = {}) => ({ id, person: 'p1', day: '2026-11-18', minutes, outside: false, customer: id, ...extra });
 
 describe('a typical call here', () => {
@@ -13,41 +12,36 @@ describe('a typical call here', () => {
   });
 });
 
-describe('half for the customer, half for the length', () => {
+describe('a call is paid for its length', () => {
   it('a typical call earns the department points; a longer one more, a shorter one less', () => {
-    const r = scoreCalls([call('a', 30), call('b', 60), call('c', 15)], 5, 30);
-    expect(r.map((x) => x.marks)).toEqual([5, 7.5, 3.75]);
+    const r = scoreCalls([call('a', 30), call('b', 60, { day: '2026-11-19' }), call('c', 15, { day: '2026-11-20' })], 5, 30);
+    expect(r.map((x) => x.marks)).toEqual([5, 10, 2.5]);
   });
 
-  it('counts minutes half after the first hour with that customer', () => {
-    expect(scoreCalls([call('a', 120)], 5, 30)[0].marks).toBe(10);
+  it('counts minutes half after the first hour of the day', () => {
+    expect(scoreCalls([call('a', 120)], 5, 30)[0].marks).toBe(15);
   });
 
   it('a 2-minute call earns very little', () => {
     const [short, long] = scoreCalls([call('short', 2), call('long', 60)], 5, 30);
-    expect(short.marks).toBe(0.5);
+    expect(short.marks).toBe(0.33);
     expect(short.marks).toBeLessThan(long.marks / 10);
   });
 
-  it('splitting one customer into short calls earns exactly what one call earns', () => {
-    const split = scoreCalls([call('a', 10, { customer: 'Acme Ltd' }), call('b', 10, { customer: 'acme  ltd.' }), call('c', 10, { customer: 'ACME LTD' })], 5, 30);
+  it('splitting a call into short calls on the same day earns exactly what one call earns', () => {
+    const split = scoreCalls([call('a', 10), call('b', 10), call('c', 10)], 5, 30);
     expect(split.reduce((s, x) => s + x.marks, 0)).toBeCloseTo(5, 1);
   });
 
-  it('talking to more customers earns more than the same minutes with one', () => {
-    const three = scoreCalls([call('a', 10), call('b', 10), call('c', 10)], 5, 30);
-    expect(three.reduce((s, x) => s + x.marks, 0)).toBeCloseTo(7.5, 1);
-  });
-
-  it('the same customer on another day counts again', () => {
-    const r = scoreCalls([call('a', 30, { customer: 'Acme' }), call('b', 30, { customer: 'Acme', day: '2026-11-19' })], 5, 30);
+  it('the customer name makes no difference', () => {
+    const r = scoreCalls([call('a', 30), call('b', 30, { day: '2026-11-19' })], 5, 30);
     expect(r.map((x) => x.marks)).toEqual([5, 5]);
   });
 
   it('an outside-hours call, once approved, earns the same as on a working day and a tenth more', () => {
     const [normal, outside] = scoreCalls([call('n', 45), call('o', 45, { outside: true, day: '2026-11-19' })], 5, 30);
-    expect(normal.marks).toBe(6.25);
-    expect(outside.marks).toBe(6.88);
+    expect(normal.marks).toBe(7.5);
+    expect(outside.marks).toBe(8.25);
   });
 
   it('one person is paid for at most 8 hours of calls a day, whatever the number of calls', () => {

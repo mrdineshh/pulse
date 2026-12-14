@@ -1,6 +1,6 @@
 # Scoring rules (full rulebook and audit notes)
 
-Last audited: 2026-11-20. Code: `apps/api/src/scorecards/` (`task-credit.ts`, `scorecards.service.ts`, `call-credit.ts`, `overtime-credit.ts`, `leadership.service.ts`), `packages/shared-types/src/{scorecard,workHours}.ts`. Date and counting rules on one page: `13-DATE-AND-COUNTING-RULES.md` (agreed 2026-11-27). Every number below is a default that an admin can change in Admin, Scorecard settings, unless marked fixed.
+Last audited: 2026-11-20. Code: `apps/api/src/scorecards/` (`task-credit.ts`, `scorecards.service.ts`, `call-credit.ts`, `overtime-credit.ts`), `packages/shared-types/src/{scorecard,workHours}.ts`. Date and counting rules on one page: `13-DATE-AND-COUNTING-RULES.md` (agreed 2026-11-27). Every number below is a default that an admin can change in Admin, Scorecard settings, unless marked fixed.
 
 ## 1. The working day
 
@@ -43,12 +43,9 @@ Last audited: 2026-11-20. Code: `apps/api/src/scorecards/` (`task-credit.ts`, `s
 ## 4. Calls (changed 2026-11-30)
 
 - A call counts when its details are complete and it lasted at least 1 minute.
-- A typical call earns the department's call points (5), made of two halves.
-  - **Half for the customer**: once per customer per day. It is earned in full once the day's talk with that customer reaches half a typical call, and in proportion below that.
-  - **Half for the length**: minutes against a typical call. All the day's minutes with one customer add up; after the first hour they count half.
+- A call is paid for its **length only** (customer rule removed 2026-12-11, owner). A typical call earns the department's call points (5); shorter earns less, longer more. A person's minutes for the day add up; after the first hour they count half.
 - A typical call is the department's middle (median) call length in the 90 days before the period, kept between 15 and 60 minutes (30 when there are fewer than 10 calls).
-- With a typical call of 30 minutes: one call of 30 minutes earns 5; 15 minutes earns 3.75; one hour earns 7.5; two hours earn 10; three 10 minute calls with one customer on one day earn 5 (the same as one call of 30 minutes); three 10 minute calls with three customers earn 7.5.
-- The same customer is recognised by name, ignoring capitals, spaces and punctuation.
+- With a typical call of 30 minutes: one call of 30 minutes earns 5; 15 minutes earns 2.5; one hour earns 10; two hours earn 15; three 10 minute calls on one day earn 5 (the same as one call of 30 minutes).
 - One person is paid for at most 8 hours of calls a day.
 - **Outside working hours**: once a manager approves, the call earns the same as on a working day plus 10%.
 - Converted calls (task turned into a call) keep the task's own date, any past day.
@@ -72,7 +69,8 @@ Last audited: 2026-11-20. Code: `apps/api/src/scorecards/` (`task-credit.ts`, `s
 
 ## 6. Managers and heads
 
-- Managers and heads have a **leadership scorecard** (not task marks): weights 35 / 20 / 20 / 15 / 10 for how they answer requests, review work, how their team does, overdue team work and activity. Their own tasks and calls are shown but earn no marks. Admin and Management are not scored.
+- Scoring styles (10 Dec 2026, owner): the Projects style is gone. Only GCP-Tech (Tech style) and Pre-sales have default rules; any other department is "no scoring rules yet": people log tasks, nobody is scored, and a task shows no marks, until an admin picks a style for it in Admin, Scoring rules. Sales (Calls-led) and Support (Tickets-led) styles still exist but are no longer picked by name.
+- Only employees are scored. Managers, heads, Management, admins (without the Employee role) and Viewers have no score. The leadership scorecard was removed on 2026-12-07 (owner).
 
 ## 7. Audit findings and what was done
 
@@ -83,7 +81,7 @@ Last audited: 2026-11-20. Code: `apps/api/src/scorecards/` (`task-credit.ts`, `s
 | Calls flat per call; 2 minute call = 60 minute call; call overtime flat | Fixed: duration-based metric, 8 hour a day cap, 10% outside-hours bonus |
 | Weekend/holiday hours counted toward over-budget cut and also paid as overtime | Fixed |
 | People without a department not scored | Fixed: reconcile removes department-less Employee roles; scoring coverage check |
-| Managers' and heads' own tasks and calls earn nothing | Open: options given to the owner |
+| Managers' and heads' own tasks and calls earn nothing | Decided 2026-12-07: only employees are scored (section 6) |
 | Marks waiting for a manager stay 0 | Kept by decision; must be decided by month end (daily reminders in the last 3 working days and first 5 days of next month; admins told what was left over) |
 
 ## 8. Which month work belongs to, and today (2026-12-01)

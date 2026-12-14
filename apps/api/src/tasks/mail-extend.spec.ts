@@ -2,10 +2,10 @@ import { signMailAction } from '../common/mail-action-token';
 import { MailActionsController } from './mail-actions.controller';
 
 /** The "Ask for more time" button of the due today mail: the one free extension first, then a request to the manager; a manager adds days directly. */
-function setup(choice: { may: boolean; manager: boolean; earliest: string; latest: string | null }, viewer = 0) {
+function setup(choice: { may: boolean; manager: boolean; earliest: string; latest: string | null }, viewer = 0, account = { isActive: true, accessSuspendedAt: null as Date | null, accessSuspendedUntil: null as Date | null }) {
   const calls: { what: string; body: unknown }[] = [];
   const task = { id: 't1', title: 'Report', assigneeId: 'u1', workflowId: 'w', dueDate: new Date(), parentTaskId: null, status: { category: 'in_progress', label: 'In Progress' } };
-  const prisma = { task: { findFirst: async () => task }, user: { findUniqueOrThrow: async () => ({ id: 'u1', email: 'a@example.com' }) }, userRole: { count: async () => viewer }, organizationSettings: { findFirst: async () => ({ timezone: 'Asia/Kolkata' }) } };
+  const prisma = { task: { findFirst: async () => task }, user: { findUnique: async () => account, findUniqueOrThrow: async () => ({ id: 'u1', email: 'a@example.com' }) }, userRole: { count: async () => viewer }, organizationSettings: { findFirst: async () => ({ timezone: 'Asia/Kolkata' }) } };
   const tasks = {
     endDateChoice: async () => choice,
     update: async (_u: unknown, _id: string, body: unknown) => { calls.push({ what: 'update', body }); },
@@ -52,6 +52,14 @@ describe('more time from the mail', () => {
     const s = setup({ may: true, manager: false, earliest: '2026-12-01', latest: '2026-12-03' }, 1);
     expect(await s.page.extend({ t: s.token, days: '2', note: 'Waiting on the customer' })).toContain('looking only');
     expect(s.calls).toEqual([]);
+  });
+  it('does nothing for someone who has been deactivated or suspended since the mail went out', async () => {
+    const choice = { may: true, manager: false, earliest: '2026-12-01', latest: '2026-12-03' };
+    for (const account of [{ isActive: false, accessSuspendedAt: null, accessSuspendedUntil: null }, { isActive: true, accessSuspendedAt: new Date(Date.now() - 60_000), accessSuspendedUntil: null }]) {
+      const s = setup(choice, 0, account);
+      expect(await s.page.extend({ t: s.token, days: '2', note: 'Waiting on the customer' })).toContain('switched off');
+      expect(s.calls).toEqual([]);
+    }
   });
   it('lets a manager add the days directly', async () => {
     const s = setup({ may: true, manager: true, earliest: '2026-12-01', latest: null });

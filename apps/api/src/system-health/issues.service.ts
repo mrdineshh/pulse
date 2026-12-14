@@ -325,6 +325,12 @@ export class IssuesService implements OnModuleInit {
       where: { status: 'new', severity: 'low', source: { in: ['slow', 'request'] }, occurrences: { lte: 2 }, lastSeenAt: { lt: new Date(Date.now() - 2 * 86_400_000) } },
       data: { status: 'fixed', statusAt: new Date(), statusNote: 'Closed by itself: a one-off slow or lost-connection report that did not come back for two days.' },
     });
+    // a slow or lost-connection report that came back once after being fixed, of medium weight or less, and has been quiet for two days goes back
+    // to fixed (it would otherwise stay "came back" for ever, as one slow answer on the day of a fix did); if it happens again it comes back again
+    const settled = await this.prisma.systemIssue.updateMany({
+      where: { status: 'new', regressed: true, severity: { in: ['low', 'medium'] }, source: { in: ['slow', 'request'] }, lastSeenAt: { lt: new Date(Date.now() - 2 * 86_400_000) } },
+      data: { status: 'fixed', regressed: false, statusAt: new Date(), statusNote: 'Closed by itself: it came back once and then stayed quiet for two days.' },
+    });
     const events = await this.prisma.systemIssueEvent.deleteMany({ where: { occurredAt: { lt: new Date(Date.now() - EVENT_DAYS * 86_400_000) } } });
     const trimmed = await this.prisma.$executeRaw`DELETE FROM system_issue_events WHERE id IN (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY issue_id ORDER BY occurred_at DESC) AS rn FROM system_issue_events) x WHERE x.rn > ${EVENTS_KEPT_PER_ISSUE})`;
     const issues = await this.prisma.systemIssue.deleteMany({ where: { status: { in: ['fixed', 'ignored'] }, lastSeenAt: { lt: new Date(Date.now() - 120 * 86_400_000) } } });
@@ -332,7 +338,7 @@ export class IssuesService implements OnModuleInit {
     const runs = await this.prisma.systemCheckRun.deleteMany({ where: { startedAt: { lt: new Date(Date.now() - 30 * 86_400_000) } } });
     const logged = await this.prisma.assistantInteraction.deleteMany({ where: { flagged: false, createdAt: { lt: new Date(Date.now() - 60 * 86_400_000) } } });
     const reviewed = await this.prisma.assistantInteraction.deleteMany({ where: { review: { notIn: ['open', 'none'] }, createdAt: { lt: new Date(Date.now() - 120 * 86_400_000) } } });
-    return { one_off_closed: closed.count, events_purged: events.count, events_trimmed: trimmed, issues_purged: issues.count, route_stats_purged: stats.count, check_runs_purged: runs.count, assistant_log_purged: logged.count + reviewed.count };
+    return { one_off_closed: closed.count + settled.count, events_purged: events.count, events_trimmed: trimmed, issues_purged: issues.count, route_stats_purged: stats.count, check_runs_purged: runs.count, assistant_log_purged: logged.count + reviewed.count };
   }
 }
 

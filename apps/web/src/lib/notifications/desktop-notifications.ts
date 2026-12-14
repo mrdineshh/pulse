@@ -4,10 +4,12 @@
  * and triggering native desktop alerts via ServiceWorker or window.Notification.
  */
 
+import { isNativeApp } from '../native/platform';
+
 const STORAGE_KEY = 'taskapp.desktopNotificationsEnabled';
 
 export function isDesktopNotificationSupported(): boolean {
-  return typeof window !== 'undefined' && 'Notification' in window;
+  return typeof window !== 'undefined' && 'Notification' in window && !isNativeApp();
 }
 
 export function isDesktopNotificationEnabled(): boolean {
@@ -19,6 +21,26 @@ export function isDesktopNotificationEnabled(): boolean {
 export function setDesktopNotificationEnabled(enabled: boolean): void {
   if (typeof window === 'undefined') return;
   localStorage.setItem(STORAGE_KEY, enabled ? 'true' : 'false');
+}
+
+const ALERTED_KEY = 'pulse.notifications.alerted';
+
+/** True for the first open Pulse tab that meets this notification, so several tabs never alert for the same one. */
+export function claimAlert(id: string): boolean {
+  try {
+    const done: string[] = JSON.parse(localStorage.getItem(ALERTED_KEY) ?? '[]');
+    if (done.includes(id)) return false;
+    localStorage.setItem(ALERTED_KEY, JSON.stringify([...done, id].slice(-50)));
+  } catch { /* private window: alert anyway */ }
+  return true;
+}
+
+/** Removes the server-push registration older versions made in this browser, so nothing can arrive while Pulse is closed. */
+export async function dropOldPush(): Promise<void> {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration('/');
+    await (await reg?.pushManager?.getSubscription())?.unsubscribe();
+  } catch { /* nothing to remove */ }
 }
 
 export async function requestDesktopNotificationPermission(): Promise<NotificationPermission> {
@@ -43,6 +65,8 @@ export async function showDesktopNotification(
     taskId?: string;
     url?: string;
     tag?: string;
+    /** Stay quiet when any Pulse tab is on screen. */
+    onlyIfHidden?: boolean;
   }
 ): Promise<boolean> {
   if (!isDesktopNotificationSupported()) return false;
@@ -70,7 +94,7 @@ export async function showDesktopNotification(
       if (!reg) reg = await navigator.serviceWorker.register('/pulse-sw.js', { scope: '/' }).catch(() => undefined);
       if (reg && !reg.active) await navigator.serviceWorker.ready.catch(() => undefined);
       if (reg && reg.showNotification) {
-        await reg.showNotification(title, {
+        const shown = {
           body,
           icon,
           badge: icon,
@@ -78,7 +102,9 @@ export async function showDesktopNotification(
           // `renotify` is a real option but missing from the DOM typings.
           ...({ renotify: false } as object),
           data: { taskId, url },
-        });
+        };
+        if (options?.onlyIfHidden && reg.active) reg.active.postMessage({ type: 'alert', title, options: shown });
+        else await reg.showNotification(title, shown);
         return true;
       }
     } catch {
@@ -112,6 +138,6 @@ export async function triggerTestNotification(): Promise<boolean> {
     return false;
   }
   return showDesktopNotification('Pulse Notification Test', {
-    body: 'Desktop notifications are working! You will receive live alerts for task updates.',
+    body: 'Desktop notifications are working! You will get alerts while Pulse is open in a tab.',
   });
 }

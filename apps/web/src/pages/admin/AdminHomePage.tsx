@@ -37,8 +37,8 @@ export function AdminHomePage() {
   ];
 
   return (
-    <div className="grid gap-5 xl:grid-cols-[20rem_minmax(0,1fr)] items-start animate-fade-in">
-      {/* left: how far the set-up is, and the numbers */}
+    <div className="space-y-4 animate-fade-in">
+      {/* top: how far the set-up is, and the numbers */}
       <div className="space-y-4 min-w-0">
         <section className="neu-card">
           <div className="card-head">
@@ -46,9 +46,9 @@ export function AdminHomePage() {
             <span className={`chip ${pct === 100 ? "chip-green" : "chip-amber"}`}>{completedCount} of {checklist.length}</span>
           </div>
           <div className="neu-progress-track mb-3"><div className="neu-progress-fill" style={{ width: `${pct}%` }} /></div>
-          <ol className="space-y-1">
+          <ol className="grid gap-1 md:grid-cols-3 xl:grid-cols-5">
             {checklist.map((item) => (
-              <li key={item.label}>
+              <li key={item.label} className={item.done ? "phone-hide" : ""}>
                 <Link to={item.to} className="list-row !py-2 text-sm font-semibold" style={{ color: item.done ? "var(--ink-3)" : "var(--ink)" }}>
                   {item.done ? <CheckCircle2 className="w-5 h-5 shrink-0" style={{ color: "var(--green)" }} /> : <Circle className="w-5 h-5 shrink-0" style={{ color: "var(--amber)" }} />}
                   <span className={item.done ? "line-through" : ""}>{item.label}</span>
@@ -58,7 +58,7 @@ export function AdminHomePage() {
           </ol>
         </section>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="m-strip grid grid-cols-2 md:grid-cols-4 gap-3">
           {quickStats.map((s) => {
             const Icon = s.icon;
             return (
@@ -72,14 +72,14 @@ export function AdminHomePage() {
         </div>
       </div>
 
-      {/* right: every admin area, grouped */}
-      <div className="space-y-4 min-w-0">
+      {/* every admin area, grouped */}
+      <div className="grid gap-4 min-w-0 xl:grid-cols-3">
         {ADMIN_GROUPS.map((g) => {
           const items = ADMIN_SECTIONS.filter((s) => s.group === g.title);
           return (
             <section key={g.title} className="neu-card">
               <div className="card-head"><h2>{g.title}</h2><span className={`chip chip-${g.tone}`}>{items.length} areas</span></div>
-              <div className="grid gap-1 md:grid-cols-2">
+              <div className="m-areas grid gap-1 max-md:grid-cols-2 md:grid-cols-2 xl:grid-cols-1">
                 {items.map((section) => {
                   const Icon = section.icon;
                   return (
@@ -87,7 +87,7 @@ export function AdminHomePage() {
                       <span className={`tile tile-${section.tone}`}><Icon className="w-[1.1rem] h-[1.1rem]" /></span>
                       <span className="min-w-0 flex-1">
                         <span className="block text-sm font-bold" style={{ color: "var(--ink)" }}>{section.title}</span>
-                        <span className="mt-0.5 block text-xs leading-relaxed" style={{ color: "var(--ink-3)" }}>{section.description}</span>
+                        <span className="phone-hide mt-0.5 block text-xs leading-relaxed" style={{ color: "var(--ink-3)" }}>{section.description}</span>
                       </span>
                       <ChevronRight className="w-4 h-4 mt-1 shrink-0 opacity-40 group-hover:opacity-100" style={{ color: "var(--brand)" }} />
                     </Link>

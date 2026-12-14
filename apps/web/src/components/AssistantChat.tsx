@@ -17,6 +17,9 @@ function writeSaved(userId: string, list: Saved[]) {
 }
 const when = (t: number) => new Date(t).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
+const OPEN_EVENT = 'pulse:assistant';
+export const openAssistant = () => window.dispatchEvent(new Event(OPEN_EVENT));
+
 interface Msg { role: 'user' | 'assistant'; text: string; failed?: boolean }
 
 const STARTERS = [
@@ -31,6 +34,12 @@ const STARTERS = [
  */
 export function AssistantChat() {
   const [open, setOpen] = useState(false);
+  // on a phone there is no floating button: the top bar asks for the assistant
+  useEffect(() => {
+    const show = () => setOpen(true);
+    window.addEventListener(OPEN_EVENT, show);
+    return () => window.removeEventListener(OPEN_EVENT, show);
+  }, []);
   return (
     <>
       {!open && (

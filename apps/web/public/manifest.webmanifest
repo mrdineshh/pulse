@@ -1,0 +1,15 @@
+{
+  "name": "Pulse",
+  "short_name": "Pulse",
+  "description": "Tasks, calls and scores for your team.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f3f5fa",
+  "theme_color": "#f3f5fa",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/pulse-logo.png", "sizes": "256x256", "type": "image/png", "purpose": "any" }
+  ]
+}

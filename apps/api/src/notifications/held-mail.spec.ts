@@ -46,10 +46,10 @@ describe('the 8:00 AM queue', () => {
     const prisma = {
       organizationSettings: { findFirst: async () => ({ timezone: 'Asia/Kolkata' }) },
       task: { findUnique: async () => ({ deletedAt: null, completedAt: new Date('2026-11-29T23:06:56+05:30'), onHoldSince: null, timerStartedAt: null, dueDate: new Date('2026-11-29T00:00:00Z'), heldDays: 0, status: { category: 'done', isReviewStatus: false } }) },
-      notification: { findMany: async () => [row], update: async () => ({}), count: async () => 0 },
+      notification: { findMany: async () => [row], update: async () => ({}), updateMany: async () => ({ count: 1 }), count: async () => 0 },
     };
     const mail = { send: async (to: string) => { sent.push(to); return true; } };
-    const svc = new NotificationsService(prisma as any, mail as any, {} as any, {} as any, { get: () => 'https://pulse.example' } as any);
+    const svc = new NotificationsService(prisma as any, mail as any, { get: () => 'https://pulse.example' } as any, {} as any);
     expect(await svc.flushHeldEmails()).toMatchObject({ sent: 0 });
     expect(sent).toHaveLength(0);
   });

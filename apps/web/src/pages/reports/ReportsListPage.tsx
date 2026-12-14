@@ -45,23 +45,23 @@ export function ReportsListPage() {
         icon={<BarChart3 className="w-5 h-5" />}
         title="Reports"
         subtitle="Charts and tables from your task data."
-        actions={canBuild ? <Link to="/reports/builder" className="btn-primary gap-2"><Plus className="w-4 h-4" /> New report</Link> : undefined}
+        actions={canBuild ? <Link to="/reports/builder" className="m-extfab btn-primary gap-2"><Plus className="w-4 h-4" /> New report</Link> : undefined}
       />
 
       {isLoading && <ContentLoader />}
 
       {/* the numbers */}
-      <div className="grid grid-cols-3 gap-3">
+      <div className="m-strip grid grid-cols-3 gap-3">
         {[
           { label: "Saved reports", value: savedReports.length, tone: "blue", icon: FileBarChart2 },
           { label: "Made by you", value: mine.length, tone: "violet", icon: Pencil },
           { label: "Templates", value: templates.length, tone: "teal", icon: Sparkles },
         ].map((s) => (
-          <div key={s.label} className={`tone-${s.tone} rounded-[18px] p-3.5 flex items-center gap-3 min-w-0`} style={{ background: "var(--tone-soft)" }}>
+          <div key={s.label} className={`tone-${s.tone} rounded-[18px] p-3.5 flex flex-col items-start gap-2 md:flex-row md:items-center md:gap-3 min-w-0`} style={{ background: "var(--tone-soft)" }}>
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full"><s.icon className="w-[1.1rem] h-[1.1rem]" /></span>
             <span className="min-w-0">
               <span className="block text-2xl font-extrabold leading-none tabular-nums"><CountUp value={s.value} /></span>
-              <span className="block mt-1 text-xs font-semibold break-words">{s.label}</span>
+              <span className="block mt-1 text-xs font-semibold">{s.label}</span>
             </span>
           </div>
         ))}
@@ -113,7 +113,7 @@ export function ReportsListPage() {
             <span className="tile tile-blue mx-auto"><BarChart3 className="w-5 h-5" /></span>
             <p className="mt-2 text-sm font-bold" style={{ color: "var(--ink)" }}>{savedReports.length === 0 ? "No saved reports yet" : "No reports match"}</p>
             <p className="text-xs" style={{ color: "var(--ink-3)" }}>{savedReports.length === 0 ? (canBuild ? "Build one from your task data, or open a template above." : "Open a template above to see the figures.") : "Try another search."}</p>
-            {savedReports.length === 0 && canBuild && <Link to="/reports/builder" className="btn-primary mt-3 inline-flex"><Plus className="w-4 h-4" /> Build a report</Link>}
+            {savedReports.length === 0 && canBuild && <Link to="/reports/builder" className="btn-primary mt-3 inline-flex max-md:!hidden"><Plus className="w-4 h-4" /> Build a report</Link>}
           </div>
         ) : (
           <ul>
@@ -133,7 +133,7 @@ export function ReportsListPage() {
                     <Link to={reportPath(report)} state={reportState(report)} className="round-act tone-blue" title="Open"><Eye className="w-3.5 h-3.5" /></Link>
                     {isOwner && canBuild && <Link to={reportPath(report, '/edit')} state={reportState(report)} className="round-act tone-violet" title="Edit"><Pencil className="w-3.5 h-3.5" /></Link>}
                     {isOwner && canBuild && (
-                      <button type="button" onClick={() => { if (window.confirm(`Delete the report "${report.name}"?`)) deleteReport.mutate(report.id); }} className="round-act tone-coral" title="Delete">
+                      <button type="button" onClick={() => deleteReport.mutate(report.id)} className="round-act tone-coral" title="Delete">
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     )}

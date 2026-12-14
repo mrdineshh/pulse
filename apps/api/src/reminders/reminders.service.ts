@@ -18,8 +18,6 @@ const GRACE_DAYS = 7;
 const STALE_TODO_DAYS = 2;
 /** Work due within this many days (or already late) is in a person's daily reminder. */
 const DUE_SOON_DAYS = 2;
-/** A held task is raised with the person's manager (and the person is told to decide) after this many days. */
-const LONG_HOLD_DAYS = 2;
 /** A task waiting for review this long (days) is raised with the reviewer. */
 const STALE_REVIEW_DAYS = 2;
 
@@ -189,7 +187,6 @@ export class RemindersService {
    * Every working morning, each person gets one mail with what needs them, and only that:
    *  - work that is due within 2 days, or already late (a long main task is not mentioned until its own end date is close; a
    *    subtask is when its own end date is);
-   *  - tasks on hold, to resume or close;
    *  - tasks whose start date has passed but have not been started.
    * Nothing is sent to someone with nothing to act on.
    */
@@ -229,60 +226,49 @@ export class RemindersService {
     const tasks = tasksRaw.map((t) => ({ ...t, dueDate: t.dueDate ? effectiveDueDate(t.dueDate, t.heldDays, getOrgHolidays()) : null }));
     type Row = (typeof tasks)[number];
     const label = (t: Row) => (t.parentTask && !t.parentTask.isGroup ? `${t.parentTask.title} › ${t.title}` : t.title);
-    const byPerson = new Map<string, { due: Row[]; resume: Row[]; start: Row[] }>();
+    const byPerson = new Map<string, { due: Row[]; start: Row[] }>();
     for (const t of tasks) for (const person of peopleOf(t)) {
-      const g = byPerson.get(person) ?? { due: [], resume: [], start: [] };
+      const g = byPerson.get(person) ?? { due: [], start: [] };
       const hasOpenSubtasks = t.subtasks.length > 0;
       // work recorded afterwards for dates already over is not late, so it is not nagged about
       const dueSoon = !!t.dueDate && !t.overdueWaived && t.dueDate.getTime() <= soonMs;
-      if (t.status.requiresHoldReason) g.resume.push(t);
-      else if (dueSoon) g.due.push(t);
+      if (t.status.requiresHoldReason) continue; // no on-hold reminders by mail (14 Dec 2026, owner)
+      if (dueSoon) g.due.push(t);
       else if (t.status.category === 'todo' && !hasOpenSubtasks && t.startDate && t.startDate.getTime() <= todayMidnight.getTime() && !startIsClosed(t, todayMidnight.getTime())) g.start.push(t);
       byPerson.set(person, g);
     }
 
     let sent = 0;
     for (const [personId, g] of byPerson) {
-      const total = g.due.length + g.resume.length + g.start.length;
+      const total = g.due.length + g.start.length;
       if (total === 0) continue;
       if (!(await this.once('work_digest', 'daily', personId, 1))) continue;
       const overdue = (t: Row) => !!t.dueDate && t.dueDate.getTime() < todayMidnight.getTime();
       const dueLine = (t: Row) => {
         if (!t.dueDate) return 'no end date set';
         const late = RemindersService.daysSince(t.dueDate);
-        if (overdue(t)) return `overdue by ${late} day${late === 1 ? '' : 's'} (ended ${RemindersService.dateText(t.dueDate)}), finish it now`;
+        if (overdue(t)) return `overdue by ${late} day${late === 1 ? '' : 's'} (ended ${RemindersService.dateText(t.dueDate)})`;
         const left = Math.round((t.dueDate.getTime() - todayMidnight.getTime()) / 86_400_000);
-        return left === 0 ? 'ends today, mark it complete' : `ends ${RemindersService.dateText(t.dueDate)} (${left === 1 ? 'tomorrow' : `in ${left} days`})`;
+        return left === 0 ? 'ends today' : `ends ${RemindersService.dateText(t.dueDate)} (${left === 1 ? 'tomorrow' : `in ${left} days`})`;
       };
       const byDue = (a: Row, b: Row) => (a.dueDate?.getTime() ?? Infinity) - (b.dueDate?.getTime() ?? Infinity);
       const cap = (rows: string[]) => (rows.length > 8 ? [...rows.slice(0, 8), `…and ${rows.length - 8} more`] : rows);
       const sections = [
         { heading: 'Ending soon or late', lines: cap([...g.due].sort(byDue).map((t) => `• ${label(t)}: ${dueLine(t)}${t.status.category === 'todo' ? ', not started' : ''}`)) },
-        {
-          heading: 'On hold: start again or cancel',
-          lines: cap(
-            g.resume.map((t) => {
-              const days = t.onHoldSince ? RemindersService.daysSince(t.onHoldSince) : 0;
-              const why = t.onHoldReason ? ` (${t.onHoldReason.label})` : '';
-              // after a couple of days a hold needs a decision: carry on, hand it over for review, or let it go
-              return days >= LONG_HOLD_DAYS
-                ? `• ${label(t)}: has been on hold for ${days} days${why}. Start it again, send it for review, or cancel it if it is not needed.`
-                : `• ${label(t)}: on hold${days > 0 ? ` for ${days} day${days === 1 ? '' : 's'}` : ''}${why}`;
-            }),
-          ),
-        },
         { heading: 'Not started yet', lines: cap([...g.start].sort(byDue).map((t) => `• ${label(t)}: start date passed, ${dueLine(t)}`)) },
       ].filter((x) => x.lines.length > 0);
       const lateCount = g.due.filter(overdue).length;
       const parts = [
         g.due.length > 0 ? `${g.due.length} ending soon or late` : '',
-        g.resume.length > 0 ? `${g.resume.length} on hold` : '',
         g.start.length > 0 ? `${g.start.length} not started` : '',
       ].filter(Boolean);
       await this.notifications.notify(personId, 'work_digest', {
         count: total,
         overdue: lateCount,
-        summary: `Today you have: ${parts.join(', ')}.${g.due.length > 0 ? ' Finish these tasks and mark them complete as soon as possible.' : ''}${lateCount > 0 ? ` ${lateCount} ${lateCount === 1 ? 'is' : 'are'} past the end date.` : ''} If a task cannot move, write why in its work notes.${g.resume.length > 0 ? ' A task on hold earns nothing: start it again, send it for review, or cancel it.' : ''}`,
+        summary: `Today you have: ${parts.join(', ')}.${lateCount > 0 ? ` ${lateCount} ${lateCount === 1 ? 'is' : 'are'} past the end date.` : ''}`,
+        // the tiles already show the split, so no summary bar; the advice goes in one box above the button
+        stacked: false,
+        next: `${g.due.length > 0 ? 'Finish these tasks and mark them complete as soon as possible. ' : ''}If a task cannot move, write why in its work notes.`,
         sections,
         link: '/',
       });
@@ -297,10 +283,10 @@ export class RemindersService {
    */
   private async reviewDigest(): Promise<number> {
     type Item = { text: string; at: Date };
-    const byReviewer = new Map<string, { reviews: Item[]; times: Item[]; actions: Item[]; others: Item[]; late: Item[]; held: Item[] }>();
-    const add = (to: string | string[] | null, kind: 'reviews' | 'times' | 'actions' | 'others' | 'late' | 'held', text: string, at: Date) => {
+    const byReviewer = new Map<string, { reviews: Item[]; times: Item[]; actions: Item[]; others: Item[]; late: Item[] }>();
+    const add = (to: string | string[] | null, kind: 'reviews' | 'times' | 'actions' | 'others' | 'late', text: string, at: Date) => {
       for (const id of Array.isArray(to) ? to : to ? [to] : []) {
-        const g = byReviewer.get(id) ?? { reviews: [], times: [], actions: [], others: [], late: [], held: [] };
+        const g = byReviewer.get(id) ?? { reviews: [], times: [], actions: [], others: [], late: [] };
         g[kind].push({ text, at });
         byReviewer.set(id, g);
       }
@@ -389,7 +375,7 @@ export class RemindersService {
       add(await approvers(r.userId, r.call.departmentId, r.createdAt), 'others', `• Call with ${r.call.customerName}: ${who} asks for overtime to be counted. ${waiting(r.createdAt)}`, r.createdAt);
     }
 
-    // The team's work that is late, or on hold for days: a manager sees what is slipping, not only what waits for them.
+    // The team's work that is late: a manager sees what is slipping, not only what waits for them.
     const todayMidnight = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z');
     const teamOpen = await this.prisma.task.findMany({
       where: {
@@ -398,7 +384,8 @@ export class RemindersService {
         assigneeId: { not: null },
         assignee: { isActive: true },
         status: { category: { in: ['todo', 'in_progress'] }, isReviewStatus: false },
-        OR: [{ dueDate: { lt: todayMidnight }, overdueWaived: false }, { status: { requiresHoldReason: true }, onHoldSince: { lte: new Date(Date.now() - LONG_HOLD_DAYS * 86_400_000) } }],
+        dueDate: { lt: todayMidnight },
+        overdueWaived: false,
         // a main task whose subtasks are still open is judged by those subtasks
         subtasks: { none: { deletedAt: null, status: { category: { in: ['todo', 'in_progress'] } } } },
       },
@@ -407,8 +394,6 @@ export class RemindersService {
         assigneeId: true,
         dueDate: true,
         heldDays: true,
-        onHoldSince: true,
-        onHoldReason: { select: { label: true } },
         status: { select: { requiresHoldReason: true } },
         parentTask: { select: { title: true, isGroup: true } },
         assignee: { select: { fullName: true } },
@@ -418,9 +403,8 @@ export class RemindersService {
     for (const raw of teamOpen) {
       const t = { ...raw, dueDate: raw.dueDate ? effectiveDueDate(raw.dueDate, raw.heldDays, getOrgHolidays()) : null };
       const to = await this.higherUp(t.assigneeId!);
-      if (t.status.requiresHoldReason && t.onHoldSince) {
-        add(to, 'held', `• ${nameOf(t)}: ${t.assignee?.fullName} has had this on hold for ${RemindersService.daysSince(t.onHoldSince)} days${t.onHoldReason ? ` (${t.onHoldReason.label})` : ''}. Ask them to cancel it or send it for review.`, t.onHoldSince);
-      } else if (t.dueDate && t.dueDate.getTime() < todayMidnight.getTime()) {
+      if (t.status.requiresHoldReason) continue; // on-hold work is not chased by mail (14 Dec 2026, owner)
+      if (t.dueDate && t.dueDate.getTime() < todayMidnight.getTime()) {
         const late = RemindersService.daysSince(t.dueDate);
         add(to, 'late', `• ${nameOf(t)}: ${t.assignee?.fullName} is late by ${late} day${late === 1 ? '' : 's'}.`, t.dueDate);
       }
@@ -428,7 +412,7 @@ export class RemindersService {
 
     let sent = 0;
     for (const [reviewerId, g] of byReviewer) {
-      const count = g.reviews.length + g.times.length + g.actions.length + g.others.length + g.late.length + g.held.length;
+      const count = g.reviews.length + g.times.length + g.actions.length + g.others.length + g.late.length;
       if (count === 0) continue;
       if (!(await this.once('review_digest', 'daily', reviewerId, 1))) continue;
       const oldestFirst = (a: Item, b: Item) => a.at.getTime() - b.at.getTime();
@@ -442,11 +426,12 @@ export class RemindersService {
         { heading: 'Asking to delete or change a task', lines: cap(g.actions) },
         { heading: 'Asking about dates, marks, overtime or calls', lines: cap(g.others) },
         { heading: 'Late in your team', lines: cap(g.late) },
-        { heading: 'On hold in your team', lines: cap(g.held) },
       ].filter((x) => x.lines.length > 0);
       await this.notifications.notify(reviewerId, 'review_digest', {
         count,
-        summary: `${count} thing${count === 1 ? ' is' : 's are'} waiting for you. People cannot move on until you answer, so please answer today. The oldest come first.`,
+        summary: `${count} thing${count === 1 ? ' is' : 's are'} waiting for you. The oldest come first.`,
+        stacked: false,
+        next: 'People cannot move on until you answer, so please answer today.',
         sections,
         link: g.times.length + g.actions.length + g.others.length > 0 ? '/settings#requests' : '/',
       });

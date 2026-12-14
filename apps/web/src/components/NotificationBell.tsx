@@ -1,3 +1,4 @@
+import { appConfirm } from './ConfirmHost';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -5,8 +6,7 @@ import type { Notification } from '@taskapp/shared-types';
 import { Bell, Check, CheckCheck, CheckCircle2, KeyRound, Trash2, X } from 'lucide-react';
 import { apiClient } from '../lib/api-client/client';
 import { useSessionStore } from '../lib/auth/session-store';
-import { showDesktopNotification } from '../lib/notifications/desktop-notifications';
-import { hasWebPushSubscription } from '../lib/notifications/webPush';
+import { claimAlert, showDesktopNotification } from '../lib/notifications/desktop-notifications';
 import { openNotificationDetail } from './NotificationDetail';
 import { notifLook } from '../lib/notifications/look';
 import { headline, shortText } from '../lib/notifications/words';
@@ -65,11 +65,6 @@ export function NotificationBell() {
     return () => document.removeEventListener('mousedown', onClickOutside);
   }, []);
 
-  const pushActiveRef = useRef(false);
-  useEffect(() => {
-    void hasWebPushSubscription().then((on) => { pushActiveRef.current = on; });
-  }, [currentUser?.id]);
-
   useEffect(() => {
     if (!data) return;
     const markKey = `pulse.notifications.lastSeen.${currentUser?.id ?? 'me'}`;
@@ -98,13 +93,13 @@ export function NotificationBell() {
       const taskId = typeof n.payload?.taskId === 'string' ? n.payload.taskId : undefined;
 
       announce(n);
+      const firstTab = claimAlert(n.id);
 
       // Also show desktop notification if permission already granted (user opted in earlier)
       const desktopWanted = prefsRef.current.get(`${n.type}:push`) !== false;
       // the pop-up above is enough while Pulse is on screen; the system alert is for when it is in another tab or minimised
-      // when this browser already gets the server's alert, a second one from the page would just be a duplicate
-      if (desktopWanted && !pushActiveRef.current && document.visibilityState !== 'visible' && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-        void showDesktopNotification(headline(n), { body: 'Click to read it in Pulse.', taskId, tag: n.id, url: `/notifications?open=${n.id}` });
+      if (desktopWanted && firstTab && document.visibilityState !== 'visible' && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        void showDesktopNotification(headline(n), { body: 'Click to read it in Pulse.', taskId, tag: n.id, url: `/notifications?open=${n.id}`, onlyIfHidden: true });
       }
 
       if (currentUser && (n.type === 'role_assigned' || n.type === 'role_revoked')) {
@@ -174,12 +169,14 @@ export function NotificationBell() {
 
   // Clearing hides the notification from the list for good (it is not deleted on the server). The list updates at once.
   async function clearOne(id: string) {
+    if (!(await appConfirm({ title: 'Remove this notification?', message: 'It leaves your list for good.', confirmLabel: 'Remove', variant: 'danger' }))) return;
     qc.setQueryData<Notification[]>(['notifications'], (old) => (old ?? []).filter((x) => x.id !== id));
     await apiClient.notifications.clear(id).catch(() => undefined);
     qc.invalidateQueries({ queryKey: ['notifications'] });
   }
 
   async function clearAll() {
+    if (!(await appConfirm({ title: 'Remove all notifications?', message: 'They leave your list for good.', confirmLabel: 'Remove all', variant: 'danger' }))) return;
     qc.setQueryData<Notification[]>(['notifications'], []);
     await apiClient.notifications.clearAll().catch(() => undefined);
     qc.invalidateQueries({ queryKey: ['notifications'] });

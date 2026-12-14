@@ -1,3 +1,4 @@
+import { prefetchTask } from '../../features/tasks/hooks';
 import { useViewOnly } from '../../lib/permissions/useViewOnly';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -16,6 +17,8 @@ import { taskPath, taskState } from '../../lib/utils/taskPath';
 import { HoldNote } from '../../components/ui/HoldNote';
 import { isDoing } from '../../lib/utils/isDoing';
 import { FirstName } from '../../components/ui/FirstName';
+import { PhoneTaskRow } from '../../components/ui/PhoneTaskRow';
+import { useIsMobile } from '../../lib/useIsMobile';
 
 /** The columns of the task list, in order. */
 export const LIST_COLUMNS = [
@@ -56,6 +59,7 @@ const needsTaskPage = (s: any) => !!s.requires_hold_reason || s.category === 'do
 
 export function TaskListRow({ t, columns, selected, canSelect, canOpen, onToggle, currentUserId, isManagerOrAdmin, statuses, workflowId, prioritiesFor, members }: RowProps) {
   const viewOnly = useViewOnly();
+  const isMobile = useIsMobile();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const compact = false;
@@ -129,14 +133,17 @@ export function TaskListRow({ t, columns, selected, canSelect, canOpen, onToggle
       case 'owner': {
         // a group project belongs to everyone on it: their faces, and their first names
         const project = t.work_mode === 'group' ? ((t.collaborators ?? []) as { user_id: string; full_name: string; status: string }[]).filter((c) => c.status === 'accepted') : [];
+        // one pointer text for the whole cell (face, name and "by"), so it never depends on which part the mouse is over
+        const maker = t.created_by?.full_name ?? t.createdBy?.full_name;
+        const ownerHint = [project.length > 1 ? project.map((c) => c.full_name).join(', ') : t.group ? 'Group' : t.assignee?.full_name, maker && `created by ${maker}`].filter(Boolean).join(' · ');
         const body = (
-          <span className="flex min-w-0 items-center gap-2 text-left">
+          <span className="flex min-w-0 items-center gap-2 text-left" title={ownerHint}>
             {project.length > 1
               ? <span className="team-faces">{project.slice(0, 3).map((c) => <Avatar key={c.user_id} name={c.full_name} userId={c.user_id} size={compact ? 24 : 28} />)}</span>
               : t.group ? <span className="tile tile-blue !h-7 !w-7"><Users className="h-3.5 w-3.5" /></span> : <Avatar name={t.assignee?.full_name} size={compact ? 24 : 28} />}
             <span className="min-w-0 leading-tight">
-              <span className="block break-words text-sm font-semibold" style={{ color: 'var(--ink)' }}>{project.length > 1 ? <FirstName name={project.map((c) => c.full_name).join(', ')} /> : t.group ? `Group · ${t.group.done}/${t.group.total}` : <FirstName name={t.assignee?.full_name} fallback="Unassigned" />}</span>
-              {!compact && <span className="block break-words text-[11px]" style={{ color: 'var(--ink-3)' }}>by <FirstName name={t.created_by?.full_name ?? t.createdBy?.full_name} fallback="—" /></span>}
+              <span className="block break-words text-sm font-semibold" style={{ color: 'var(--ink)' }}>{project.length > 1 ? <FirstName bare name={project.map((c) => c.full_name).join(', ')} /> : t.group ? `Group · ${t.group.done}/${t.group.total}` : <FirstName bare name={t.assignee?.full_name} fallback="Unassigned" />}</span>
+              {!compact && <span className="block break-words text-[11px]" style={{ color: 'var(--ink-3)' }}>by <FirstName bare name={maker} fallback="—" /></span>}
             </span>
           </span>
         );
@@ -171,7 +178,7 @@ export function TaskListRow({ t, columns, selected, canSelect, canOpen, onToggle
             ) : isDone ? (
               <CompletedTimeChip dueDate={t.due_date ?? t.dueDate ?? null} capToDue={!!t.parent_task_id || !!t.overdue_waived} startDate={t.start_date ?? t.startDate ?? null} completedAt={t.completed_at ?? t.completedAt ?? null} loggedMinutes={isDayBased && t.worked_minutes ? t.worked_minutes : loggedMins} fallbackDays={isDayBased ? t.estimate_value : null} />
             ) : isDayBased ? (
-              <WorkSessionTimer timerStartedAt={null} totalLoggedMinutes={0} size="chip" estimateUnit="days" estimateMinutes={t.estimate_value ? t.estimate_value * WORK_DAY_MINUTES : null} dueDate={t.effective_due_date ?? t.due_date ?? t.dueDate ?? null} startDate={t.start_date ?? t.startDate ?? null} completedAt={null} halfDay={!!t.day_portion} overdueWaived={!!(t.overdue_waived ?? t.overdueWaived)} overdue={typeof t.is_overdue === 'boolean' ? t.is_overdue : null} />
+              <WorkSessionTimer timerStartedAt={null} totalLoggedMinutes={0} size="chip" estimateUnit="days" paused={!!t.status?.requires_hold_reason} estimateMinutes={t.estimate_value ? t.estimate_value * WORK_DAY_MINUTES : null} dueDate={t.effective_due_date ?? t.due_date ?? t.dueDate ?? null} startDate={t.start_date ?? t.startDate ?? null} completedAt={null} halfDay={!!t.day_portion} overdueWaived={!!(t.overdue_waived ?? t.overdueWaived)} overdue={typeof t.is_overdue === 'boolean' ? t.is_overdue : null} />
             ) : (hasTimer || loggedMins > 0) ? (
               <WorkSessionTimer timerStartedAt={t.timerStartedAt ?? t.timer_started_at ?? null} totalLoggedMinutes={loggedMins} size="chip" />
             ) : null}
@@ -179,6 +186,8 @@ export function TaskListRow({ t, columns, selected, canSelect, canOpen, onToggle
         );
     }
   };
+
+  if (isMobile) return <PhoneTaskRow t={t} canOpen={canOpen} selected={selected} canSelect={canSelect} onToggle={viewOnly ? undefined : onToggle} showOwner={!isSelf} extra={cell('time')} />;
 
   const titleText = <span className="break-words leading-snug">{t.title}</span>;
   return (
@@ -193,7 +202,7 @@ export function TaskListRow({ t, columns, selected, canSelect, canOpen, onToggle
         <div className="min-w-0">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
             {canOpen ? (
-              <Link to={taskPath(t)} state={taskState(t)} className="font-bold hover:underline" style={{ color: 'var(--ink)' }}>{titleText}</Link>
+              <Link to={taskPath(t)} state={taskState(t)} onMouseEnter={() => prefetchTask(t.id)} className="font-bold hover:underline" style={{ color: 'var(--ink)' }}>{titleText}</Link>
             ) : (
               <span className="font-bold" style={{ color: 'var(--ink-2)' }}>{titleText}</span>
             )}

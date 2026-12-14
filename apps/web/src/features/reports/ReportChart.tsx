@@ -1,5 +1,6 @@
 import { wrapLabel } from '../../lib/utils/wrapLabel';
 import { useState } from 'react';
+import { MOBILE_MAX_WIDTH } from '../../lib/useIsMobile';
 import { SortTh, useTableSort, SortChips } from '../../components/SortableTable';
 import {
   Bar,
@@ -217,7 +218,8 @@ interface Props {
 }
 
 export function ReportChart({ result, chartType, drillHref, onDrill }: Props) {
-  const [barOrientation, setBarOrientation] = useState<'column' | 'bar'>('column');
+  // column names run into each other on a phone, so it starts with rows
+  const [barOrientation, setBarOrientation] = useState<'column' | 'bar'>(() => (window.innerWidth <= MOBILE_MAX_WIDTH ? 'bar' : 'column'));
 
   // Consolidate rows with duplicate labels (e.g. multiple deleted/unassigned users into a single N/A bar)
   const consolidatedMap = new Map<string, { name: string; value: number; href: string | null; isNA: boolean }>();

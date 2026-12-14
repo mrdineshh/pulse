@@ -123,61 +123,46 @@ export function RolesAdminPage() {
   }
 
   return (
-    <div className="flex flex-col md:flex-row gap-6">
-      <div className="w-full md:w-56 shrink-0 space-y-2">
-        <button
-          onClick={() => setNewRoleName('')}
-          className="w-full btn-primary transition-colors"
-        >
-          + New Role
-        </button>
-        {newRoleName !== null && (
-          <div className="neu-card !p-3 space-y-2 rounded-2xl">
-            <label className="section-label" htmlFor="new-role-name">Name of the new role</label>
-            <input id="new-role-name" autoFocus className="neu-input w-full" value={newRoleName} onChange={(e) => setNewRoleName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void handleCreate(); if (e.key === 'Escape') setNewRoleName(null); }} placeholder="e.g. Team lead" />
-            <div className="flex gap-2">
-              <button type="button" className="btn-primary !py-1.5 !px-3 !text-xs" disabled={!newRoleName.trim() || createRole.isPending} onClick={() => void handleCreate()}>Create</button>
-              <button type="button" className="btn-neu !py-1.5 !px-3 !text-xs" onClick={() => setNewRoleName(null)}>Cancel</button>
-            </div>
-          </div>
-        )}
-        <ul className="neu-card !p-2 space-y-1.5 rounded-2xl shadow-sm">
-          {!roles && <li className="list-none"><ContentLoader compact /></li>}
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <NeuSelect className="w-full md:hidden" value={selected?.id ?? ''} onChange={setSelectedId} placeholder="Choose a role" options={(roles ?? []).map((r) => ({ value: r.id, label: roleLabel(r.name) }))} />
+        {!roles && <ContentLoader compact />}
+        <div className="max-md:hidden"><div className="pill-tabs" role="group" aria-label="Roles">
           {roles?.map((r) => {
             const count = (users as any[])?.filter((u) =>
               u.roles?.some((ur: any) => ur.id === r.id || ur.name === r.name)
             ).length ?? 0;
             return (
-              <li key={r.id}>
-                <button
-                  onClick={() => setSelectedId(r.id)}
-                  className={`flex items-center justify-between w-full px-3 py-2 text-left text-sm rounded-xl transition-all border-2 ${
-                    selected?.id === r.id
-                      ? 'border-blue-600 font-bold '
-                      : 'border-transparent text-[color:var(--ink-2)] hover:bg-slate-50 dark:hover:bg-slate-950'
-                  }`}
-                  style={
-                    selected?.id === r.id
-                      ? { background: 'color-mix(in srgb, rgb(37,99,235) 26%, var(--surface))', color: 'var(--text-primary)' }
-                      : undefined
-                  }
-                >
-                  <span className="break-words">
-                    {roleLabel(r.name)}
-                    {r.is_system_role && <span className="ml-1 text-xs font-normal opacity-75">(system)</span>}
-                  </span>
-                  <span className="ml-1 rounded-full bg-[var(--surface-3)] px-1.5 py-0.5 text-[10px] font-medium text-[color:var(--ink-3)]">
-                    {count}
-                  </span>
-                </button>
-              </li>
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setSelectedId(r.id)}
+                aria-pressed={selected?.id === r.id}
+                title={r.is_system_role ? 'System role' : undefined}
+                className={`pill !py-1.5 !px-3.5 gap-1.5 ${selected?.id === r.id ? 'active' : ''}`}
+              >
+                {roleLabel(r.name)} <span className="text-[11px] opacity-75">{count}</span>
+              </button>
             );
           })}
-        </ul>
+        </div></div>
+        <button onClick={() => setNewRoleName('')} className="m-extfab btn-primary md:ml-auto">
+          + New Role
+        </button>
       </div>
+      {newRoleName !== null && (
+        <div className="neu-card !p-3 flex flex-wrap items-end gap-2">
+          <div className="flex-1 min-w-[14rem]">
+            <label className="section-label" htmlFor="new-role-name">Name of the new role</label>
+            <input id="new-role-name" autoFocus className="neu-input w-full" value={newRoleName} onChange={(e) => setNewRoleName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void handleCreate(); if (e.key === 'Escape') setNewRoleName(null); }} placeholder="e.g. Team lead" />
+          </div>
+          <button type="button" className="btn-primary" disabled={!newRoleName.trim() || createRole.isPending} onClick={() => void handleCreate()}>Create</button>
+          <button type="button" className="btn-neu" onClick={() => setNewRoleName(null)}>Cancel</button>
+        </div>
+      )}
 
       {selected ? (
-        <div className="flex-1 space-y-5 neu-card">
+        <div className="space-y-5 neu-card">
           <div className="flex flex-wrap gap-3">
             <div className="flex-1 min-w-[200px]">
               <label className="block text-xs font-medium text-[color:var(--ink-3)] mb-1">Role Name</label>
@@ -205,7 +190,7 @@ export function RolesAdminPage() {
           </div>
 
           {/* Assigned Team Members */}
-          <div className="rounded-xl border border-[color:var(--line)] bg-slate-50/50 p-4 space-y-3">
+          <div className="m-plainbox rounded-xl border border-[color:var(--line)] bg-[var(--surface-2)] p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-brand-600 dark:text-brand-400" />
@@ -237,9 +222,9 @@ export function RolesAdminPage() {
                     type="button"
                     onClick={handleAssignUser}
                     disabled={!userToAssignId || assignRole.isPending}
-                    className="inline-flex items-center gap-1 rounded border-2 border-blue-600 bg-[var(--surface)] hover:bg-blue-50 dark:hover:bg-blue-950/30 text-[color:var(--ink)] px-2.5 py-1 text-xs font-semibold  disabled:opacity-50 transition-colors"
+                    className="btn-neu !min-h-[2rem] !text-xs gap-1 disabled:opacity-50"
                   >
-                    <UserPlus className="w-3 h-3 text-blue-600" />
+                    <UserPlus className="w-3 h-3" />
                     Assign
                   </button>
                 </div>
@@ -251,11 +236,11 @@ export function RolesAdminPage() {
                 No users currently hold the {selected.name} role.
               </p>
             ) : (
-              <div className="flex flex-wrap gap-2 pt-1">
+              <div className="m-members flex flex-wrap gap-2 pt-1">
                 {assignedUsers.map(({ user: u, departmentId }) => (
                   <span
                     key={`${u.id}-${departmentId ?? 'org'}`}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface)] border border-[color:var(--line)] px-3 py-1 text-xs text-[color:var(--ink)] shadow-sm"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--surface)] border border-[color:var(--line)] px-3 py-1 text-xs text-[color:var(--ink)] shadow-sm"
                   >
                     <span className="font-medium">{u.full_name}</span>
                     {departmentId && <span className="text-[11px] text-[color:var(--ink-3)]">({deptLabel(departmentId)})</span>}
@@ -289,12 +274,12 @@ export function RolesAdminPage() {
               </div>
             </div>
             {groups.length === 0 && <p className="text-sm" style={{ color: 'var(--text-muted)' }}>No permission matches that search.</p>}
-            <div className="grid gap-3 lg:grid-cols-2">
+            <div className="gap-3 md:columns-2 2xl:columns-3">
               {groups.map((g) => {
                 const locked = selected.name === 'Admin' || selected.name === 'Viewer';
                 const on = g.rows.filter((r) => checkedPermissions.has(r.key)).length;
                 return (
-                  <div key={g.key} className="rounded-2xl p-4" style={{ background: 'var(--neu-card)' }}>
+                  <div key={g.key} className="m-plainbox mb-3 break-inside-avoid rounded-2xl p-4" style={{ background: 'var(--neu-card)' }}>
                     <div className="mb-2 flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>{g.label} <span className="text-xs font-semibold" style={{ color: 'var(--text-faint)' }}>{on}/{g.rows.length}</span></p>
@@ -329,7 +314,7 @@ export function RolesAdminPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 border-t border-[color:var(--line)] pt-3">
+          <div className="flex items-center gap-3 border-t border-[color:var(--line)] bg-[var(--surface)] py-3 md:sticky md:-bottom-6 md:z-10">
             <button
               onClick={handleSave}
               disabled={updateRole.isPending}
@@ -351,8 +336,8 @@ export function RolesAdminPage() {
           </div>
         </div>
       ) : (
-        <div className="flex-1 rounded-lg border border-dashed border-[color:var(--line)] p-8 text-center text-sm text-[color:var(--ink-3)]">
-          Select a role on the left to edit permissions and view assigned team members.
+        <div className="rounded-lg border border-dashed border-[color:var(--line)] p-8 text-center text-sm text-[color:var(--ink-3)]">
+          Select a role above to edit permissions and view assigned team members.
         </div>
       )}
     </div>

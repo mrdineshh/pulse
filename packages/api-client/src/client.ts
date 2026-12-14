@@ -34,7 +34,6 @@ import type {
   OnHoldReason,
   Scorecard,
   LeaderboardEntry,
-  LeadershipRow,
   ScorecardConfig,
   ScorecardWeights,
   TaskActionRequest,
@@ -633,7 +632,7 @@ export function createApiClient(config: ApiClientConfig) {
         request<TimeRequest>('POST', `/tasks/${id}/time-requests`, { minutes, note, logged_at: loggedAt }),
       pendingTimeRequests: () => request<TimeRequest[]>('GET', '/tasks/time-requests/pending'),
       marksWorth: (p: { department_id: string; unit?: string; value?: number; start?: string; due?: string; priority_id?: string; assignee_id?: string; group?: boolean }) =>
-        request<MarksWorth>('GET', `/tasks/marks-worth${qs({ ...p, value: p.value === undefined ? undefined : String(p.value), group: p.group ? 'true' : undefined })}`),
+        request<MarksWorth | null>('GET', `/tasks/marks-worth${qs({ ...p, value: p.value === undefined ? undefined : String(p.value), group: p.group ? 'true' : undefined })}`),
       marksTracker: (id: string) => request<MarksTracker | null>('GET', `/tasks/${id}/marks-tracker`),
       pendingMarks: () => request<PendingMarksTask[]>('GET', '/tasks/marks-approvals/pending'),
       decideMarks: (id: string, body: { decision: 'approved' | 'rejected'; note?: string }) =>
@@ -765,10 +764,10 @@ export function createApiClient(config: ApiClientConfig) {
       markAllRead: () => request<{ success: boolean }>('PATCH', '/notifications/read-all'),
       clear: (id: string) => request<{ success: boolean }>('PATCH', `/notifications/${id}/clear`),
       clearAll: (onlyRead = false) => request<{ success: boolean; cleared: number }>('PATCH', `/notifications/clear-all${onlyRead ? '?only_read=true' : ''}`),
-      webPushKey: () => request<{ public_key: string }>('GET', '/notifications/web-push/key'),
-      webPushSubscribe: (sub: { endpoint: string; p256dh: string; auth: string }) => request<{ success: boolean }>('POST', '/notifications/web-push/subscribe', sub),
-      webPushUnsubscribe: (endpoint: string) => request<{ success: boolean }>('POST', '/notifications/web-push/unsubscribe', { endpoint }),
-      webPushTest: () => request<{ delivered: number; devices: number }>('POST', '/notifications/web-push/test'),
+      webPushTest: () => request<{ phone: number }>('POST', '/notifications/web-push/test'),
+      /** The phone app tells the server how to reach it (a Firebase Cloud Messaging token). */
+      registerDevice: (device: { token: string; platform: 'android' | 'ios'; app_version?: string }) => request<{ success: boolean }>('POST', '/notifications/devices', device),
+      unregisterDevice: (token: string) => request<{ success: boolean }>('POST', '/notifications/devices/unregister', { token }),
     },
     dashboards: {
       personal: () => request<Record<string, unknown>>('GET', '/dashboards/personal'),
@@ -814,7 +813,6 @@ export function createApiClient(config: ApiClientConfig) {
         request<Scorecard>('GET', `/scorecards/users/${userId}${qs({ start, end })}`),
       leaderboard: (departmentId: string, start: string, end: string) =>
         request<LeaderboardEntry[]>('GET', `/scorecards/leaderboard${qs({ department_id: departmentId, start, end })}`),
-      leadership: (start: string, end: string) => request<LeadershipRow[]>('GET', `/scorecards/leadership${qs({ start, end })}`),
       getConfig: () => request<ScorecardConfig>('GET', '/scorecards/config'),
       gaps: () => request<{ total: number; items: { task_id: string; title: string; person: string; reason: string; kind: string; suggested_finish_date: string | null; fix: string }[] }>('GET', '/scorecards/gaps'),
       updateConfig: (weights: ScorecardWeights, settings?: ScorecardSettings) => request<ScorecardConfig>('PATCH', '/scorecards/config', { weights, settings }),

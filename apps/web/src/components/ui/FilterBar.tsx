@@ -1,4 +1,6 @@
 import { Search } from 'lucide-react';
+import { useIsMobile } from '../../lib/useIsMobile';
+import { NeuSelect } from '../NeuSelect';
 import {
   DATE_RANGE_PRESETS,
   type DateFilterValue,
@@ -20,20 +22,40 @@ export function SearchBox({ value, onChange, placeholder = 'Search…', label }:
   );
 }
 
-/** Quick filter chips. Clicking the chip that is already on turns it off again (when `allowOff`). */
+/**
+ * Quick filter chips. Clicking the chip that is already on turns it off again (when `allowOff`).
+ * On a phone three or more chips become one drop-down ("This month ▾"): a row of chips there wraps into two or three lines above the list.
+ */
 export function QuickChips<T extends string>({
   options,
   value,
   onChange,
   allowOff = true,
   label,
+  offLabel = 'Any',
 }: {
   options: { key: T; label: string }[];
   value: T | '';
   onChange: (next: T | '') => void;
   allowOff?: boolean;
   label?: string;
+  /** what the drop-down shows when no chip is on (phones; only when `allowOff`) */
+  offLabel?: string;
 }) {
+  const phone = useIsMobile();
+  if (phone && options.length >= 3) {
+    return (
+      <div className="filter-drop" role="group" aria-label={label}>
+        <NeuSelect
+          compact
+          value={value}
+          placeholder={offLabel}
+          options={[...(allowOff ? [{ value: '', label: offLabel }] : []), ...options.map((o) => ({ value: o.key as string, label: o.label }))]}
+          onChange={(v) => onChange(v as T | '')}
+        />
+      </div>
+    );
+  }
   return (
     <div className="filter-chips" role="group" aria-label={label}>
       {options.map((o) => {

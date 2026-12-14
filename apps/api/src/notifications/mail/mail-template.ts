@@ -1,6 +1,6 @@
 /**
- * The look of every email Pulse sends, matching the light Pulse theme: a soft blue-white page, one white rounded card, the Pulse mark,
- * pastel number tiles, quiet bar and meter charts, simple task rows and one solid blue button. Email apps ignore most CSS and run no
+ * The look of every email Pulse sends, matching the light Pulse theme: a soft blue-white page, a blue header carrying the Pulse mark and
+ * the title, then a white card with pastel number tiles, bar and meter charts, task cards edged in their colour and one wide button. Email apps ignore most CSS and run no
  * scripts, so everything is table-based with inline styles, and every chart is drawn with table cells (it shows the same in Gmail,
  * Outlook and phone apps, with no images to download).
  */
@@ -70,7 +70,8 @@ export interface EmailContent {
   chart?: EmailChart;
   stats?: EmailStat[];
   bars?: EmailBars;
-  stacked?: EmailStacked;
+  /** false: no summary bar, even when the mail has several lists. */
+  stacked?: EmailStacked | false;
   meter?: EmailMeter;
   button?: { label: string; url: string };
   /** More buttons beside the main one (for example "Mark as complete" and "Move the date"): do it from the mail itself. */
@@ -127,7 +128,9 @@ export function escapeHtml(text: string): string {
 }
 
 const SPACER = (h: number) => `<tr><td style="height:${h}px;line-height:${h}px;font-size:0">&nbsp;</td></tr>`;
-const PANEL = `border-radius:16px;background:${SOFT}`;
+const PANEL = `border-radius:16px;background:#ffffff;border:1px solid ${LINE};border-collapse:separate`;
+/** A white card with a coloured left edge: task rows, the task a mail is about, and the What to do note. */
+const edged = (color: string, bg = '#ffffff') => `border-collapse:separate;border-radius:14px;background:${bg};border:1px solid ${LINE};border-left:5px solid ${color}`;
 
 /** "Title: details" or "Title — details" → a bold title and a grey detail line. */
 function splitLine(line: string): { title: string; meta: string } {
@@ -147,7 +150,7 @@ function renderText(text: string, tone: EmailTone = 'blue'): string {
         return `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 4px">${lines
           .map((l) => {
             const { title, meta } = splitLine(l.slice(2));
-            return `<tr><td style="padding:12px 16px;${PANEL}"><table role="presentation" cellpadding="0" cellspacing="0" width="100%"><tr><td width="18" valign="top" style="width:18px;padding-top:6px"><div style="width:8px;height:8px;border-radius:4px;background:${t.solid};font-size:0;line-height:0">&nbsp;</div></td><td><div style="font-size:14px;line-height:20px;font-weight:700;color:${INK}">${escapeHtml(title)}</div>${meta ? `<div style="margin-top:2px;font-size:12.5px;line-height:18px;color:${MUTED}">${escapeHtml(meta)}</div>` : ''}</td></tr></table></td></tr>${SPACER(6)}`;
+            return `<tr><td><table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="${edged(t.solid)}"><tr><td style="padding:14px 18px"><div style="font-size:15px;line-height:22px;font-weight:800;color:${INK}">${escapeHtml(title)}</div>${meta ? `<div style="margin-top:8px"><span style="display:inline-block;padding:3px 11px;border-radius:8px;background:${t.soft};color:${t.text};font-size:12.5px;line-height:18px;font-weight:700">${escapeHtml(meta)}</span></div>` : ''}</td></tr></table></td></tr>${SPACER(8)}`;
           })
           .join('')}</table>`;
       }
@@ -158,22 +161,27 @@ function renderText(text: string, tone: EmailTone = 'blue'): string {
 
 function heading(text: string, tone: EmailTone = 'blue', count?: number): string {
   const t = TONES[tone];
-  return `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:26px 0 10px"><tr>
-    <td style="font-size:11.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:${MUTED}">${escapeHtml(text)}</td>
-    ${count !== undefined ? `<td align="right"><span style="display:inline-block;min-width:22px;padding:2px 10px;border-radius:999px;background:${t.soft};color:${t.text};font-size:12px;font-weight:800;text-align:center">${count}</span></td>` : ''}
+  return `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:28px 0 12px"><tr>
+    <td width="20" valign="middle" style="width:20px"><div style="width:10px;height:10px;border-radius:5px;background:${t.solid};font-size:0;line-height:0">&nbsp;</div></td>
+    <td style="font-size:15px;line-height:22px;font-weight:800;color:${INK}">${escapeHtml(text)}</td>
+    ${count !== undefined ? `<td align="right"><span style="display:inline-block;min-width:24px;padding:3px 10px;border-radius:999px;background:${t.solid};color:#ffffff;font-size:12px;font-weight:800;text-align:center">${count}</span></td>` : ''}
   </tr></table>`;
 }
 
 function statsHtml(stats: EmailStat[]): string {
   const list = stats.slice(0, 4);
   if (list.length === 0) return '';
-  const w = Math.floor(100 / list.length);
-  return `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:8px 0 4px"><tr>${list
-    .map((s, i) => {
-      const t = TONES[s.tone ?? 'blue'];
-      return `<td width="${w}%" valign="top" style="width:${w}%;padding:${i === 0 ? '0 5px 0 0' : i === list.length - 1 ? '0 0 0 5px' : '0 5px'}"><table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-radius:16px;background:${t.soft}"><tr><td align="left" style="padding:14px 14px"><div style="font-size:26px;line-height:30px;font-weight:800;color:${t.text}">${escapeHtml(s.value)}</div><div style="margin-top:4px;font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:${t.text}">${escapeHtml(s.label)}</div>${s.sub ? `<div style="margin-top:2px;font-size:11.5px;color:${MUTED}">${escapeHtml(s.sub)}</div>` : ''}</td></tr></table></td>`;
-    })
-    .join('')}</tr></table>`;
+  // four tiles in one row cannot shrink to a phone screen (the whole mail then runs off the right edge), so four are shown as two rows of two
+  const rows = list.length === 4 ? [list.slice(0, 2), list.slice(2)] : [list];
+  const anySub = list.some((s) => s.sub);
+  const tile = (s: EmailStat, i: number, n: number) => {
+    const t = TONES[s.tone ?? 'blue'];
+    const w = Math.floor(100 / n);
+    return `<td width="${w}%" valign="top" style="width:${w}%;padding:${n === 1 ? '0' : i === 0 ? '0 5px 0 0' : i === n - 1 ? '0 0 0 5px' : '0 5px'}"><table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:separate;border-radius:16px;background:${t.soft};border-top:4px solid ${t.solid}"><tr><td align="center" style="padding:16px 12px"><div style="font-size:34px;line-height:38px;font-weight:800;color:${t.text};white-space:nowrap">${escapeHtml(s.value)}</div><div style="margin-top:4px;font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:${t.text}">${escapeHtml(s.label)}</div>${anySub ? `<div style="margin-top:2px;font-size:11.5px;color:${MUTED}">${s.sub ? escapeHtml(s.sub) : '&nbsp;'}</div>` : ''}</td></tr></table></td>`;
+  };
+  return `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:8px 0 4px">${rows
+    .map((r, ri) => `<tr>${r.map((s, i) => tile(s, i, r.length)).join('')}</tr>${ri < rows.length - 1 ? '<tr><td colspan="2" style="height:10px;line-height:10px;font-size:0">&nbsp;</td></tr>' : ''}`)
+    .join('')}</table>`;
 }
 
 function stackedHtml(s: EmailStacked): string {
@@ -245,8 +253,8 @@ export function renderEmailHtml(c: EmailContent): string {
   // a mail about one task shows it as a card: its name large, everything else as short lines under it
   const subject = facts.find((f) => f.label === 'Task' || f.label === 'Customer');
   const factsHtml = subject
-    ? `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:4px 0 4px;${PANEL}"><tr><td style="padding:16px 18px">
-        <div style="font-size:17px;line-height:24px;font-weight:800;color:${INK}">${escapeHtml(String(subject.value))}</div>
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:4px 0 4px;${edged(BRAND, SOFT)}"><tr><td style="padding:18px 20px">
+        <div style="font-size:18px;line-height:26px;font-weight:800;color:${INK}">${escapeHtml(String(subject.value))}</div>
         ${facts.filter((f) => f !== subject).map((f) => `<div style="margin-top:6px;font-size:13.5px;line-height:20px;color:${BODY}"><span style="color:${MUTED}">${escapeHtml(f.label)}</span>&nbsp; <strong style="color:${INK}">${escapeHtml(String(f.value))}</strong></div>`).join('')}
       </td></tr></table>`
     : facts.length
@@ -259,11 +267,8 @@ export function renderEmailHtml(c: EmailContent): string {
     : '';
 
   const sections = (c.sections ?? []).filter((s) => s.lines.length > 0);
-  // when several lists are shown and no tiles were given, summarise them: one tile per list, and one bar showing how the work is split
-  const autoStats = sections.length >= 2 && !c.stats;
-  const autoStacked = sections.length >= 2 && !c.stacked;
-  const stats = c.stats ?? (autoStats ? sections.slice(0, 4).map((s) => ({ label: s.heading, value: String(s.lines.length), tone: s.tone ?? toneForHeading(s.heading) })) : []);
-  const stacked = c.stacked ?? (autoStacked ? { title: 'How it adds up', parts: sections.map((s) => ({ label: s.heading, value: s.lines.length, tone: s.tone ?? toneForHeading(s.heading) })) } : undefined);
+  // when several lists are shown and no tiles were given, give one number tile per list
+  const stats = c.stats ?? (sections.length >= 2 ? sections.slice(0, 4).map((s) => ({ label: s.heading, value: String(s.lines.length), tone: s.tone ?? toneForHeading(s.heading) })) : []);
 
   const sectionsHtml = sections
     .map((s) => {
@@ -272,59 +277,59 @@ export function renderEmailHtml(c: EmailContent): string {
     })
     .join('');
 
-  // one row of buttons: the first thing to do is solid, the other choices are outlined; opening the app is then only a link
-  const solid = (label: string, url: string, bg: string) => `<a href="${escapeHtml(url)}" style="display:inline-block;padding:12px 24px;font-size:14px;font-weight:800;color:#ffffff;background:${bg};border:1px solid ${bg};text-decoration:none;border-radius:999px">${escapeHtml(label)}</a>`;
-  const outline = (label: string, url: string) => `<a href="${escapeHtml(url)}" style="display:inline-block;padding:12px 24px;font-size:14px;font-weight:800;color:${INK};background:#ffffff;border:1px solid #c9cdea;text-decoration:none;border-radius:999px">${escapeHtml(label)}</a>`;
+  // buttons: a lone one is wide; with several, the first is solid and the others outlined, and opening the app is only a link
+  const link = (label: string, url: string, style: string) => `<a href="${escapeHtml(url)}" style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:800;text-decoration:none;border-radius:12px;${style}">${escapeHtml(label)}</a>`;
+  const solid = (label: string, url: string, bg: string, extra = '') => link(label, url, `color:#ffffff;background:${bg};border:1px solid ${bg};${extra}`);
   const actions = c.actions ?? [];
   const row = actions.length
-    ? actions.map((a, i) => (i === 0 ? solid(a.label, a.url, TONES[a.tone ?? 'blue'].text) : outline(a.label, a.url)))
+    ? actions.map((a, i) => (i === 0 ? solid(a.label, a.url, TONES[a.tone ?? 'blue'].text) : link(a.label, a.url, `color:${INK};background:#ffffff;border:1px solid #c9cdea`)))
     : c.button
-      ? [solid(c.button.label, c.button.url, BRAND)]
+      ? [solid(c.button.label, c.button.url, BRAND, 'display:block;text-align:center')]
       : [];
   const buttonsHtml = row.length
-    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0 0"><tr><td>${row.map((b) => `<span style="display:inline-block;margin:0 8px 8px 0">${b}</span>`).join('')}</td></tr></table>`
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:26px 0 0"><tr><td>${actions.length ? row.map((b) => `<span style="display:inline-block;margin:0 8px 10px 0">${b}</span>`).join('') : row[0]}</td></tr></table>`
     : '';
   const linkHtml = actions.length && c.button
-    ? `<p style="margin:6px 0 0;font-size:13.5px"><a href="${escapeHtml(c.button.url)}" style="color:${BRAND};font-weight:800;text-decoration:none">${escapeHtml(c.button.label)} in Pulse &rarr;</a></p>`
+    ? `<p style="margin:6px 0 0;font-size:14px"><a href="${escapeHtml(c.button.url)}" style="color:${BRAND};font-weight:800;text-decoration:none">${escapeHtml(/pulse/i.test(c.button.label) ? c.button.label : `${c.button.label} in Pulse`)} &rarr;</a></p>`
     : '';
   const tag = c.tag
-    ? `<span style="display:inline-block;padding:5px 13px;border-radius:999px;background:${tagTone.soft};color:${tagTone.text};font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase">${escapeHtml(c.tag.text)}</span>`
+    ? `<span style="display:inline-block;padding:6px 14px;border-radius:999px;background:#ffffff;color:${tagTone.text};font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase">${escapeHtml(c.tag.text)}</span>`
     : '';
   const nextHtml = c.next
-    ? `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:20px 0 4px"><tr><td style="padding:14px 18px;border-radius:16px;background:${TONES.blue.soft};font-size:14px;line-height:21px;color:${BRAND_DARK}"><strong>What to do:</strong> ${escapeHtml(c.next)}</td></tr></table>`
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:24px 0 4px;${edged(BRAND, TONES.blue.soft)}"><tr><td style="padding:16px 18px"><div style="font-size:11.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:${BRAND}">What to do</div><div style="margin-top:6px;font-size:14.5px;line-height:22px;color:${INK}">${escapeHtml(c.next)}</div></td></tr></table>`
     : '';
   const origin = (process.env.APP_BASE_URL ?? process.env.ALLOWED_ORIGIN ?? '').split(/[,|]/)[0]?.trim().replace(/\/$/, '');
 
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(c.title)}</title></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(c.title)}</title>
+<style>@media (max-width:520px){.px{padding-left:20px!important;padding-right:20px!important}.h1{font-size:22px!important;line-height:29px!important}}</style></head>
 <body style="margin:0;padding:0;background:${PAGE};font-family:${FONT}">
 <span style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">${escapeHtml(c.preheader ?? c.title)}</span>
-<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:${PAGE}"><tr><td align="center" style="padding:32px 12px">
-  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:600px">
-    <tr><td style="background:#ffffff;border:1px solid ${LINE};border-radius:24px;padding:30px 32px 26px">
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:${PAGE}"><tr><td align="center" style="padding:28px 12px">
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:600px;border-collapse:separate">
+    <tr><td class="px" bgcolor="${BRAND}" style="background:${BRAND};background-image:linear-gradient(135deg,${BRAND} 0%,${BRAND_DARK} 100%);border-radius:22px 22px 0 0;padding:26px 34px 30px">
       <table role="presentation" cellpadding="0" cellspacing="0" width="100%"><tr>
-        <td width="36" style="width:36px;line-height:0;font-size:0">${logoHtml(34)}</td>
-        <td style="padding-left:10px;font-size:18px;font-weight:800;color:${INK};letter-spacing:-.01em">Pulse</td>
+        <td width="42" style="width:42px"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="#ffffff" style="background:#ffffff;border-radius:12px;padding:4px;line-height:0;font-size:0">${logoHtml(30)}</td></tr></table></td>
+        <td style="padding-left:10px;font-size:18px;font-weight:800;color:#ffffff;letter-spacing:-.01em">Pulse</td>
         <td align="right">${tag}</td>
       </tr></table>
-      <div style="height:24px;line-height:24px;font-size:0">&nbsp;</div>
-      <h1 style="margin:0;font-size:22px;line-height:30px;font-weight:800;color:${INK};letter-spacing:-.015em">${escapeHtml(c.title)}</h1>
-      ${c.greeting ? `<p style="margin:8px 0 0;font-size:15px;line-height:22px;color:${MUTED}">${escapeHtml(c.greeting)}</p>` : ''}
-      <div style="height:20px;line-height:20px;font-size:0">&nbsp;</div>
+      <h1 class="h1" style="margin:26px 0 0;font-size:27px;line-height:35px;font-weight:800;color:#ffffff;letter-spacing:-.02em">${escapeHtml(c.title)}</h1>
+      ${c.greeting ? `<p style="margin:8px 0 0;font-size:15px;line-height:22px;color:#dbe1ff">${escapeHtml(c.greeting)}</p>` : ''}
+    </td></tr>
+    <tr><td class="px" style="background:#ffffff;border:1px solid ${LINE};border-top:0;border-radius:0 0 22px 22px;padding:26px 34px 30px">
       ${renderText(c.body)}
       ${statsHtml(stats)}
       ${factsHtml}
       ${c.meter ? meterHtml(c.meter) : ''}
       ${c.chart ? columnChartHtml(c.chart) : ''}
       ${c.bars ? barsHtml(c.bars) : ''}
-      ${stacked ? stackedHtml(stacked) : ''}
+      ${c.stacked ? stackedHtml(c.stacked) : ''}
       ${sectionsHtml}
       ${nextHtml}
       ${buttonsHtml}
       ${linkHtml}
-      <div style="height:22px;line-height:22px;font-size:0;border-bottom:1px solid ${LINE}">&nbsp;</div>
-      <p style="margin:16px 0 0;font-size:12px;line-height:19px;color:${MUTED}">You choose which emails you get under <strong style="color:${BODY}">Settings → Notifications</strong>.${origin ? ` <a href="${escapeHtml(origin)}/settings" style="color:${BRAND};font-weight:700;text-decoration:none">Open settings</a>` : ''}</p>
     </td></tr>
+    <tr><td align="center" style="padding:18px 24px 0;font-size:12px;line-height:19px;color:${MUTED}">You choose which emails you get under <strong style="color:${BODY}">Settings → Notifications</strong>.${origin ? ` <a href="${escapeHtml(origin)}/settings" style="color:${BRAND};font-weight:700;text-decoration:none">Open settings</a>` : ''}</td></tr>
   </table>
 </td></tr></table>
 </body></html>`;

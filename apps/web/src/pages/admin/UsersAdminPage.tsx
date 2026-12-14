@@ -181,7 +181,7 @@ export function UsersAdminPage() {
             )}
           </FilterMenu>
         </div>
-        <button type="button" onClick={() => setInviting(true)} className="btn-primary !py-1.5 !px-4 !text-xs gap-1.5">
+        <button type="button" onClick={() => setInviting(true)} className="m-extfab btn-primary !py-1.5 !px-4 !text-xs gap-1.5">
           <UserPlus className="h-3.5 w-3.5" /> Invite user
         </button>
       </div>
@@ -192,7 +192,7 @@ export function UsersAdminPage() {
         {!isLoading && sorted.length === 0 && <p className="neu-card text-center text-sm" style={{ color: 'var(--ink-3)' }}>No users match.</p>}
         {sorted.length > 0 && (
           <div className="neu-card !p-0 overflow-x-auto">
-            <table className="neu-table admin-list w-full">
+            <table className="m-fold neu-table admin-list w-full">
               <thead>
                 <tr>
                   <th>Person</th>
@@ -230,7 +230,7 @@ export function UsersAdminPage() {
                       <td>
                         <span className="flex flex-wrap gap-1">
                           {levels.map((l) => (
-                            <span key={l.key} className={`chip chip-wrap ${l.org ? 'chip-violet' : 'chip-blue'}`}>{l.label}{l.dept && <span className="opacity-75">· {l.dept}</span>}</span>
+                            <span key={l.key} className={`chip chip-wrap flex-wrap !gap-x-1 !gap-y-0 ${l.org ? 'chip-violet' : 'chip-blue'}`}><span className="whitespace-nowrap">{l.label}</span>{l.dept && <span className="whitespace-nowrap opacity-75">· {l.dept}</span>}</span>
                           ))}
                         </span>
                       </td>

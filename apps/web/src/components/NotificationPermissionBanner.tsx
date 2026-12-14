@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Bell, BellOff, X } from 'lucide-react';
-import { subscribeWebPush } from '../lib/notifications/webPush';
+import { isNativeApp } from '../lib/native/platform';
 
 const SNOOZE_KEY = 'pulse.notif.banner.snoozedAt';
 const SNOOZE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -19,10 +19,10 @@ function snoozed(): boolean {
 /**
  * Asks people to switch on alerts, on every page, until they have. The browser only allows the permission question
  * to be asked from a click, so this button is the one place it is asked. "Not now" hides it for a day only, because
- * a person who never turned alerts on would otherwise never hear about anything while Pulse is closed.
+ * a person who never turned alerts on would otherwise miss what happens while Pulse is in another tab.
  */
 export function NotificationPermissionBanner() {
-  const supported = typeof window !== 'undefined' && 'Notification' in window;
+  const supported = typeof window !== 'undefined' && 'Notification' in window && !isNativeApp();
   const [perm, setPerm] = useState<NotificationPermission>(() => (supported ? Notification.permission : 'denied'));
   const [hidden, setHidden] = useState(snoozed);
   const [busy, setBusy] = useState(false);
@@ -35,7 +35,6 @@ export function NotificationPermissionBanner() {
     try {
       const p = await Notification.requestPermission();
       setPerm(p);
-      if (p === 'granted') await subscribeWebPush();
     } finally {
       setBusy(false);
     }
@@ -57,7 +56,7 @@ export function NotificationPermissionBanner() {
       <p className="min-w-0 flex-1 text-[13px]" style={{ color: 'var(--text-primary)' }}>
         <b>{blocked ? 'Alerts are blocked in this browser.' : 'Turn on alerts so you do not miss anything.'}</b>{' '}
         <span style={{ color: 'var(--text-muted)' }}>
-          {blocked ? 'Allow Notifications from the lock icon, then reload.' : 'Get alerts even when Pulse is closed.'}
+          {blocked ? 'Allow Notifications from the lock icon, then reload.' : 'Get alerts while Pulse is open in a tab.'}
         </span>
       </p>
       <div className="flex shrink-0 items-center gap-2">
@@ -67,7 +66,7 @@ export function NotificationPermissionBanner() {
             {busy ? 'Asking…' : 'Turn on'}
           </button>
         )}
-        <button onClick={never} className="text-xs font-bold hover:underline" style={{ color: 'var(--ink-3)' }}>Do not ask again</button>
+        <button onClick={never} className="phone-hide text-xs font-bold hover:underline" style={{ color: 'var(--ink-3)' }}>Do not ask again</button>
         <button onClick={snooze} className="nav-icon-btn !h-7 !w-7" title="Hide for 30 days" aria-label="Hide for 30 days">
           <X className="h-3.5 w-3.5" />
         </button>

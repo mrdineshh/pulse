@@ -11,7 +11,7 @@ import { isShortOffPiece } from '../common/off-hours.util';
 import { creditFor, type TeamCredit, type ViewContext } from './team-view';
 import { peopleOf, staysOf } from '../common/team.util';
 import { computeCredits, effortDaysOf, isOnTurn, isRecordedAfterwards, wasInProgressOn, workingCollaborators, type CreditTask, TaskCredit } from './task-credit';
-import { DEFAULT_SCORECARD_WEIGHTS, DEFAULT_SCORECARD_SETTINGS, DEFAULT_SCORECARD_STYLES, DEFAULT_VARIABLE_SCORING, type VariableScoringSettings, defaultStyleForDepartment, type ScorecardStyle, type ScorecardMarkItem, type ScorecardTaskItem, type ScorecardStyleKey, type ScorecardSettings, type Scorecard, type ScorecardSubScores, type ScorecardWeights, type LeaderboardEntry, estimateTotalMinutes } from '@taskapp/shared-types';
+import { DEFAULT_SCORECARD_WEIGHTS, DEFAULT_SCORECARD_SETTINGS, DEFAULT_SCORECARD_STYLES, DEFAULT_VARIABLE_SCORING, type VariableScoringSettings, styleForDepartment, type ScorecardStyle, type ScorecardMarkItem, type ScorecardTaskItem, type ScorecardStyleKey, type ScorecardSettings, type Scorecard, type ScorecardSubScores, type ScorecardWeights, type LeaderboardEntry, estimateTotalMinutes } from '@taskapp/shared-types';
 
 import { teamScore, teamYardstick, type PersonMeasures, type TeamRules } from './variable-target';
 import { endAsOf, monthState, type DateNote } from './month-share';
@@ -176,7 +176,9 @@ export class ScorecardsService {
     const config = await this.getConfig();
     const settings = config.settings;
     const dept = await this.prisma.department.findUnique({ where: { id: departmentId }, select: { name: true } });
-    const styleKey: ScorecardStyleKey = settings.department_styles?.[departmentId] ?? defaultStyleForDepartment(dept?.name ?? '');
+    const styleKey = styleForDepartment(settings.department_styles, departmentId, dept?.name ?? '');
+    // a department with no scoring rules yet: its people log tasks, nobody is scored
+    if (styleKey === 'none') return new Map();
     const style: ScorecardStyle = { ...DEFAULT_SCORECARD_STYLES[styleKey], ...(settings.styles?.[styleKey] ?? {}) };
     const daysBasis = style.task_basis === 'days';
     // A task that a manager or higher gave to somebody with a high priority is worth more. Never for work people create or take for themselves.
@@ -196,8 +198,8 @@ export class ScorecardsService {
     const reworkCredit = settings.rework_credit_pct / 100;
 
     const members = await this.prisma.user.findMany({
-      // Only employees are scored, in the departments where they are employees. A manager or head of this department, and Management, have their own
-      // leadership scorecard (someone who leads one department can still be scored as an employee in another); an admin is scored only if they also hold Employee.
+      // Only employees are scored, in the departments where they are employees. A manager or head of this department, and Management, are not
+      // scored (someone who leads one department can still be scored as an employee in another); an admin is scored only if they also hold Employee.
       where: {
         ...(opts.includeInactive ? {} : { isActive: true }),
         ...AccessService.memberOf(departmentId),
@@ -703,9 +705,9 @@ export class ScorecardsService {
       const offPieces = new Set(overtimeEntries.filter((e) => e.user === member.id && e.day >= rangeFromKey && e.day <= rangeEndKey && e.day <= nowKey).map((e) => e.target)).size;
       // A call is paid by its length against a typical call of the department (like a task is paid by its effort); a call attended outside working
       // hours, once a manager approved it, earns the same as on a working day and a tenth more. At most 8 hours of calls a day count for one person.
-      const scoredCalls = scoreCalls(callsLogged.map((c) => ({ id: c.id, person: member.id, customer: c.customerName, day: ymd(c.callDate), minutes: c.durationMinutes, outside: approvedCallOvertime.has(c.id) })), style.call_points, callReference, outsidePct);
+      const scoredCalls = scoreCalls(callsLogged.map((c) => ({ id: c.id, person: member.id, day: ymd(c.callDate), minutes: c.durationMinutes, outside: approvedCallOvertime.has(c.id) })), style.call_points, callReference, outsidePct);
       // what the bonus alone added, so colleagues' targets are worked out without it
-      const plainCalls = scoreCalls(callsLogged.map((c) => ({ id: c.id, person: member.id, customer: c.customerName, day: ymd(c.callDate), minutes: c.durationMinutes, outside: false })), style.call_points, callReference, 0);
+      const plainCalls = scoreCalls(callsLogged.map((c) => ({ id: c.id, person: member.id, day: ymd(c.callDate), minutes: c.durationMinutes, outside: false })), style.call_points, callReference, 0);
       const callBonusMarks = scoredCalls.reduce((a, s, n) => a + s.marks - plainCalls[n].marks, 0);
       let taskBonusMarks = 0;
       callsLogged.forEach((c, n) => {
@@ -716,7 +718,7 @@ export class ScorecardsService {
           kind: 'call',
           title: c.customerName,
           date: ymd(c.callDate),
-          detail: `${s.minutes} minute${s.minutes === 1 ? '' : 's'} of call (a typical call here is ${callReference} minutes, worth ${style.call_points} marks: half for the customer, once a day, and half for the length)${offDay ? `, +${outsidePct}% bonus because a manager approved it as outside working hours` : ''}${s.capped ? ', counted up to 8 hours of calls in a day' : ''}`,
+          detail: `${s.minutes} minute${s.minutes === 1 ? '' : 's'} of call (a typical call here is ${callReference} minutes, worth ${style.call_points} marks: paid for its length)${offDay ? `, +${outsidePct}% bonus because a manager approved it as outside working hours` : ''}${s.capped ? ', counted up to 8 hours of calls in a day' : ''}`,
           marks: s.marks,
         });
       });
@@ -1618,7 +1620,8 @@ export class ScorecardsService {
     const config = await this.getConfig();
     const settings = config.settings;
     const dept = await this.prisma.department.findUnique({ where: { id: input.departmentId }, select: { name: true } });
-    const styleKey: ScorecardStyleKey = settings.department_styles?.[input.departmentId] ?? defaultStyleForDepartment(dept?.name ?? '');
+    const styleKey = styleForDepartment(settings.department_styles, input.departmentId, dept?.name ?? '');
+    if (styleKey === 'none') return null; // no scoring rules yet, so a task here is not worth marks
     const style: ScorecardStyle = { ...DEFAULT_SCORECARD_STYLES[styleKey], ...(settings.styles?.[styleKey] ?? {}) };
     const days = style.task_basis === 'days' ? effortDaysOf({ estimateValue: input.estimateValue, estimateUnit: input.estimateUnit, startDate: input.startDate, dueDate: input.dueDate, timeLogs: [] }) : 1;
     const groupShare = input.group ? (settings.group_task_pct ?? 75) / 100 : 1;
@@ -1657,6 +1660,7 @@ export class ScorecardsService {
     collaborators: { userId: string; user: { fullName: string } }[]; assignee: { fullName: string } | null; marksStatus: string | null; parentTask?: { isGroup: boolean } | null; heldDays?: number; heldHalves?: number | null; heldMinutes?: number | null;
   }) {
     const single = await this.taskWorth({ departmentId: task.departmentId, estimateUnit: task.estimateUnit, estimateValue: task.estimateValue, startDate: task.startDate, dueDate: task.dueDate, priority: task.priority, assignedByHigher: task.assignedByHigher, group: !!task.parentTask?.isGroup, heldDays: task.heldDays });
+    if (!single) return null;
     // a group project: each person on it earns the group share of what one person would; the task pays that to each of them
     const onProject = task.workMode === 'group' ? task.collaborators.length : 0;
     const share = onProject >= 2 ? ((await this.getConfig()).settings.group_task_pct ?? 75) / 100 : 1;

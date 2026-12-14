@@ -63,7 +63,10 @@ function DayCountWidget({
   overdueWaived = false,
   overdue,
   halfDay = false,
+  paused = false,
 }: {
+  /** On Hold: the clock is not running, so no hours left are shown. */
+  paused?: boolean;
   /** A half-day task has 4 hours a day, not 8. */
   halfDay?: boolean;
   /** The server's verdict on overdue: when given, this chip shows exactly it. */
@@ -148,7 +151,7 @@ function DayCountWidget({
         <CalendarDays className="h-3.5 w-3.5 opacity-80" />
         {isOverdue
           ? <span className="font-bold">Overdue</span>
-          : <span>{pastEnd ? 'End date passed' : `${hoursLeft}h left`}</span>
+          : <span>{paused ? 'Paused' : pastEnd ? 'End date passed' : `${hoursLeft}h left`}</span>
         }
       </span>
     );
@@ -279,6 +282,8 @@ interface WorkSessionTimerProps {
   capToDue?: boolean;
   /** A half-day task (4 hours a day). */
   halfDay?: boolean;
+  /** A day-based task that is On Hold shows "Paused". */
+  paused?: boolean;
 }
 
 /** Format seconds into readable duration string (with optional seconds). */
@@ -332,12 +337,13 @@ export function WorkSessionTimer({
   overdueWaived,
   overdue,
   halfDay,
+  paused,
 }: WorkSessionTimerProps) {
   // ── Day-based tasks: delegate entirely to DayCountWidget ─────────────────
   if (estimateUnit === 'days') {
     // estimateMinutes was stored as days * WORK_DAY_MINUTES — convert back to days for display
     const estimateDays = estimateMinutes ? Math.round(estimateMinutes / WORK_DAY_MINUTES) : 1;
-    return <DayCountWidget estimateDays={estimateDays} startDate={startDate} dueDate={dueDate} completedAt={completedAt} capToDue={capToDue} size={size} overdueWaived={overdueWaived} overdue={overdue} halfDay={halfDay} />;
+    return <DayCountWidget estimateDays={estimateDays} startDate={startDate} dueDate={dueDate} completedAt={completedAt} capToDue={capToDue} size={size} overdueWaived={overdueWaived} overdue={overdue} halfDay={halfDay} paused={paused} />;
   }
 
   // ── Hour-based tasks: original timer logic follows ────────────────────────

@@ -23,7 +23,7 @@ function task(o: Record<string, unknown>) {
 async function marks(rows: ReturnType<typeof task>[], history: unknown[] = []) {
   const prisma = {
     scorecardConfig: { findFirst: async () => null },
-    department: { findUnique: async () => ({ name: 'Projects' }) },
+    department: { findUnique: async () => ({ name: 'GCP-Tech' }) },
     user: { findMany: async () => [{ id: 'A', fullName: 'A', workCountry: 'IN', workState: 'KA' }] },
     task: { findMany: async () => rows },
     customerCall: { findMany: async () => [] },

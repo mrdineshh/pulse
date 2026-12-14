@@ -1,7 +1,7 @@
+import { dropOldPush } from '../../lib/notifications/desktop-notifications';
 import { useCallback, useEffect, useState } from 'react';
 import { useSessionStore } from '../../lib/auth/session-store';
 import { apiClient } from '../../lib/api-client/client';
-import { subscribeWebPush } from '../../lib/notifications/webPush';
 
 /**
  * On app load, if a refresh token is stored, silently exchange it for a fresh access
@@ -59,8 +59,7 @@ export function useBootstrapSession() {
         const me = await apiClient.me.get();
         if (!cancelled) {
           setCurrentUser(me as never);
-          // Non-blocking — push setup and desktop notification permission must never delay the app or throw.
-          void subscribeWebPush();
+          void dropOldPush();
         }
 
       } catch {

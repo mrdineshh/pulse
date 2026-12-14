@@ -41,7 +41,9 @@ export const DEFAULT_SCORECARD_WEIGHTS: Record<ScorecardMetricKey, number> = {
  * simply the marks they have earned in the period. Quality adjusts what each task earns (on time, late, over budget)
  * and unfinished late work costs marks. Nothing is capped, so doing more always scores more.
  */
-export type ScorecardStyleKey = 'projects' | 'tech' | 'calls' | 'presales' | 'support';
+export type ScorecardStyleKey = 'tech' | 'calls' | 'presales' | 'support';
+/** A department with no scoring rules yet is 'none': its people log tasks, and nothing is scored. */
+export type ScorecardDeptStyle = ScorecardStyleKey | 'none';
 
 export interface ScorecardStyle {
   /** 'days': a task earns marks per working day of work (an hours-per-day task counts as its planned hours over a 6-hour day, at least a quarter day). 'tasks': every finished task earns the same, whatever its size. */
@@ -71,7 +73,6 @@ export interface VariableScoringSettings {
 export const DEFAULT_VARIABLE_SCORING: VariableScoringSettings = { enabled: true, min_target_pct: 25, finished_task_marks: 1 };
 
 export const SCORECARD_STYLE_LABELS: Record<ScorecardStyleKey, { label: string; hint: string }> = {
-  projects: { label: 'Projects', hint: 'Teams that build things, such as Development. Tasks earn marks by the working days of work.' },
   tech: { label: 'Tech (tasks + calls)', hint: 'GCP-Tech. Task marks lead; calls recover a small share of the points still missing.' },
   presales: { label: 'Pre-sales (tasks = calls)', hint: 'GCP-Pre-sales. Tasks and calls weigh the same for the team.' },
   calls: { label: 'Calls-led', hint: 'Sales and Pre-sales. Calls earn the most; finished tasks earn a smaller backup amount.' },
@@ -79,20 +80,23 @@ export const SCORECARD_STYLE_LABELS: Record<ScorecardStyleKey, { label: string; 
 };
 
 export const DEFAULT_SCORECARD_STYLES: Record<ScorecardStyleKey, ScorecardStyle> = {
-  projects: { task_basis: 'days', task_points: 5, call_points: 3 },
   tech: { task_basis: 'days', task_points: 5, call_points: 5, call_bonus_pct: 10 },
   presales: { task_basis: 'days', task_points: 5, call_points: 5, task_share_pct: 50 },
   calls: { task_basis: 'tasks', task_points: 4, call_points: 10 },
   support: { task_basis: 'tasks', task_points: 5, call_points: 3 },
 };
 
-/** The style a department uses when the admin has not chosen one: picked from its name. */
-export function defaultStyleForDepartment(name: string): ScorecardStyleKey {
+/** The style a department uses when the admin has not chosen one. Only GCP-Tech and Pre-sales have scoring rules so far; every other department just logs tasks. */
+export function defaultStyleForDepartment(name: string): ScorecardDeptStyle {
   if (/pre-?sales/i.test(name)) return 'presales';
   if (/gcp-?tech|development|engineering/i.test(name)) return 'tech';
-  if (/sales|business development/i.test(name)) return 'calls';
-  if (/support|service desk|help ?desk|customer care/i.test(name)) return 'support';
-  return 'projects';
+  return 'none';
+}
+
+/** The style a department is scored with: the admin's choice, else the one picked from its name. */
+export function styleForDepartment(chosen: Record<string, string> | undefined, departmentId: string, name: string): ScorecardDeptStyle {
+  const picked = chosen?.[departmentId];
+  return picked && picked in DEFAULT_SCORECARD_STYLES ? (picked as ScorecardStyleKey) : defaultStyleForDepartment(name);
 }
 
 /** Other admin-tunable scoring rules. */
@@ -146,7 +150,7 @@ export interface ScorecardSettings {
   /** Reward levels, by the score out of 100 for the period (everyone can reach them: they are not a ranking). */
   /** Marks for each style. Missing styles use the defaults. */
   styles?: Partial<Record<ScorecardStyleKey, ScorecardStyle>>;
-  /** Which style each department is scored with, by department id. Unlisted departments are picked by name. */
+  /** Which style each department is scored with, by department id. Unlisted departments are picked by name (only GCP-Tech and Pre-sales have rules; the others are not scored). */
   department_styles?: Record<string, ScorecardStyleKey>;
 }
 
@@ -194,7 +198,7 @@ export const scorecardSettingsSchema = z.object({
   outside_hours_bonus_pct: z.number().min(0).max(100).default(10),
   variable_scoring: z.object({ enabled: z.boolean().default(true), min_target_pct: z.number().min(0).max(100).default(25), finished_task_marks: z.number().min(0).max(10).default(1) }).optional(),
   styles: z.record(z.string(), z.any()).optional(),
-  department_styles: z.record(z.string(), z.enum(['projects', 'tech', 'calls', 'presales', 'support'])).optional(),
+  department_styles: z.record(z.string(), z.enum(['tech', 'calls', 'presales', 'support'])).optional(),
 });
 
 export const scorecardWeightsSchema = z
@@ -449,35 +453,6 @@ export interface Scorecard {
     calls_logged: number;
     calls_pending_details: number;
   };
-}
-
-/** One measure on the leadership scorecard: what it is worth, how the person did, and what it means in plain words. */
-export interface LeadershipPart {
-  key: 'answering' | 'reviewing' | 'team' | 'overdue' | 'activity';
-  label: string;
-  /** Out of how many of the 100 points this measure counts when everything is judged. */
-  weight: number;
-  /** 0 to 1, or null when there was nothing to judge this period (it is then left out). */
-  ratio: number | null;
-  /** The points earned out of the weight, or null when nothing was judged. */
-  points: number | null;
-  detail: string;
-  meaning: string;
-}
-
-/** One manager or head of department on the leadership scorecard (they are not scored like employees). */
-export interface LeadershipRow {
-  user_id: string;
-  full_name: string;
-  role: 'Manager' | 'Head';
-  departments: { id: string; name: string }[];
-  /** Out of 100, or null when nothing could be judged this period. */
-  score: number | null;
-  judged_measures: number;
-  total_measures: number;
-  parts: LeadershipPart[];
-  facts: { own_tasks_done: number; own_tasks_open: number; requests_arrived: number; requests_waiting: number; team_size: number };
-  notes: string[];
 }
 
 export interface LeaderboardEntry {

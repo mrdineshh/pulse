@@ -82,3 +82,20 @@ export function countedFinishDay(finishKey: string, endKey: string | null | unde
 export function markDay(workedKey: string, endKey: string | null | undefined): string {
   return endKey && endKey.slice(0, 7) < workedKey.slice(0, 7) ? endKey : workedKey;
 }
+
+/**
+ * Was a task held on this past day, for a calendar? The same test that moves the end date: still waiting at 6:30 PM and 3 hours or more of
+ * that day's working time spent waiting. Otherwise it was a worked day.
+ */
+export function heldOnDay(spans: { from: string | Date; to: string | Date | null }[], dayKey: string, now: Date = new Date(), tz: string = DEFAULT_TIME_ZONE): boolean {
+  const close = zonedInstant(dayKey, WORKDAY_END_MINUTE, tz).getTime();
+  let waited = 0;
+  let atClose = false;
+  for (const s of spans) {
+    const from = new Date(s.from);
+    const to = s.to ? new Date(s.to) : now;
+    waited += workMinutesOnDay(dayKey, from, to, tz);
+    if (from.getTime() <= close && (!s.to || to.getTime() > close)) atClose = true;
+  }
+  return atClose && waited >= HOLD_END_OF_DAY_MINUTES;
+}

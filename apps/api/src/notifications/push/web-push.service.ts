@@ -13,9 +13,8 @@ export interface WebPushMessage {
 }
 
 /**
- * Real browser push (Web Push + VAPID). Unlike an alert drawn by the open page, this reaches the person even when the
- * tab is in the background, minimised or closed, because the browser's push service wakes the service worker.
- * The VAPID key pair is created on first use and kept in the database (private half encrypted).
+ * Browser push registrations. Nothing is sent through them any more (desktop alerts come from the open Pulse tab);
+ * old browsers' rows are simply left unused.
  */
 @Injectable()
 export class WebPushService {
@@ -57,42 +56,5 @@ export class WebPushService {
   async unsubscribe(userId: string, endpoint: string) {
     await this.prisma.webPushSubscription.deleteMany({ where: { userId, endpoint } });
     return { success: true };
-  }
-
-  /** How many devices this person has registered. */
-  count(userId: string) {
-    return this.prisma.webPushSubscription.count({ where: { userId } });
-  }
-
-  /** Sends to every registered browser of the person. Never throws; dead subscriptions are removed. */
-  async sendToUser(userId: string, msg: WebPushMessage): Promise<number> {
-    try {
-      const subs = await this.prisma.webPushSubscription.findMany({ where: { userId } });
-      if (subs.length === 0) return 0;
-      const keys = await this.loadKeys();
-      const details = { vapidDetails: { subject: process.env.WEB_PUSH_SUBJECT ?? 'mailto:admin@pulse.econz.cloud', publicKey: keys.publicKey, privateKey: keys.privateKey }, TTL: 60 * 60 * 2, urgency: 'high' as const };
-      const payload = JSON.stringify({ title: msg.title, body: msg.body.slice(0, 400), url: msg.url, tag: msg.tag });
-      let delivered = 0;
-      await Promise.all(
-        subs.map(async (s) => {
-          try {
-            await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, details);
-            delivered++;
-            await this.prisma.webPushSubscription.update({ where: { id: s.id }, data: { lastUsedAt: new Date() } }).catch(() => undefined);
-          } catch (err) {
-            const status = (err as { statusCode?: number }).statusCode;
-            if (status === 404 || status === 410) {
-              await this.prisma.webPushSubscription.delete({ where: { id: s.id } }).catch(() => undefined);
-            } else {
-              this.logger.warn(`Web push to ${userId} failed (${status ?? 'no status'}): ${(err as Error).message}`);
-            }
-          }
-        }),
-      );
-      return delivered;
-    } catch (err) {
-      this.logger.warn(`Web push for ${userId} skipped: ${(err as Error).message}`);
-      return 0;
-    }
   }
 }

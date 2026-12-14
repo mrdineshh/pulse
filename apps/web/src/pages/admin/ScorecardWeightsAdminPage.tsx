@@ -14,7 +14,7 @@ import { NeuSelect } from '../../components/NeuSelect';
 import { useDepartments, useScorecardConfig, useUpdateScorecardConfig } from '../../features/tasks/hooks';
 import { ContentLoader } from '../../components/ui/ContentLoader';
 
-const KEYS: ScorecardStyleKey[] = ['projects', 'tech', 'presales', 'calls', 'support'];
+const KEYS: ScorecardStyleKey[] = ['tech', 'presales', 'calls', 'support'];
 
 type Rules = Pick<ScorecardSettings, 'over_budget_tolerance_pct' | 'rework_grace_minutes' | 'on_time_bonus_pct' | 'late_credit_pct' | 'overdue_penalty_pct' | 'over_budget_credit_pct' | 'rework_credit_pct' | 'daily_share_pct' | 'group_task_pct' | 'underuse_deduction_pct' | 'subtask_bonus_pct' | 'subtask_bonus_cap_pct' | 'score_floor_marks' | 'early_finish_pay_pct' | 'target_utilization_pct' | 'outside_hours_bonus_pct'>;
 
@@ -46,13 +46,12 @@ export function ScorecardWeightsAdminPage() {
   const [rules, setRules] = useState<Rules | null>(null);
   const [deptStyles, setDeptStyles] = useState<Record<string, ScorecardStyleKey>>({});
   const [extra, setExtra] = useState<Pick<ScorecardSettings, 'priority_bonus_pct' | 'priority_overdue_multiplier' | 'variable_scoring'> | null>(null);
-  const [active, setActive] = useState<ScorecardStyleKey>('projects');
+  const [active, setActive] = useState<ScorecardStyleKey>('tech');
 
   useEffect(() => {
     if (!config) return;
     const st = { ...DEFAULT_SCORECARD_SETTINGS, ...(config.settings ?? {}) } as ScorecardSettings;
     setStyles({
-      projects: { ...DEFAULT_SCORECARD_STYLES.projects, ...(st.styles?.projects ?? {}) },
       tech: { ...DEFAULT_SCORECARD_STYLES.tech, ...(st.styles?.tech ?? {}) },
       presales: { ...DEFAULT_SCORECARD_STYLES.presales, ...(st.styles?.presales ?? {}) },
       calls: { ...DEFAULT_SCORECARD_STYLES.calls, ...(st.styles?.calls ?? {}) },
@@ -100,7 +99,8 @@ export function ScorecardWeightsAdminPage() {
         How scores are worked out for each kind of team.
       </p>
 
-      <div className="flex flex-wrap gap-2">
+      <NeuSelect className="w-full md:hidden" value={active} onChange={(v) => setActive(v as typeof active)} options={KEYS.map((k) => ({ value: k, label: SCORECARD_STYLE_LABELS[k].label }))} />
+      <div className="flex flex-wrap gap-2 max-md:hidden">
         {KEYS.map((k) => (
           <button key={k} type="button" onClick={() => setActive(k)} className={`pill !py-1.5 !px-4 !text-sm ${active === k ? 'active' : ''}`}>{SCORECARD_STYLE_LABELS[k].label}</button>
         ))}
@@ -137,7 +137,7 @@ export function ScorecardWeightsAdminPage() {
         <label className="flex items-center justify-between gap-4">
           <span className="min-w-0">
             <span className="block text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Marks for a typical call</span>
-            <span className="block text-xs" style={{ color: 'var(--text-faint)' }}>Half for the customer, once a day. Half for the length.</span>
+            <span className="block text-xs" style={{ color: 'var(--text-faint)' }}>Paid for the length of the call.</span>
           </span>
           <span className="flex items-center gap-2 shrink-0">
             <input type="number" step="0.5" min="0" value={style.call_points} onChange={(e) => patch({ call_points: num(e.target.value) })} className="neu-input !w-24 text-right" />
@@ -147,7 +147,7 @@ export function ScorecardWeightsAdminPage() {
         <label className="flex items-center justify-between gap-4">
           <span className="min-w-0">
             <span className="block text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Tasks are counted by</span>
-            <span className="block text-xs" style={{ color: 'var(--text-faint)' }}>Days suit projects. Tasks suit tickets.</span>
+            <span className="block text-xs" style={{ color: 'var(--text-faint)' }}>Days suit long work. Tasks suit tickets.</span>
           </span>
           <div className="w-52 shrink-0">
             <NeuSelect value={style.task_basis} onChange={(v) => patch({ task_basis: v as 'days' | 'tasks' })} options={[{ value: 'days', label: 'Working days of work' }, { value: 'tasks', label: 'Each task / ticket the same' }]} compact style={{ width: '100%' }} />
@@ -167,19 +167,19 @@ export function ScorecardWeightsAdminPage() {
       <div className="neu-card !p-4 space-y-3">
         <div>
           <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>Which style each department uses</p>
-          <p className="text-xs" style={{ color: 'var(--text-faint)' }}>Others are chosen by department name.</p>
+          <p className="text-xs" style={{ color: 'var(--text-faint)' }}>Only GCP-Tech and Pre-sales have rules so far. Until you choose one, any other department just logs tasks and is not scored.</p>
         </div>
         <ul className="space-y-2">
           {(departments ?? []).map((d: any) => {
             const automatic = defaultStyleForDepartment(d.name);
             return (
-              <li key={d.id} className="flex items-center justify-between gap-3">
+              <li key={d.id} className="flex flex-col items-stretch gap-1 md:flex-row md:items-center md:justify-between md:gap-3">
                 <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{d.name}</span>
-                <div className="w-[22rem] max-w-[65%] shrink-0">
+                <div className="w-full md:w-[22rem] md:max-w-[65%] md:shrink-0">
                   <NeuSelect
                     value={deptStyles[d.id] ?? ''}
                     onChange={(v) => setDeptStyles((p) => { const n = { ...p }; if (v) n[d.id] = v as ScorecardStyleKey; else delete n[d.id]; return n; })}
-                    options={[{ value: '', label: `Automatic: ${SCORECARD_STYLE_LABELS[automatic].label}` }, ...KEYS.map((k) => ({ value: k, label: SCORECARD_STYLE_LABELS[k].label }))]}
+                    options={[{ value: '', label: automatic === 'none' ? 'Automatic: no scoring rules yet' : `Automatic: ${SCORECARD_STYLE_LABELS[automatic].label}` }, ...KEYS.map((k) => ({ value: k, label: SCORECARD_STYLE_LABELS[k].label }))]}
                     compact
                     style={{ width: '100%' }}
                   />

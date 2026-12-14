@@ -5,7 +5,6 @@ import { RequirePermission } from '../common/decorators/require-permission.decor
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { AccessTokenPayload } from '../auth/auth.service';
 import { ScorecardsService } from './scorecards.service';
-import { LeadershipService } from './leadership.service';
 import { can } from '../common/permissions.util';
 import { grantCoversPerson } from '../common/access-grants.util';
 import { scorecardRangeQuerySchema, updateScorecardConfigSchema } from '@taskapp/shared-types';
@@ -23,7 +22,6 @@ export class ScorecardsController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly scorecards: ScorecardsService,
-    private readonly leadership: LeadershipService,
   ) {}
 
   @Get('config')
@@ -48,14 +46,6 @@ export class ScorecardsController {
     return this.scorecards.gaps();
   }
 
-  /** Managers and heads: how they are doing, judged on what their role is (answering requests, the team, activity) and not like an employee. */
-  @Get('leadership')
-  @RequirePermission('task.view')
-  async leadershipBoard(@CurrentUser() user: AccessTokenPayload, @Query() query: Record<string, string>) {
-    const { start, end } = scorecardRangeQuerySchema.parse(query);
-    return this.leadership.list(user.sub, new Date(start), new Date(end));
-  }
-
   @Get('me')
   @RequirePermission('task.view')
   async me(@CurrentUser() user: AccessTokenPayload, @Query() query: Record<string, string>) {
@@ -75,7 +65,7 @@ export class ScorecardsController {
       throw new ForbiddenException('Only this person and their managers can open the full scorecard.');
     }
     const scorecard = await this.scorecards.getUserScorecard(target.id, target.primaryDepartmentId, new Date(start), new Date(end));
-    // managers and heads are not scored like employees: they have the leadership scorecard instead. A Viewer is not scored at all
+    // only employees are scored: managers, heads, Management and Viewers have no scorecard
     if (!scorecard) {
       const leads = await this.prisma.userRole.count({ where: { userId: target.id, role: { name: { in: ['Manager', 'Head', 'Management', 'Viewer'] } } } });
       if (leads > 0) return null;

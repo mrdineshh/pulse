@@ -1,61 +1,39 @@
-# Task Management Application
+# Pulse
 
-A single-organization task management platform for econz.net — web + mobile clients on one
-REST API, replacing spreadsheets/chat for cross-department task assignment and tracking.
-
-Full specification: [`docs/`](./docs) (start at `docs/00-OVERVIEW.md`).
+Task, call and scoring app for econz.net. Live at https://pulse.econz.cloud.
 
 ## Stack
 
-- **API:** NestJS + TypeScript + Prisma + PostgreSQL — `apps/api`
-- **Web:** Vite + React + TypeScript + Tailwind — `apps/web`
-- **Mobile:** Expo (React Native) + TypeScript — `apps/mobile`
-- **Shared:** `packages/shared-types` (types/Zod schemas), `packages/api-client` (typed API client used by both web and mobile)
-- **Infra:** Terraform for GCP — `infra/` (not yet applied; see `infra/README.md`)
+- **API:** NestJS, TypeScript, Prisma, PostgreSQL: `apps/api`
+- **Web (also the phone layout):** Vite, React, TypeScript, Tailwind: `apps/web`
+- **Phone app:** Capacitor shell that loads the live site: `mobile`
+- **Shared:** `packages/shared-types`, `packages/api-client`
+- **Infrastructure:** Terraform in `infra/` (written, not used; production was set up by hand)
 
 ## Local development
 
-Requires Node 22+, PostgreSQL 16, and npm workspaces.
+Needs Node 22+ and PostgreSQL.
 
 ```bash
 npm install
-
-# Database (local Postgres — see apps/api/docker-compose.yml for a Docker alternative)
 cd apps/api
 cp .env.example .env
 npx prisma migrate dev
-npx prisma db seed
-
-# Terminal 1 — API
-npm run dev            # from apps/api, or `npm run dev --workspace=@taskapp/api` from root
-
-# Terminal 2 — Web
-npm run dev --workspace=@taskapp/web
+npx prisma db seed        # creates only the Admin account
+npm run dev
+npm run dev --workspace=@taskapp/web   # second terminal
 ```
 
-Sign in locally via the "dev sign-in (mock)" field on the login page with any seeded email
-(e.g. `admin@econz.net`) — this exercises the exact same auth flow real Google Sign-In will
-use once Firebase/GCP OAuth credentials are provided (see `apps/api/src/auth/providers/`).
+Locally, the "dev sign-in (mock)" field on the login page accepts a seeded e-mail. Production refuses to start with it.
 
-The seed creates only the Admin account; invite further users (any role) from **Admin → Users**, or run the
-smoke tests in `apps/api/test/smoke` which create their own.
+## Documents
 
-## Mobile
-
-```bash
-cd apps/mobile
-npm run start   # Expo dev server — scan with Expo Go, or run --ios / --android
-```
-
-## Operations
-
-Production deployment, secrets, the Cloud Scheduler job tick, backups and the role/scope rules are documented in
-[`docs/11-OPERATIONS.md`](./docs/11-OPERATIONS.md).
-
-## Status
-
-Phase v1 (core platform) is built: auth, RBAC, departments/users, admin-configurable
-workflows/priorities/custom fields, task CRUD with subtasks/comments/attachments/activity
-log, in-app + mocked email notifications, basic dashboards, and the full admin UI. Terraform
-is written but not applied — no GCP project exists yet. See `docs/10-OPEN-DECISIONS.md` for
-open items and `docs/00-OVERVIEW.md` §6 for the v1.1/v1.2 roadmap.
+| File | About |
+|---|---|
+| [Pulse-Pending-Work.pdf](Pulse-Pending-Work.pdf) | What is left to do, with follow-ups |
+| [docs/11-OPERATIONS.md](docs/11-OPERATIONS.md) | Deploying, secrets, jobs, backups |
+| [docs/12-SCORING-RULES.md](docs/12-SCORING-RULES.md) | Marks and scores |
+| [docs/13-DATE-AND-COUNTING-RULES.md](docs/13-DATE-AND-COUNTING-RULES.md) | Dates and time counting |
+| [docs/14-ROLES.md](docs/14-ROLES.md) | Roles and permissions |
+| [docs/15-SHARED-WORK.md](docs/15-SHARED-WORK.md) | Tasks shared by several people |
+| [docs/16-MOBILE-APP.md](docs/16-MOBILE-APP.md) | Phone app |

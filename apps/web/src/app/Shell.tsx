@@ -4,7 +4,7 @@ import { Suspense, useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { roleLabel } from '@taskapp/shared-types';
 import { toast } from '../lib/toast/toast-store';
-import { LayoutDashboard, ListTodo, Columns3, BarChart3, ShieldCheck, Bug, ChevronLeft, ChevronRight, LogOut, Trophy, CalendarDays, Clock, Settings2, Sparkles, Sun, Moon } from 'lucide-react';
+import { Bug, ChevronLeft, ChevronRight, LogOut, Settings2, Sparkles, Sun, Moon, Search } from 'lucide-react';
 import { useTheme, DARK_THEME_ENABLED } from '../lib/theme/useTheme';
 import { LeaveButton } from '../features/tasks/LeaveButton';
 import { useSessionStore } from '../lib/auth/session-store';
@@ -36,35 +36,19 @@ import { PulseLogo } from '../components/PulseLogo';
 import { Avatar } from '../components/ui/Avatar';
 import { useOrgHolidays } from '../lib/holidays/useOrgHolidays';
 import { FeatureGuideHost, openFeatureGuide } from '../components/FeatureGuideHost';
-import { AssistantChat } from '../components/AssistantChat';
+import { AssistantChat, openAssistant } from '../components/AssistantChat';
+import { useIsMobile } from '../lib/useIsMobile';
+import { usePhoneTables } from '../lib/usePhoneTables';
+import { useCanAnswerRequests } from '../lib/permissions/useCanAnswerRequests';
+import { splitForPhone, visibleNav, type NavGroup } from './navigation';
+import { MobileMoreSheet, MobileTabBar, useAttention } from './MobileNav';
 
 /** Roles whose active view includes the Timesheet page */
 const TIMESHEET_ROLES = new Set(['Manager', 'Head', 'Management', 'Viewer', 'Admin']);
 
 const SIDEBAR_COLLAPSED_KEY = 'taskapp.sidebarCollapsed';
 
-const NAV_ITEMS_BEFORE_TIMESHEET = [
-  { to: '/',               label: 'Home',  icon: LayoutDashboard, end: true },
-  { to: '/tasks',          label: 'All Tasks', icon: ListTodo },
-  { to: '/tasks/timeline', label: 'Timeline',  icon: CalendarDays },
-];
-
-const isTaskDetail = (path: string) =>
-  path.startsWith('/tasks/') &&
-  !path.startsWith('/tasks/board') &&
-  !path.startsWith('/tasks/timeline') &&
-  !path.startsWith('/tasks/timesheet');
-
-function isItemActive(itemTo: string, currentPath: string): boolean {
-  if (itemTo === '/') return currentPath === '/';
-  if (itemTo === '/tasks') {
-    return currentPath === '/tasks' || isTaskDetail(currentPath);
-  }
-  if (itemTo === '/tasks/timesheet/employees') {
-    return currentPath.startsWith('/tasks/timesheet');
-  }
-  return currentPath === itemTo || currentPath.startsWith(itemTo + '/');
-}
+const NAV_GROUPS: NavGroup[] = ['Workspace', 'Insights', 'Organisation'];
 
 /** Which page is on screen: its address, and the part of it that is shown as a page of its own (list, board, calls and the like). */
 function stageKey(pathname: string, search: string): string {
@@ -80,9 +64,13 @@ export function Shell() {
   const clear = useSessionStore((s) => s.clear);
   const isAdmin = useHasAnyPermission('.manage');
   const canViewReports = usePermission('report.view');
+  const isMobile = useIsMobile();
+  usePhoneTables(isMobile);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1' || (typeof window !== 'undefined' && window.innerWidth < 1024));
   const [bugReportOpen, setBugReportOpen] = useState(false);
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const location = useLocation();
   const { theme, setTheme } = useTheme();
   // every page opens at the top (the page area is its own scroll box, so the browser does not do this by itself)
@@ -91,12 +79,22 @@ export function Shell() {
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0, left: 0 });
   }, [location.pathname]);
+  // on a phone the sheet and the search row close when a page is opened
+  useEffect(() => { setMoreOpen(false); setSearchOpen(false); }, [location.pathname]);
+  // turning the phone sideways (or opening on a tablet) must not leave a phone-only sheet behind
+  useEffect(() => { if (!isMobile) { setMoreOpen(false); setSearchOpen(false); } }, [isMobile]);
 
   const activeRoleName = resolveActiveRoleName(currentUser);
   const timesheetGrant = !!currentUser?.access_grants?.timesheet;
   const showTimesheet = (!!activeRoleName && TIMESHEET_ROLES.has(activeRoleName)) || timesheetGrant;
   const showAdmin = isAdmin && activeRoleName === 'Admin';
   const viewOnly = useViewOnly();
+  const canAnswerRequests = useCanAnswerRequests();
+  const attention = useAttention();
+
+  // The places in the menu: one list (navigation.ts) feeds the sidebar here and the phone's bottom bar and More sheet.
+  const navItems = visibleNav({ viewOnly, showTimesheet, canViewReports, showAdmin });
+  const phoneNav = splitForPhone(navItems);
 
   // A page the role you are viewing as cannot open (the menu hides it): leave it at once, with a short explanation. It runs when the role
   // changes as well as when a page is opened, so switching "Viewing as" while on such a page never leaves it on screen.
@@ -121,15 +119,15 @@ export function Shell() {
   }
 
   async function handleLogout() {
-    // Alerts for this person must not keep arriving on a browser they have signed out of.
-    await import('../lib/notifications/webPush').then((m) => m.unsubscribeWebPush()).catch(() => {});
+    // Alerts for this person must not keep arriving on a phone they have signed out of.
+    await import('../lib/native/nativeApp').then((m) => m.unregisterFromPush()).catch(() => {});
     await import('../lib/api-client/client').then(m => m.apiClient.auth.logout()).catch(() => {});
     clear();
     window.location.href = '/login';
   }
 
 
-  const navLink = (to: string, label: string, Icon: typeof Clock, active: boolean) => (
+  const navLink = (to: string, label: string, Icon: typeof Search, active: boolean) => (
     <Link key={to} to={to} title={collapsed ? label : undefined} className={`nav-item ${active ? 'active' : ''} ${collapsed ? 'justify-center !px-0' : ''}`}>
       <span className="nav-ico"><Icon className="w-[1.05rem] h-[1.05rem]" /></span>
       {!collapsed && <span className="min-w-0 break-words">{label}</span>}
@@ -142,6 +140,81 @@ export function Shell() {
   // what people click and the pages they open are recorded, with the exact time, for the admin's activity history
   useEffect(() => { startActivityTracking(); }, []);
   useEffect(() => { trackPage(location.pathname + location.search); }, [location.pathname, location.search]);
+
+  const page = (
+    <main ref={mainRef} className="flex-1 overflow-y-auto px-2 pb-6">
+      <div className="max-w-screen-2xl mx-auto"><NotificationPermissionBanner /></div>
+      {holidaysLoading ? (
+        <ContentLoader />
+      ) : (
+        <PageStage pageKey={stageKey(location.pathname, location.search)}>
+          <div key={location.pathname.startsWith('/admin') ? '/admin' : location.pathname} className="relative w-full">
+            <ErrorBoundary resetKey={location.pathname}>
+              <Suspense fallback={<RouteFallback />}>
+                <Outlet />
+              </Suspense>
+            </ErrorBoundary>
+          </div>
+        </PageStage>
+      )}
+      {/* where every pop-up and drawer is drawn, so it always covers the whole app (see components/ui/Portal.tsx) */}
+      <section id={OVERLAY_ROOT_ID} />
+    </main>
+  );
+
+  const overlays = (
+    <>
+      <ConfirmHost />
+      <FeatureGuideHost />
+      <AssistantChat />
+      <NewVersionBanner />
+      <ConnectionBanner />
+      <OneTaskAtATimeDialog />
+      <ToastContainer />
+      <NotificationDetailHost />
+      {bugReportOpen && <BugReportModal onClose={() => setBugReportOpen(false)} />}
+    </>
+  );
+
+  // ─── Phone: a slim top bar, the page, and a bottom bar. Everything else is under More. ───
+  if (isMobile) {
+    const atHome = location.pathname === '/';
+    // a main place gets a large title and no back arrow; an open task gets the whole screen (its own actions sit where the bottom bar was)
+    const atTab = atHome || phoneNav.tabs.some((t) => t.to === location.pathname);
+    const inTask = /^\/tasks\/(?!timeline|timesheet|board)[^/]+/.test(location.pathname);
+    return (
+      <div className={`app-shell app-shell-phone flex flex-col ${atTab ? '' : 'm-sub'}`} style={{ height: '100dvh' }}>
+        <header className={`m-topbar ${atTab ? 'm-root' : ''}`}>
+          {atHome ? (
+            <Link to="/" className="m-logo" aria-label="Pulse home"><PulseLogo size={30} tilt /></Link>
+          ) : atTab ? null : (
+            <BackButton />
+          )}
+          <div className="m-title min-w-0 flex-1"><Breadcrumbs /></div>
+          <button type="button" className="nav-icon-btn" onClick={() => setSearchOpen((v) => !v)} aria-label="Search tasks" aria-expanded={searchOpen}><Search className="w-4 h-4" /></button>
+          <button type="button" className="nav-icon-btn" onClick={openAssistant} aria-label="Open the Pulse assistant"><Sparkles className="w-4 h-4" /></button>
+          <NotificationBell />
+        </header>
+        {searchOpen && <div className="m-searchrow"><GlobalSearch autoFocus onDone={() => setSearchOpen(false)} /></div>}
+
+        <div className="app-panel flex-1 min-w-0 min-h-0 flex flex-col overflow-clip">{page}</div>
+
+        {!inTask && <MobileTabBar tabs={phoneNav.tabs} pathname={location.pathname} moreOpen={moreOpen} attention={attention.total} onMore={() => setMoreOpen(true)} />}
+        <MobileMoreSheet
+          open={moreOpen}
+          onClose={() => setMoreOpen(false)}
+          moreItems={phoneNav.more}
+          pathname={location.pathname}
+          attention={attention}
+          canAnswerRequests={canAnswerRequests}
+          onGuide={() => openFeatureGuide()}
+          onBug={() => setBugReportOpen(true)}
+          onLogout={handleLogout}
+        />
+        {overlays}
+      </div>
+    );
+  }
 
   return (
     <div className="app-shell flex gap-3 p-3 overflow-clip" style={{ height: '100dvh' }}>
@@ -166,14 +239,16 @@ export function Shell() {
         <RoleSwitcher collapsed={collapsed} />
 
         <nav className="flex-1 overflow-y-auto no-scrollbar space-y-0.5" aria-label="Main navigation">
-          {section('Workspace')}
-          {NAV_ITEMS_BEFORE_TIMESHEET.filter((item) => !(viewOnly && item.to === '/')).map((item) => navLink(item.to, item.label, item.icon, isItemActive(item.to, location.pathname)))}
-          {section('Insights')}
-          {showTimesheet && navLink('/tasks/timesheet/employees', 'Timesheet', Clock, isItemActive('/tasks/timesheet/employees', location.pathname))}
-          {navLink('/scorecard', 'Scorecard', Trophy, location.pathname.startsWith('/scorecard'))}
-          {canViewReports && navLink('/reports', 'Reports', BarChart3, location.pathname.startsWith('/reports'))}
-          {showAdmin && section('Organisation')}
-          {showAdmin && navLink('/admin', 'Admin', ShieldCheck, location.pathname.startsWith('/admin'))}
+          {NAV_GROUPS.map((group) => {
+            const items = navItems.filter((i) => i.group === group);
+            if (items.length === 0) return null;
+            return (
+              <div key={group} className="space-y-0.5">
+                {section(group)}
+                {items.map((item) => navLink(item.to, item.label, item.icon, item.isActive(location.pathname)))}
+              </div>
+            );
+          })}
         </nav>
 
         <div className="shrink-0 pt-3 space-y-1">
@@ -233,36 +308,10 @@ export function Shell() {
           </div>
         </header>
 
-        <main ref={mainRef} className="flex-1 overflow-y-auto px-2 pb-6">
-          <div className="max-w-screen-2xl mx-auto"><NotificationPermissionBanner /></div>
-          {holidaysLoading ? (
-            <ContentLoader />
-          ) : (
-            <PageStage pageKey={stageKey(location.pathname, location.search)}>
-              <div key={location.pathname.startsWith('/admin') ? '/admin' : location.pathname} className="relative w-full">
-                <ErrorBoundary resetKey={location.pathname}>
-                  <Suspense fallback={<RouteFallback />}>
-                    <Outlet />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            </PageStage>
-          )}
-          {/* where every pop-up and drawer is drawn, so it always covers the whole app (see components/ui/Portal.tsx) */}
-          <section id={OVERLAY_ROOT_ID} />
-        </main>
+        {page}
       </div>
 
-      {/* Global overlays */}
-      <ConfirmHost />
-      <FeatureGuideHost />
-      <AssistantChat />
-      <NewVersionBanner />
-      <ConnectionBanner />
-      <OneTaskAtATimeDialog />
-      <ToastContainer />
-      <NotificationDetailHost />
-      {bugReportOpen && <BugReportModal onClose={() => setBugReportOpen(false)} />}
+      {overlays}
     </div>
   );
 }

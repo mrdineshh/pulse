@@ -37,7 +37,7 @@ export function AdminLayout() {
   return (
     <div className="grid gap-5 xl:grid-cols-[14.5rem_minmax(0,1fr)] items-start">
       {/* every admin area, one click away */}
-      <nav className="neu-card !p-2 hidden xl:block" aria-label="Admin areas">
+      <nav className="neu-card side-stick !p-2 hidden xl:block" aria-label="Admin areas">
         <Link to="/admin" className="admin-nav-row !font-bold">
           <span className="tile tile-blue !w-7 !h-7 !rounded-lg"><LayoutGrid className="w-3.5 h-3.5" /></span> All areas
         </Link>
@@ -66,7 +66,7 @@ export function AdminLayout() {
               title={section?.title ?? 'Admin'}
               subtitle={section?.description}
               icon={Icon ? <Icon className="w-5 h-5" /> : <ShieldCheck className="w-5 h-5" />}
-              actions={<Link to="/admin" className="btn-neu xl:hidden"><LayoutGrid className="w-4 h-4" /> All areas</Link>}
+              actions={<Link to="/admin" className="btn-neu phone-hide xl:hidden"><LayoutGrid className="w-4 h-4" /> All areas</Link>}
             />
             <div className="min-w-0 admin-page"><Outlet /></div>
           </div>
