@@ -6,7 +6,7 @@ import { ORG_WIDE_ROLE_NAMES, PERMISSION_INFO, SYSTEM_ROLE_NAMES, VIEWER_PERMISS
 
 /**
  * Priority order (highest first) for picking a default active role when the user hasn't
- * explicitly toggled one (docs/10-OPEN-DECISIONS.md §G3/§K) — highest-privilege held role
+ * explicitly toggled one — highest-privilege held role
  * wins, so a brand-new multi-role user lands somewhere sensible rather than on whichever
  * role happened to be assigned first. SYSTEM_ROLE_NAMES is already declared in this order.
  */
@@ -304,7 +304,7 @@ export class RbacService implements OnApplicationBootstrap {
   }
 
   /**
-   * Which role the app should be "framed around" right now (docs/10-OPEN-DECISIONS.md §G3):
+   * Which role the app should be "framed around" right now:
    * the user's explicitly toggled `activeRoleId` if it's still one they actually hold,
    * otherwise the highest-priority role among everything they hold, otherwise null (no
    * system role assigned at all — shouldn't happen for an invited user, but not fatal).
@@ -323,7 +323,11 @@ export class RbacService implements OnApplicationBootstrap {
    * One small query per request; deliberately not cached so a role switch is seen by every server instance at once.
    */
   async getActingPermissions(userId: string): Promise<EffectivePermissions | null> {
-    // Not cached on purpose: with several server instances a switch must be seen by all of them at once.
+    // Kept for 5 seconds per server copy (the same idea as the rights cache in the sign-in guard): this ran on every request and was a
+    // full read of the roles tables each time. The person's own server forgets it at once when they switch (invalidateActing); another
+    // copy sees the switch within 5 seconds.
+    const hit = this.acting.get(userId);
+    if (hit && Date.now() - hit.at < 5_000) return hit.value;
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { activeRole: { select: { name: true } }, roles: { select: { role: { select: { name: true } } } } },
@@ -334,6 +338,8 @@ export class RbacService implements OnApplicationBootstrap {
       active && active !== 'Admin' && heldNames.has(active) && heldNames.size > 1 && !heldNames.has(VIEWER_ROLE)
         ? await this.getEffectivePermissions(userId, { onlyRoleName: active })
         : null;
+    this.acting.set(userId, { at: Date.now(), value });
+    if (this.acting.size > 500) this.acting.clear();
     return value;
   }
 

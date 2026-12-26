@@ -1,3 +1,5 @@
+import { WORKDAY_BLOCKS, workMinutesOnDay, zonedInstant } from '@taskapp/shared-types';
+
 /**
  * What one approved overtime day is worth, in minutes of work.
  *
@@ -58,6 +60,78 @@ export function autoOffDays(
   const days = claimDays(dayKey(t.startDate), dayKey(t.dueDate));
   if (days.length === 0 || !days.every(isOff)) return [];
   return days.filter((d) => d <= nowKey);
+}
+
+/**
+ * What one day of a weekend or holiday task is worth, by the person's own rule for a full-day task (2026-12-26): it counts from 9:30 AM until the
+ * task is marked Completed (or until now while it is open), in working hours without lunch, every started hour, at most 8. Time on hold or in
+ * review is left out. A day that is over while the task is still open counts up to its end; a day after the day it was completed counts nothing.
+ * Work started and finished before 9:30 AM counts the time it really took.
+ * A task created at 5:00 PM or later on that day counts from the time it was created instead, by the clock: to the finish when it was
+ * finished that same day, otherwise only up to 7:00 PM (the owner's rule, 2026-12-26).
+ */
+export function offDayMinutes(
+  t: { createdAt: Date; completedAt: Date | null; initialActive?: boolean; statusEvents: ReadonlyArray<{ at: Date; toActive: boolean; paused?: boolean }> },
+  day: string,
+  now: Date,
+  dayKey: (d: Date) => string,
+): number {
+  const done = t.completedAt ? dayKey(t.completedAt) : null;
+  if (done && day > done) return 0;
+  const evening = dayKey(t.createdAt) === day && t.createdAt >= zonedInstant(day, 17 * 60);
+  // a finish day claimed afterwards is stored as 12:00 UTC, not a real time: for an evening task the click on Completed that day is the end
+  const click = t.statusEvents[t.statusEvents.length - 1]?.at;
+  const claimed = evening && !!t.completedAt?.toISOString().endsWith('T12:00:00.000Z') && !!click && dayKey(click) === day;
+  // the day ends when the task was completed, or now, or at midnight if it is over
+  const midnight = new Date(zonedInstant(day, 0).getTime() + 24 * 60 * 60_000);
+  const until = (claimed ? click : t.completedAt) ?? now;
+  const last = evening && done !== day ? zonedInstant(day, 19 * 60) : midnight;
+  const end = until < last ? until : last;
+  const holds: Array<[Date, Date]> = [];
+  let held: Date | null = null;
+  for (const e of t.statusEvents) {
+    if (e.paused) held ??= e.at;
+    else if (held) { holds.push([held, e.at]); held = null; }
+  }
+  if (held) holds.push([held, end]);
+  const first = t.initialActive ? t.createdAt : t.statusEvents.find((e) => e.toActive)?.at ?? t.createdAt;
+  // a day on which the task was there and had not been started earns nothing (work typed in afterwards is not affected)
+  if (dayKey(t.createdAt) <= day && dayKey(first) > day) return 0;
+  const startedToday = dayKey(first) === day && first <= end;
+  const nine = zonedInstant(day, WORKDAY_BLOCKS[0][0]);
+  // created in the evening, or all of it before the working day began: the time it really took
+  const byClock = evening || (startedToday && end <= nine);
+  const from = evening ? t.createdAt : byClock ? first : nine;
+  const count = (a: Date, b: Date) => (b <= a ? 0 : byClock ? (b.getTime() - a.getTime()) / 60_000 : workMinutesOnDay(day, a, b));
+  const waited = holds.reduce((sum, [a, b]) => sum + count(a > from ? a : from, b < end ? b : end), 0);
+  let minutes = count(from, end) - waited;
+  // begun before 9:30 AM: working on past 9:30 never pays less than stopping there
+  if (startedToday && !byClock && first < nine) minutes = Math.max(minutes, (Math.min(end.getTime(), nine.getTime()) - first.getTime()) / 60_000);
+  // a finished piece of work is never worth nothing
+  if (day === done && (startedToday || evening) && minutes <= 0) minutes = 1;
+  return Math.min(WHOLE_DAY_MINUTES, Math.ceil(Math.max(0, minutes) / 60) * 60);
+}
+
+/** Shares a day's limit between several tasks in whole hours, so that what is shown never adds up to more than the limit. */
+export function shareWholeHours(minutes: number[], cap: number): number[] {
+  const total = minutes.reduce((a, b) => a + b, 0);
+  // more tasks than hours: everyone keeps their exact share, so that nobody's work is lost
+  if (minutes.length > cap / 60) return minutes.map((m) => (m * cap) / total);
+  // up to an hour each first, then the rest by what each has left over, so nobody gets more than they worked
+  const out = minutes.map((m) => Math.min(60, m));
+  const over = minutes.map((m, i) => m - out[i]);
+  const rest = cap - out.reduce((a, b) => a + b, 0);
+  const sum = over.reduce((a, b) => a + b, 0);
+  const exact = over.map((m) => (m * rest) / sum);
+  exact.forEach((m, i) => { out[i] += Math.floor(m / 60) * 60; });
+  const byRest = exact.map((m, i) => [m % 60, i]).sort((a, b) => b[0] - a[0]);
+  let left = cap - out.reduce((a, b) => a + b, 0);
+  for (const [, i] of byRest) {
+    const give = Math.min(60, left, minutes[i] - out[i]);
+    out[i] += give;
+    left -= give;
+  }
+  return out;
 }
 
 /**

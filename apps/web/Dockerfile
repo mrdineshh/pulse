@@ -1,9 +1,9 @@
-# Builds the static SPA and serves it via Cloud Run (docs/10-OPEN-DECISIONS.md §F1 — Public
-# Access Prevention on the real GCP project rules out the docs' Cloud Storage + CDN Default).
+# Builds the static SPA and serves it via Cloud Run (Public Access Prevention on the real GCP project rules out a
+# Cloud Storage + CDN setup; see docs/11-OPERATIONS.md).
 # MUST be built with the monorepo ROOT as context, same reason as apps/api/Dockerfile:
 #   docker build -f apps/web/Dockerfile --build-arg VITE_API_BASE_URL=https://<api-url> -t <tag> .
 
-FROM node:20-slim AS deps
+FROM node:22-slim AS deps
 WORKDIR /repo
 COPY package.json package-lock.json turbo.json ./
 COPY apps/api/package.json apps/api/package.json
@@ -18,7 +18,7 @@ FROM deps AS build
 # and server.mjs passes /api/... on to the API service (API_ORIGIN). Set it to the API's URL to call the API directly instead.
 ARG VITE_API_BASE_URL
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
-# Firebase Web SDK config (docs/10-OPEN-DECISIONS.md §M4) — apiKey/authDomain/projectId/appId
+# Firebase Web SDK config — apiKey/authDomain/projectId/appId
 # are not secrets (they're embedded in the public JS bundle by design), but still build-time
 # only like VITE_API_BASE_URL above. Google Sign-In stays disabled (apps/web/src/lib/firebase/
 # client.ts) until all four are supplied.
@@ -35,7 +35,7 @@ ENV VITE_ALLOWED_EMAIL_DOMAIN=$VITE_ALLOWED_EMAIL_DOMAIN
 COPY . .
 RUN npx turbo run build --filter=@taskapp/web
 
-FROM node:20-slim AS runtime
+FROM node:22-slim AS runtime
 WORKDIR /app
 RUN npm install --no-save --omit=dev serve-handler@6.1.6 compression@1.8.1
 COPY --from=build /repo/apps/web/dist ./dist

@@ -81,8 +81,8 @@ export function NeuSelect({
     const openUpwards = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
 
     const maxHeight = openUpwards
-      ? Math.min(264, Math.max(120, spaceAbove - 16))
-      : Math.min(264, Math.max(120, spaceBelow - 16));
+      ? Math.min(420, Math.max(120, spaceAbove - 16))
+      : Math.min(420, Math.max(120, spaceBelow - 16));
 
     setCoords({
       top: openUpwards ? undefined : Math.round(rect.bottom + 4),
@@ -241,7 +241,7 @@ export function NeuSelect({
                 className="nsel-search w-full"
               />
             </div>}
-            <div className="pk-list" style={{ maxHeight: `${Math.max(80, coords.maxHeight - 64)}px` }}>
+            <div className="pk-list" style={{ minHeight: 0 }}>
               {visible.length === 0 && <div className="pk-empty">No matches</div>}
               {visible.map((opt, i) => {
                 const isSelected = opt.value === value;

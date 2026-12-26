@@ -1,5 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { JobLockService } from '../common/job-lock.service';
 import { SlaService, businessMinutesBetween } from './sla.service';
@@ -14,34 +13,19 @@ import type { EscalationRule } from '@taskapp/shared-types';
  * check logic itself (`runCheck`) doesn't need to change.
  */
 @Injectable()
-export class SLAEscalationService implements OnModuleInit, OnModuleDestroy {
+export class SLAEscalationService {
   private readonly logger = new Logger(SLAEscalationService.name);
-  private timer?: ReturnType<typeof setInterval>;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly locks: JobLockService,
     private readonly notifications: NotificationsService,
-    private readonly config: ConfigService,
     private readonly slaService: SlaService,
   ) {}
 
   private readonly LOCK_KEY = 3_001_987_654;
 
-  onModuleInit() {
-    if (this.config.get<string>('RUN_INLINE_JOBS') === 'false') {
-      this.logger.log('Inline jobs disabled. SLA escalation runs via /internal/jobs/tick.');
-      return;
-    }
-    const intervalMs = Number(this.config.get<string>('SLA_CHECK_INTERVAL_MS') ?? 60_000);
-    this.timer = setInterval(() => {
-      this.runCheckWithLock().catch((err) => this.logger.error(`SLA check failed: ${err.message}`, err.stack));
-    }, intervalMs);
-  }
 
-  onModuleDestroy() {
-    if (this.timer) clearInterval(this.timer);
-  }
 
   async runCheckWithLock() {
     return this.locks.runExclusive(this.LOCK_KEY, () => this.runCheck(), 'sla-escalation');
@@ -98,7 +82,7 @@ export class SLAEscalationService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * "assignee_manager" originally had no real reports-to field to resolve against and fell
-   * back to anyone holding task.assign in the department. Phase 1 (docs/10-OPEN-DECISIONS.md
+   * back to anyone holding task.assign in the department. Phase 1 (an earlier owner decision
    * §G1) added User.managerId — the actual field this was standing in for — so this now
    * resolves to the assignee's real Manager instead of that department-wide approximation.
    */

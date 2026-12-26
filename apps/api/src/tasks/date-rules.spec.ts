@@ -88,10 +88,9 @@ describe('hours-per-day tasks: the hours the plan counts without the clock', () 
     expect(plannedHourMinutes({ ...base, started: false }).size).toBe(0);
   });
 
-  it('the finishing day counts the planned hours, or what was clocked if that is more', () => {
-    expect(plannedHourMinutes({ ...base, finishKey: '2026-11-30' }).get('2026-11-30')).toBe(180);
-    expect(plannedHourMinutes({ ...base, finishKey: '2026-11-30', clocked: new Map([['2026-11-30', 60]]) }).get('2026-11-30')).toBe(120);
-    expect(plannedHourMinutes({ ...base, finishKey: '2026-11-30', clocked: new Map([['2026-11-30', 300]]) }).has('2026-11-30')).toBe(false);
+  it('the finishing day counts only what was clocked, never the plan (24 Dec 2026)', () => {
+    expect(plannedHourMinutes({ ...base, finishKey: '2026-11-30' }).has('2026-11-30')).toBe(false);
+    expect(plannedHourMinutes({ ...base, finishKey: '2026-11-30', clocked: new Map([['2026-11-30', 60]]) }).has('2026-11-30')).toBe(false);
   });
 
   it('dates already over: the planned days from start to end, once it is finished', () => {

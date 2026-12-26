@@ -61,52 +61,52 @@ describe('a group project', () => {
   const project = (b: Record<string, unknown> = {}, o: Record<string, unknown> = {}) => task({ workMode: 'group', collaborators: [person('A'), person('B', b)], ...o });
 
   it('gives one person alone the whole of a task', async () => {
-    expect((await score(task(), history())).A.marks).toBe(26);
+    expect((await score(task(), history())).A.marks).toBe(25);
   });
 
   it('gives each of two people three quarters of it', async () => {
     const got = await score(project(), history());
-    expect(got.A.marks).toBeCloseTo(19.8, 1); // 18.75 and 1 for finishing
-    expect(got.B.marks).toBeCloseTo(19.8, 1);
-    expect(got.B.why).toContain('group project');
+    expect(got.A.marks).toBeCloseTo(25, 1); // each person is paid their own days: 5 a day
+    expect(got.B.marks).toBeCloseTo(25, 1);
+    expect(got.B.why).toContain('days worked');
   });
 
   it('shares only from the day somebody joins', async () => {
     const got = await score(project({ joinedOn: D('2026-11-11') }), history());
-    expect(got.A.marks).toBeCloseTo(22.3, 1); // two days alone, three together
-    expect(got.B.marks).toBeCloseTo(12.3, 1); // three days together
+    expect(got.A.marks).toBeCloseTo(25, 1); // 5 a day for each day worked
+    expect(got.B.marks).toBeCloseTo(15, 1); // three days
   });
 
   it('leaves someone taken off with the days before, and the other in full afterwards', async () => {
     const got = await score(project({ status: 'left', leftOn: D('2026-11-11') }), history());
-    expect(got.B.marks).toBeCloseTo(7.5, 1);
-    expect(got.A.marks).toBeCloseTo(23.5, 1);
+    expect(got.B.marks).toBeCloseTo(10, 1);
+    expect(got.A.marks).toBeCloseTo(25, 1);
   });
 
   it('does not count a leave day for the person who was away', async () => {
     const got = await score(project(), history(), [{ userId: 'B', fromDate: D('2026-11-10'), toDate: D('2026-11-10') }]);
-    expect(got.B.marks).toBeCloseTo(16, 1);
-    expect(got.A.marks).toBeCloseTo(19.8, 1);
+    expect(got.B.marks).toBeCloseTo(20, 1);
+    expect(got.A.marks).toBeCloseTo(25, 1);
   });
 
   it('marks both late when it is finished late, each on their own share', async () => {
     const got = await score(project({}, { completedAt: at('2026-11-18', '13:00') }), history('2026-11-18'));
-    expect(got.A.late).toBeCloseTo(-0.9, 1);
-    expect(got.B.late).toBeCloseTo(-0.9, 1);
+    expect(got.A.late).toBe(0); // late marks are gone under the daily rule
+    expect(got.B.late).toBe(0);
   });
 
   it('does not mark late someone who was taken off before the end date', async () => {
     const got = await score(project({ status: 'left', leftOn: D('2026-11-11') }, { completedAt: at('2026-11-18', '13:00') }), history('2026-11-18'));
     expect(got.B.late).toBe(0);
-    expect(got.A.late).toBeLessThan(0);
+    expect(got.A.late).toBe(0);
   });
 
   it('counts each person’s own clock on a project planned in hours', async () => {
     const log = (userId: string, day: string, minutes: number) => ({ userId, minutes, loggedAt: at(day, '09:00') });
     const row = project({}, { estimateUnit: 'hours', estimateValue: 8, dueDate: D('2026-11-10'), completedAt: at('2026-11-10', '13:00'), timeLogs: [log('A', '2026-11-09', 480), log('A', '2026-11-10', 480), log('B', '2026-11-09', 240), log('B', '2026-11-10', 240)] });
     const got = await score(row, history('2026-11-10'));
-    expect(got.A.marks).toBeCloseTo(8.5, 1); // two full days at three quarters, and 1
-    expect(got.B.marks).toBeCloseTo(4.75, 0); // two half days at three quarters, and 1
+    expect(got.A.marks).toBeCloseTo(10, 1); // two full days of 8 hours
+    expect(got.B.marks).toBeCloseTo(5, 0); // two half days
   });
 });
 
@@ -123,14 +123,14 @@ describe('collaborators, one after another', () => {
 
   it('pays each person for their own part', async () => {
     const got = await score(relay({ finishedAt: at('2026-11-11', '13:00') }, { startedAt: at('2026-11-12') }), history());
-    expect(got.A.marks).toBeCloseTo(16, 1);
-    expect(got.B.marks).toBeCloseTo(11, 1);
+    expect(got.A.marks).toBeCloseTo(15, 1);
+    expect(got.B.marks).toBeCloseTo(10, 1);
   });
 
   it('marks late only the person whose own part ran late', async () => {
     const got = await score(relay({ finishedAt: at('2026-11-11', '13:00') }, { startedAt: at('2026-11-12') }, { completedAt: at('2026-11-18', '13:00') }), history('2026-11-18'));
     expect(got.A.late).toBe(0);
-    expect(got.B.late).toBeCloseTo(-0.5, 1);
+    expect(got.B.late).toBe(0);
   });
 
   it('shows the waiting person their part, with nothing earned and nothing taken', async () => {
@@ -138,6 +138,6 @@ describe('collaborators, one after another', () => {
     expect(got.B.marks).toBe(0);
     expect(got.B.late).toBe(0);
     expect(got.B.why).toContain('waiting for your turn');
-    expect(got.A.late).toBeLessThan(0); // their own part ended on the 11th and is still open
+    expect(got.A.late).toBe(0);
   });
 });

@@ -1,4 +1,5 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { indianDate } from '../notifications/messages';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AccessService } from '../common/access.service';
@@ -6,7 +7,7 @@ import { orgTodayUtcMidnight } from '../common/time.util';
 import { TasksService } from '../tasks/tasks.service';
 import type { AccessTokenPayload } from '../auth/auth.service';
 
-const dmy = (d: Date) => `${String(d.getUTCDate()).padStart(2, '0')}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${d.getUTCFullYear()}`;
+const dmy = (d: Date) => indianDate(d.toISOString());
 
 /**
  * Leave is only a way of telling the team. Nobody approves it. Employees, managers and heads of department can tell; Management and an admin
@@ -14,6 +15,8 @@ const dmy = (d: Date) => `${String(d.getUTCDate()).padStart(2, '0')}-${String(d.
  */
 @Injectable()
 export class LeaveService {
+  private readonly logger = new Logger(LeaveService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
@@ -29,7 +32,7 @@ export class LeaveService {
     });
     for (const t of rows) {
       if (t.dueDate && t.dueDate.getTime() + (Math.max(0, t.heldDays) + 7) * 86_400_000 < from.getTime()) continue;
-      await this.tasks.recomputeHeldDays(t.id).catch(() => undefined);
+      await this.tasks.recomputeHeldDays(t.id).catch((err) => this.logger.error(`Leave recount failed for task ${t.id}: ${err instanceof Error ? err.message : err}`));
     }
   }
 
@@ -82,6 +85,8 @@ export class LeaveService {
   async cancel(user: AccessTokenPayload, id: string) {
     const row = await this.prisma.userLeave.findUnique({ where: { id } });
     if (!row || row.userId !== user.sub) throw new NotFoundException('Leave not found');
+    // the same two-week window as telling: older leave is part of marks already given and is not taken back
+    if (row.toDate.getTime() < (await orgTodayUtcMidnight(this.prisma)) - 14 * 86_400_000) throw new BadRequestException('Leave that ended more than two weeks ago cannot be taken back.');
     await this.prisma.userLeave.delete({ where: { id } });
     await this.recountTasks(user.sub, row.fromDate, row.toDate);
     return { success: true };

@@ -1,9 +1,13 @@
+import { Flow } from '../../components/ui/useFlow';
 import { QuickChips } from '../../components/ui/FilterBar';
 import { endOf } from '../../lib/utils/overdue';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Avatar } from '../../components/ui/Avatar';
 import { usePersistedState } from '../../lib/utils/usePersisted';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Tiles } from '../../components/ui/Tiles';
+import { useIsMobile } from '../../lib/useIsMobile';
+import { useSessionStore } from '../../lib/auth/session-store';
 import { NeuDatePicker } from '../../components/NeuDatePicker';
 import { NeuSelect } from '../../components/NeuSelect';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -326,6 +330,24 @@ function HoursChart({ days }: { days: TimesheetOverview['days'] }) {
   );
 }
 
+/** The wide layout's bars: hours on each working day against the 8-hour day. */
+function DayBars({ days }: { days: TimesheetOverview['days'] }) {
+  const items = days.filter((d) => (d.is_working_day || d.logged_minutes > 0) && !d.is_future).slice(-62);
+  if (!items.some((d) => d.logged_minutes)) return <p className="muted small" style={{ padding: '24px 0', textAlign: 'center' }}>No hours in this period.</p>;
+  const top = Math.ceil(Math.max(480, ...items.map((d) => d.logged_minutes)) / 120) * 2;
+  const at = (mins: number) => (mins / 60 / top) * 100;
+  return (
+    <div className="chart" role="img" aria-label="Hours worked, day by day">
+      <div className="axis">{[top, top / 2, 0].map((h) => <span key={h}>{h}h</span>)}</div>
+      <div className="plot">
+        <i className="eight" style={{ bottom: `${at(480)}%` }} />
+        <div className="bars">{items.map((d) => <span key={d.date} title={`${dayLabel(d.date, d.weekday)}: ${fmt(d.logged_minutes)}`}><i style={{ height: `${at(d.logged_minutes)}%` }} /></span>)}</div>
+      </div>
+      <div className="dates_">{items.map((d) => <span key={d.date}><b>{Number(d.date.slice(8))}</b>{d.weekday.slice(0, 1)}</span>)}</div>
+    </div>
+  );
+}
+
 function ScoreRing({ score }: { score: number }) {
   const r = 30;
   const c = 2 * Math.PI * r;
@@ -395,7 +417,7 @@ function ScoreBand({ data, scorecardHref }: { data: TimesheetOverview; scorecard
 /* ─── Page ───────────────────────────────────────────────────────────────── */
 
 type View = 'days' | 'tasks';
-type TaskSortKey = 'title' | 'status' | 'type' | 'days' | 'hours' | 'estimate' | 'due';
+type TaskSortKey = 'title' | 'status' | 'type' | 'days' | 'hours' | 'estimate' | 'total' | 'due';
 
 export function EmployeeDetailPage() {
   const { userId: ref } = useParams<{ userId: string }>();
@@ -440,6 +462,7 @@ export function EmployeeDetailPage() {
       days: (t) => t.days_worked * 8,
       hours: (t) => t.minutes,
       estimate: (t) => t.estimate_minutes,
+      total: (t) => t.logged_total_minutes,
       due: (t) => (endOf(t) ? new Date(endOf(t)!) : null),
     },
     { key: 'days', dir: 'desc' },
@@ -449,6 +472,14 @@ export function EmployeeDetailPage() {
     const list = (data?.days ?? []).filter((d) => !d.is_future && (showOff || d.is_working_day || d.tasks.length > 0 || d.calls.length > 0));
     return [...list].reverse(); // newest day first
   }, [data, showOff]);
+
+  const isMobile = useIsMobile();
+  // only the signed-in person's leave dates are known here
+  const myId = useSessionStore((s) => s.currentUser?.id);
+  const { data: leave } = useQuery({ queryKey: ['leave-mine'], queryFn: () => apiClient.leave.mine(), enabled: !!userId && userId === myId });
+  const onLeave = (d: string) => userId === myId && !!leave?.some((l) => d >= l.from_date.slice(0, 10) && d <= l.to_date.slice(0, 10));
+  const [adding, setAdding] = useState<string | null>(null);
+  const awayDays = (data?.days ?? []).filter((d) => d.is_working_day && !d.is_future && onLeave(d.date)).length;
 
   if (isLoading || resolving) {
     return (
@@ -462,12 +493,168 @@ export function EmployeeDetailPage() {
   const { totals } = data;
   const canOpen = true;
 
+  const backTo = `/tasks/timesheet/employees${backDeptId ? `?dept=${backDeptId}` : ''}${params.get('period') ? `${backDeptId ? '&' : '?'}period=${params.get('period')}` : ''}`;
+  const sortHead = (key: TaskSortKey, label: string) => (
+    <span key={key}><button type="button" data-th="bytask" aria-pressed={taskSort.sortKey === key} title={`Sort by ${label}`} onClick={() => taskSort.toggle(key)}>{label}<i>{taskSort.sortKey !== key ? '↕' : taskSort.sortDir === 'asc' ? '↑' : '↓'}</i></button></span>
+  );
+  const taskName = (t: { task_id: string; title: string; parent_title?: string | null }) => (
+    <>
+      <Link className="name" to={taskPath({ id: t.task_id, title: t.title, parent_title: t.parent_title })} state={taskState({ id: t.task_id })}>{t.title}</Link>
+      {t.parent_title && <span className="subof"> (subtask of {t.parent_title})</span>}
+    </>
+  );
+  const score = data.score;
+
+  if (!isMobile) return (
+    <div className="stack">
+      <div className="head card banner">
+        <div className="row" style={{ flexWrap: 'nowrap' }}>
+          <Avatar name={data.user.name} userId={data.user.id} size={36} className="av l" />
+          <div><h1>{data.user.name}</h1><p className="muted">{[data.user.email, data.user.department_name].filter(Boolean).join(' · ')}</p></div>
+        </div>
+        <div className="row"><Link className="btn small" to={backTo}><ArrowLeft className="i" />All employees</Link></div>
+      </div>
+
+      <div className="card filterbox">
+        <div className="filterline">
+          <div className="seg" role="group" aria-label="Period">
+            {PRESETS.map((p) => <button key={p} type="button" aria-pressed={preset === p} onClick={() => setPreset(p)}>{DATE_PRESET_LABEL[p]}</button>)}
+          </div>
+          <span className="dates">
+            <span className="range">From<NeuDatePicker clearable={false} value={range.from} max={range.to} onChange={(v) => v && setCustom(v, range.to)} placeholder="From" /></span>
+            <span className="range">To<NeuDatePicker clearable={false} value={range.to} min={range.from} onChange={(v) => v && setCustom(range.from, v)} placeholder="To" /></span>
+          </span>
+        </div>
+      </div>
+
+      {data.running_timer && <p className="card small"><i className="livedot" /> On the clock now: <b>{data.running_timer.title}</b> since {timeOfDay(data.running_timer.started_at)}</p>}
+
+      <Tiles figures={[
+        { label: 'Hours worked', value: fmt(totals.logged_minutes), note: `${totals.hours_tasks} hours-per-day ${totals.hours_tasks === 1 ? 'task' : 'tasks'}`, color: 'brand', icon: Clock },
+        { label: 'Tasks worked on', value: totals.tasks_worked, note: `${totals.day_tasks} planned as full days (8 hours each)`, color: 'violet', icon: ListChecks },
+        { label: 'Customer calls', value: totals.calls, note: totals.call_minutes > 0 ? `${fmt(totals.call_minutes)} on calls` : 'none in this period', color: 'green', icon: PhoneCall },
+        { label: 'Days with work', value: totals.days_with_work, note: `of ${totals.working_days} working days${totals.days_without_work > 0 ? ` · ${totals.days_without_work} empty` : ''}${awayDays ? ` · ${awayDays} on leave` : ''}`, color: 'amber', icon: CheckCircle2 },
+      ]} />
+
+      <section className="card scoreband">
+        <header>
+          <div>
+            <h2 className="row"><Trophy className="i" />Score for this period</h2>
+            <p className="small muted">{fmtYmd(data.range.from)} to {fmtYmd(data.range.to)}{score?.provisional ? ' · early in the period, so it can still change' : ''}</p>
+          </div>
+          {score && <Link className="btn small" to={paths.scorecardOf(data.user.id)}>See how this score was worked out</Link>}
+        </header>
+        {score ? (
+          <>
+            <div className="scorerow">
+              <div className="scorering">
+                <div className="ring" style={{ ['--p' as string]: score.overall_score }}><div><b>{Math.round(score.overall_score)}</b></div></div>
+                <span className="small muted">Score out of 100</span>
+              </div>
+              <div className="figure"><span>Marks earned</span><b>{score.marks_total}</b><small /></div>
+              <div className="figure"><span>From tasks</span><b>{score.task_marks}</b><small>{score.progress_marks != null ? `${score.progress_marks} for working on them, ${score.completion_marks ?? 0} for finishing` : ''}</small></div>
+              <div className="figure"><span>From customer calls</span><b>{score.call_marks}</b><small /></div>
+              {score.waiting_marks > 0 && <div className="figure"><span>Still to earn</span><b>about {score.waiting_marks}</b><small>From late tasks not finished yet</small></div>}
+            </div>
+            {score.flags.filter((f) => f.key !== 'provisional').map((f) => <p key={f.key} className="chip warn" style={{ whiteSpace: 'normal' }}><AlertTriangle className="i" />{f.text}</p>)}
+          </>
+        ) : (
+          <p className="muted small">Nothing has been scored in this period yet.</p>
+        )}
+      </section>
+
+      <section className="card reveal">
+        <header>
+          <h2 className="row"><span className="hicon hi-board"><CalendarDays className="i" /></span>Hours worked, day by day</h2>
+          <span className="row small muted"><i className="key" style={{ background: 'var(--brand)' }} />Hours worked<i className="dash" />8-hour day</span>
+        </header>
+        <DayBars days={data.days} />
+        <p className="small muted" style={{ marginTop: 12 }}>Office hours are {data.working_hours}. Hours tasks run their own clock; a task planned in days counts on each working day it was in progress.</p>
+      </section>
+
+      <div className="row">
+        <div className="seg" role="group" aria-label="View">
+          {(['days', 'tasks'] as const).map((v) => <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>{v === 'days' ? 'By day' : 'By task'}</button>)}
+        </div>
+        {view === 'days' && <label className="check small"><input type="checkbox" checked={showOff} onChange={(e) => setShowOff(e.target.checked)} /> Show weekends and holidays</label>}
+      </div>
+
+      {view === 'days' ? (
+        days.length === 0 ? (
+          <section className="card"><EmptyState icon={<CalendarDays className="w-8 h-8" />} title="Nothing in this period" subtitle="No tasks, hours or calls were recorded. Try a longer period." /></section>
+        ) : days.map((d) => {
+          const away = d.is_working_day && onLeave(d.date);
+          const summary = [
+            d.tasks.length > 0 && `${d.tasks.length} ${d.tasks.length === 1 ? 'task' : 'tasks'}`,
+            d.calls.length > 0 && `${d.calls.length} ${d.calls.length === 1 ? 'call' : 'calls'}${d.call_minutes ? ` (${fmt(d.call_minutes)})` : ''}`,
+          ].filter(Boolean).join(' · ') || (away ? 'On leave' : d.is_working_day ? 'Nothing recorded this working day' : d.is_holiday ? 'Holiday' : 'Weekend');
+          const at = new Date(`${d.date}T00:00:00`);
+          return (
+            <section key={d.date} className={`card reveal dayrow ${d.is_working_day ? '' : 'rest'}`}>
+              <header>
+                <div className="row">
+                  <span className="datebadge"><b>{at.getDate()}</b>{at.toLocaleDateString('en-GB', { month: 'short' })}</span>
+                  <div><h2>{at.toLocaleDateString('en-GB', { weekday: 'long' })}</h2><span className="small muted">{summary}</span></div>
+                </div>
+                <div className="row">
+                  {away && <span className="chip leave">On leave</span>}
+                  {data.can_edit && !d.is_future && <button type="button" className="btn small" aria-expanded={adding === d.date} onClick={() => setAdding((a) => (a === d.date ? null : d.date))}><Plus className="i" />Add time</button>}
+                  <span className="daytotal"><b>{d.logged_minutes ? fmt(d.logged_minutes) : '–'}</b><small>worked</small></span>
+                </div>
+              </header>
+              {adding === d.date && <AddTimeForm date={d.date} userId={data.user.id} tasks={data.tasks} edits={edits} onClose={() => setAdding(null)} />}
+              <Flow items={[...d.tasks.map((t) => (
+                <div className="note" key={t.task_id}>
+                  <span className={`sbadge s-${t.status_category}`}>{t.status_category === 'done' ? <CheckCircle2 className="i" /> : <Clock className="i" />}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    {taskName(t)}
+                    <div className="small muted">{[t.unit === 'hours' ? 'Hours per day' : t.unit === 'days' ? 'Planned in days' : 'No estimate', t.sessions.length === 0 && t.note].filter(Boolean).join(' · ')}</div>
+                    {t.sessions.length > 0 && <ul className="ts-sessions">{t.sessions.map((s) => <SessionRow key={s.id} taskId={t.task_id} s={s} canEdit={data.can_edit} isAdmin={data.is_admin} edits={edits} />)}</ul>}
+                  </div>
+                  <span className="chip">{t.status_label}</span>
+                  <b className="num">{t.minutes ? fmt(t.minutes) : '–'}</b>
+                </div>
+              )),
+              ...d.calls.map((c) => (
+                <div className="note" key={c.id}>
+                  <span className="sbadge s-in_review"><PhoneCall className="i" /></span>
+                  <div style={{ flex: 1 }}><span className="name">{c.customer_name}</span><div className="small muted">{c.details_pending ? 'Details to add' : c.description || 'Customer call'}</div></div>
+                  <b className="num">{c.details_pending ? '–' : fmt(c.duration_minutes)}</b>
+                </div>
+              ))]} size={4} className="notelist">{(x) => x}</Flow>
+            </section>
+          );
+        })
+      ) : taskSort.sorted.length === 0 ? (
+        <section className="card"><EmptyState icon={<ListChecks className="w-8 h-8" />} title="No tasks in this period" subtitle="Try a longer period." /></section>
+      ) : (
+        <div className="tbl" style={{ ['--n' as string]: 7 }}>
+          <div className="tr th">
+            {sortHead('title', 'Task')}{sortHead('status', 'Status')}{sortHead('type', 'Type')}{sortHead('days', 'Hours worked')}{sortHead('hours', 'Hours in period')}{sortHead('estimate', 'Estimate')}{sortHead('total', 'Total logged')}{sortHead('due', 'Due')}
+          </div>
+          {taskSort.sorted.map((t) => (
+            <div className="tr" key={t.task_id}>
+              <div data-label="Task">{taskName(t)}</div>
+              <div data-label="Status"><span className="chip">{t.status_label}</span></div>
+              <div data-label="Type">{t.unit === 'hours' ? 'Hours per day' : t.unit === 'days' ? 'Days of 8 hours' : '–'}</div>
+              <div data-label="Hours worked"><b>{Math.round(t.days_worked * 8)}</b></div>
+              <div data-label="Hours in period">{t.unit === 'days' ? <span className="small muted">no clock</span> : fmt(t.minutes)}</div>
+              <div data-label="Estimate">{t.estimate_minutes ? fmt(t.estimate_minutes) : '–'}</div>
+              <div data-label="Total logged">{t.unit === 'days' ? '–' : fmt(t.logged_total_minutes)}</div>
+              <div data-label="Due">{shortDate(endOf(t))}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-5">
       {/* Who, and which period */}
       <div className="page-banner !items-center">
         <div className="flex items-center gap-4 min-w-0">
-          <Link to={`/tasks/timesheet/employees${backDeptId ? `?dept=${backDeptId}` : ''}${params.get('period') ? `${backDeptId ? '&' : '?'}period=${params.get('period')}` : ''}`} className="nav-icon-btn shrink-0 max-md:!hidden" aria-label="Back to the timesheet" title="Back to the timesheet">
+          <Link to={backTo} className="nav-icon-btn shrink-0 max-md:!hidden" aria-label="Back to the timesheet" title="Back to the timesheet">
             <ArrowLeft className="w-4 h-4" />
           </Link>
           <Avatar name={data.user.name} size={48} />

@@ -87,13 +87,13 @@ export function MobileMoreSheet({ open, onClose, moreItems, pathname, attention,
           </div>
 
           <div className="m-body">
-            <RoleSwitcher collapsed={false} />
+            <RoleSwitcher />
 
             {attention.total > 0 && (
               <div className="m-group">
                 <p className="m-group-title">Waiting for you</p>
                 {canAnswerRequests && attention.requests > 0 && (
-                  <Link to="/settings#requests" className="m-row">
+                  <Link to="/requests" className="m-row">
                     <span className="m-row-ico coral"><Inbox className="h-4 w-4" /></span>
                     <span className="m-row-text">Requests to answer</span>
                     <span className="m-count">{attention.requests > 99 ? '99+' : attention.requests}</span>

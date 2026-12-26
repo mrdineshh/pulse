@@ -42,6 +42,7 @@ const ReportsListPage = lazyPage(() => import('../pages/reports/ReportsListPage'
 const ReportBuilderPage = lazyPage(() => import('../pages/reports/ReportBuilderPage').then((m) => ({ default: m.ReportBuilderPage })));
 const ReportViewerPage = lazyPage(() => import('../pages/reports/ReportViewerPage').then((m) => ({ default: m.ReportViewerPage })));
 const SettingsPage = lazyPage(() => import('../pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const RequestsPage = lazyPage(() => import('../pages/requests/RequestsPage').then((m) => ({ default: m.RequestsPage })));
 const ArchivedTasksAdminPage = lazyPage(() => import('../pages/admin/ArchivedTasksAdminPage').then((m) => ({ default: m.ArchivedTasksAdminPage })));
 const AdminLayout = lazyPage(() => import('../pages/admin/AdminLayout').then((m) => ({ default: m.AdminLayout })));
 const AdminHomePage = lazyPage(() => import('../pages/admin/AdminHomePage').then((m) => ({ default: m.AdminHomePage })));
@@ -149,6 +150,7 @@ function AppRoutes() {
           <Route path="tasks/:id" element={<TaskDetailPage />} />
           <Route path="tasks/:id/:sub" element={<TaskDetailPage />} />
           <Route path="notifications" element={<NotificationsPage />} />
+          <Route path="requests" element={<RequestsPage />} />
           <Route path="monitoring" element={<Navigate to="/" replace />} />
           <Route path="scorecard" element={<ScorecardPage />} />
           <Route path="scorecard/:userId" element={<ScorecardUserPage />} />
@@ -197,7 +199,7 @@ export function App() {
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
-        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <BrowserRouter>
           <AppRoutes />
           <PageLoaderHost />
           <NativeBridge />

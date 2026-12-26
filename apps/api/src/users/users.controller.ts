@@ -1,3 +1,4 @@
+import { stopClocksOf } from '../tasks/stop-clocks';
 import {
   BadRequestException,
   ForbiddenException,
@@ -218,11 +219,13 @@ export class UsersController {
     }
 
     if (dto.is_active !== undefined && dto.is_active !== existing.isActive) await this.accessLog.record(caller.sub, id, dto.is_active ? 'reactivated' : 'deactivated', dto.is_active ? 'Account reactivated' : 'Account deactivated');
+    if (dto.is_active === true) this.access.invalidateSuspensionCache();
     if (dto.manager_id !== undefined && dto.manager_id !== existing.managerId) await this.accessLog.record(caller.sub, id, 'manager_changed', dto.manager_id ? `Manager is now ${(await this.prisma.user.findUnique({ where: { id: dto.manager_id }, select: { fullName: true } }))?.fullName ?? 'someone'}` : 'Manager cleared');
     if (dto.primary_department_id && dto.primary_department_id !== existing.primaryDepartmentId) await this.accessLog.record(caller.sub, id, 'primary_department_changed', 'Primary department changed');
     // A deactivated user can't work: stop any running timer so it can't keep accruing.
     if (dto.is_active === false) {
-      await this.prisma.task.updateMany({ where: { assigneeId: id, timerStartedAt: { not: null } }, data: { timerStartedAt: null } });
+      await stopClocksOf(this.prisma, id, 'Auto-logged: person deactivated');
+      this.access.invalidateSuspensionCache();
       await this.handOverOpenWork(id);
     }
 
@@ -256,7 +259,7 @@ export class UsersController {
       // deleting someone who is still active deactivates them first: open work goes to their manager, and the last admin cannot be removed
       const isAdmin = (await this.prisma.userRole.count({ where: { userId: id, role: { name: 'Admin' } } })) > 0;
       if (isAdmin && (await this.activeAdminCount(id)) === 0) throw new BadRequestException('You cannot delete the last active Admin.');
-      await this.prisma.user.update({ where: { id }, data: { isActive: false, pushToken: null } });
+      await this.prisma.user.update({ where: { id }, data: { isActive: false } });
       await this.handOverOpenWork(id);
       await this.accessLog.record(caller.sub, id, 'deactivated', 'Account deactivated before it was deleted');
     }
@@ -288,7 +291,6 @@ export class UsersController {
           fullName: 'Deleted user',
           email: `deleted-${id}@deleted.invalid`,
           avatarUrl: null,
-          pushToken: null,
           authProviderId: `deleted:${id}`,
           managerId: null,
           isActive: false,
@@ -323,11 +325,10 @@ export class UsersController {
       throw new BadRequestException('You cannot deactivate the last active Admin.');
     }
 
-    await this.prisma.$transaction([
-      this.prisma.user.update({ where: { id }, data: { isActive: false, pushToken: null } }),
-      // Running timers on their tasks stop; the task itself stays assigned until a manager reassigns it.
-      this.prisma.task.updateMany({ where: { assigneeId: id, timerStartedAt: { not: null } }, data: { timerStartedAt: null } }),
-    ]);
+    await this.prisma.user.update({ where: { id }, data: { isActive: false } });
+    // Running clocks stop and what was worked is kept; the task itself stays assigned until a manager reassigns it.
+    await stopClocksOf(this.prisma, id, 'Auto-logged: person deactivated');
+    this.access.invalidateSuspensionCache();
 
     await this.handOverOpenWork(id);
     await this.accessLog.record(caller.sub, id, 'deactivated', 'Account deactivated');

@@ -74,12 +74,12 @@ describe('computeCredits', () => {
     expect(days.get('2026-10-08')).toBeCloseTo(1, 5);
   });
 
-  it('the hours used are the whole hours worked, not limited by what the task is worth: 7 days of work on a 5 day task is 56 hours', () => {
+  it('the hours used are the whole hours worked, not limited by what the task is worth: only the days up to the end date count, so 7 days on a 9 October end is 5 days', () => {
     const t = task({ start: '2026-10-05', due: '2026-10-09', est: 5, done: '2026-10-13', statusEvents: started('2026-10-05') });
     const { credits } = computeCredits([t], { ...ctx, nowKey: '2026-10-13' });
     const c = credits.get(t.id)!;
     const hours = [...c.worked.get('A')!.values()].reduce((a, b) => a + b, 0);
-    expect(hours).toBe(7 * 8);
+    expect(hours).toBe(5 * 8);
     expect(c.load).toBeLessThanOrEqual(5 + 1e-9); // the marks stop at the plan
   });
 
@@ -244,7 +244,8 @@ describe('computeCredits', () => {
     // the same task created on time and only started in November is credited for the days it was really worked
     const onTime = task({ start: '2026-10-05', due: '2026-10-09', est: 5, done: '2026-11-03', statusEvents: [{ at: at('2026-11-03', '09:00:00'), toActive: true }] });
     const d = computeCredits([onTime], ctx).credits.get(onTime.id)!;
-    expect([...d.people.get('A')!.days.keys()].every((k) => k >= '2026-11-01')).toBe(true);
+    // only started after its end date: no day is inside start to end, so no day earns marks
+    expect(d.people.get('A')).toBeUndefined();
   });
 
   it('splits a task forgotten and entered later across the right months, and never calls it late', () => {
@@ -256,12 +257,12 @@ describe('computeCredits', () => {
     expect(days).toEqual(['2026-10-26', '2026-10-27', '2026-10-28', '2026-10-29', '2026-10-30', '2026-11-02', '2026-11-03']);
   });
 
-  it('does not treat a task created while its dates were still running as forgotten: finishing it after its end date makes it overdue', () => {
+  it('does not treat a task created while its dates were still running as forgotten: days after its end date earn nothing', () => {
     // created Wed 28 Oct for work planned 26-30 Oct, finished Wed 4 Nov
     const running = task({ start: '2026-10-26', due: '2026-10-30', est: 8, done: '2026-11-04', createdAt: at('2026-10-28', '09:00:00'), statusEvents: [{ at: at('2026-10-28', '09:00:00'), toActive: true }] });
     expect(isRecordedAfterwards(running, dayKey)).toBe(false);
     const days = [...computeCredits([running], ctx).credits.get(running.id)!.people.get('A')!.days.keys()].sort();
-    expect(days).toContain('2026-11-03'); // the days it kept running count as they happen
+    expect(days[days.length - 1]).toBe('2026-10-30'); // nothing after the end date
     expect(days).toContain('2026-10-27'); // and the day before it was entered counts as planned
     // the same dates entered on 2 Nov (after the end date) and approved on 4 Nov are counted only on 26-30 Oct
     const forgotten = task({ start: '2026-10-26', due: '2026-10-30', est: 5, done: '2026-11-04', createdAt: at('2026-11-02', '09:00:00') });

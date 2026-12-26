@@ -24,6 +24,21 @@ export interface DigestFacts {
   errorRatePct: number;
   /** Formats a moment for the reader (organisation time zone). */
   when: (d: Date) => string;
+  /** Things an earlier mail already reported and that are still there: not mentioned again (see reportKeys). */
+  known?: ReadonlySet<string>;
+}
+
+const issueKey = (i: IssueRow) => `issue:${i.id ?? i.title}`;
+const checkKey = (c: CheckResult) => `check:${c.key}:${c.status}`;
+
+/** Everything the summary would report now. A thing is mailed on the first day it shows up and not again while it stays; when it goes away and returns it is news again. */
+export function reportKeys(f: Omit<DigestFacts, 'when' | 'known'>): string[] {
+  return [
+    ...f.checks.filter((c) => c.status !== 'pass').map(checkKey),
+    ...[...f.serious, ...f.back, ...f.newIssues].map(issueKey),
+    ...(f.calls > 0 && f.errorRatePct >= 1 ? ['errors'] : []),
+    ...(f.misses ? ['misses'] : []),
+  ];
 }
 
 /**
@@ -31,10 +46,17 @@ export interface DigestFacts {
  * from the same list as the text: it says "all clear" only when there is nothing in the list.
  */
 export function buildDigest(f: DigestFacts) {
-  const failing = f.checks.filter((r) => r.status === 'fail');
-  const warning = f.checks.filter((r) => r.status === 'warn');
+  // the tiles show the whole picture; the words only what the last mail did not already say
+  const isNew = (key: string) => !f.known?.has(key);
+  const allFailing = f.checks.filter((r) => r.status === 'fail');
+  const allWarning = f.checks.filter((r) => r.status === 'warn');
+  const failing = allFailing.filter((c) => isNew(checkKey(c)));
+  const warning = allWarning.filter((c) => isNew(checkKey(c)));
   const passing = f.checks.filter((r) => r.status === 'pass').length;
-  const badErrors = f.calls > 0 && f.errorRatePct >= 1;
+  const badErrors = f.calls > 0 && f.errorRatePct >= 1 && isNew('errors');
+  const fresh = (rows: IssueRow[]) => rows.filter((i) => isNew(issueKey(i)));
+  const allSerious = f.serious;
+  f = { ...f, serious: fresh(f.serious), back: fresh(f.back), newIssues: fresh(f.newIssues), misses: isNew('misses') ? f.misses : 0 };
 
   // what needs a look, most serious first; the first entry is the headline
   const items: { headline: string; sentence: string; tone: Tone }[] = [];
@@ -64,8 +86,8 @@ export function buildDigest(f: DigestFacts) {
   const total = f.checks.length;
   // short labels, each with a line under it, so the four tiles are the same height
   const stats = [
-    { label: 'Checks', value: total ? `${passing}/${total}` : '–', sub: failing.length ? `${failing.length} failing` : warning.length ? `${warning.length} with a warning` : 'all passing', tone: failing.length ? 'red' : warning.length ? 'amber' : 'green' },
-    { label: 'Problems', value: String(f.serious.length + f.back.length + f.newIssues.length), sub: 'need a look', tone: f.serious.length ? 'red' : f.back.length + f.newIssues.length ? 'amber' : 'green' },
+    { label: 'Checks', value: total ? `${passing}/${total}` : '–', sub: allFailing.length ? `${allFailing.length} failing` : allWarning.length ? `${allWarning.length} with a warning` : 'all passing', tone: allFailing.length ? 'red' : allWarning.length ? 'amber' : 'green' },
+    { label: 'Problems', value: String(allSerious.length + f.back.length + f.newIssues.length), sub: 'need a look', tone: allSerious.length ? 'red' : f.back.length + f.newIssues.length ? 'amber' : 'green' },
     { label: 'Server calls', value: compact(f.calls), sub: 'last 24 hours', tone: 'blue' },
     { label: 'Failed calls', value: String(f.errors), sub: `${f.calls ? f.errorRatePct : 0}% of calls`, tone: badErrors ? 'red' : f.errors ? 'amber' : 'green' },
   ];
@@ -80,7 +102,7 @@ export function buildDigest(f: DigestFacts) {
 
 /**
  * The daily summary for admins: what broke, what came back, what the checks say and what the assistant could not answer. It is only sent when
- * there is something to say, so it stays worth reading (a day without a mail is a quiet day).
+ * there is something to say, so it stays worth reading (a day without a mail is a quiet day). A problem is mailed on the first day it shows and not again while it stays open; only something new, or something that went away and came back, brings another mail.
  */
 @Injectable()
 export class DigestService {
@@ -123,16 +145,20 @@ export class DigestService {
     const fmt = new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
     // a serious problem is listed once, under serious, even when it is also new or came back
     const seriousIds = new Set(serious.map((i) => i.id));
-    const d = buildDigest({
+    const facts = {
       newIssues: newIssues.filter((i) => !seriousIds.has(i.id)), back: back.filter((i) => !seriousIds.has(i.id)), serious, misses,
       checks: (latest?.results ?? []) as CheckResult[],
       calls: perf.calls, errors: perf.errors, errorRatePct: perf.error_rate_pct,
-      when: (x) => fmt.format(x).replace(',', ''),
-    });
-    if (d.quiet && !force) return { sent: false, people: 0, headline: d.headline, summary: d.summary };
+    };
+    // only what the last mail did not already say is written (a button press by an admin shows everything and changes nothing)
+    const keys = reportKeys(facts);
+    const known = force ? new Set<string>() : new Set((await getState<{ keys?: string[] }>(this.prisma, 'digest.reported', {})).keys ?? []);
+    const d = buildDigest({ ...facts, when: (x) => fmt.format(x).replace(',', ''), known });
+    if (d.quiet && !force) { await setState(this.prisma, 'digest.reported', { keys }); return { sent: false, people: 0, headline: d.headline, summary: d.summary }; }
     const people = await this.issues.adminIds();
     const payload = { headline: d.headline, summary: d.summary, tone: d.tone, sections: d.sections, stats: d.stats, stacked: false, next: d.next, link: '/admin/system-health' };
     for (const id of people) await this.notifications.notify(id, 'system_digest', payload, ['in_app', 'email']);
+    if (!force) await setState(this.prisma, 'digest.reported', { keys });
     this.logger.log(`System health summary sent to ${people.length}: ${d.headline}`);
     return { sent: true, people: people.length, headline: d.headline, summary: d.summary };
   }

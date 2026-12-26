@@ -1,16 +1,16 @@
 import { markConfirmed } from '../../../components/ConfirmHost';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpenCheck, Check, MessageSquare, ShieldCheck, Trash2, Users, Wrench, X } from 'lucide-react';
+import { AlertTriangle, Check, Plus, Sparkles, Trash2, X, Zap } from 'lucide-react';
+import { FilterBox, Find, Pager, Tbl } from '../../../components/ui/AdminKit';
+import { Popup } from '../../../components/ui/Popup';
+import { Tiles, type Figure } from '../../../components/ui/Tiles';
 import { apiClient } from '../../../lib/api-client/client';
 import { usePersistedState } from '../../../lib/utils/usePersisted';
-import { QuickChips, SearchBox } from '../../../components/ui/FilterBar';
-import { NeuSelect } from '../../../components/NeuSelect';
-import { StatTile } from '../../../components/ui/StatTile';
 import { Avatar } from '../../../components/ui/Avatar';
 import { ContentLoader } from '../../../components/ui/ContentLoader';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
-import { Empty, Pill, Section, dateTime } from './shared';
+import { Section, dateTime } from './shared';
 import type { AssistantLogItem, EntityAliasRow } from '@taskapp/api-client';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Try again.');
@@ -76,7 +76,7 @@ function TeachForm({ missId, initialAlias = '', onDone }: { missId?: string; ini
       <TargetPicker kind={kind} picked={target} onPick={setTarget} />
       {save.error && <p className="m-0 text-xs" style={{ color: 'var(--coral)' }}>{errText(save.error)}</p>}
       <div className="flex items-center gap-3">
-        <button type="button" className="btn-primary !min-h-0 !py-2 !px-4 !text-xs" disabled={!!problem || save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving...' : 'Teach the assistant'}</button>
+        <button type="button" className="btn primary small" disabled={!!problem || save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving...' : 'Teach the assistant'}</button>
         {problem && <span className="text-[11px]" style={{ color: 'var(--ink-3)' }}>{problem}</span>}
       </div>
     </div>
@@ -89,77 +89,65 @@ const OUTCOME_TONE: Record<string, 'green' | 'blue' | 'amber' | 'coral'> = {
 const REVIEW_LABEL: Record<string, string> = { open: 'To review', taught: 'Taught', left: 'Left as it is', fixed: 'Fixed' };
 const TRACE_STATUS: Record<string, string> = { denied: 'no access', not_found: 'nothing found', bad_request: 'not valid', error: 'failed' };
 
-function LogCard({ m, notify }: { m: AssistantLogItem; notify: (t: string) => void }) {
+function LogQuestion({ m }: { m: AssistantLogItem }) {
+  return (
+    <>
+      <details>
+        <summary><b>{m.question}</b></summary>
+        <p className="small muted" style={{ whiteSpace: 'pre-wrap' }}>{m.answer}</p>
+        {m.trace.length > 0 && (
+          <ul className="small" style={{ listStyle: 'none', padding: 0 }}>
+            {m.trace.map((t, n) => (
+              <li key={n}><span style={{ color: t.ok ? 'var(--green)' : t.status === 'denied' ? 'var(--brand)' : 'var(--coral)' }}>{t.ok ? 'worked' : TRACE_STATUS[t.status ?? 'error'] ?? 'failed'}</span> <span className="muted">{t.name} {t.note}</span></li>
+            ))}
+          </ul>
+        )}
+        <p className="small muted">{m.duration_ms != null ? `${Math.round(m.duration_ms / 100) / 10} s` : 'time unknown'}</p>
+      </details>
+      {m.reason && <div className="small muted"><b>Why: </b>{m.reason}</div>}
+      {m.review_note && <div className="small" style={{ color: 'var(--green)' }}>{m.review_note}</div>}
+    </>
+  );
+}
+
+function LogActions({ m, notify }: { m: AssistantLogItem; notify: (t: string) => void }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const refresh = () => void qc.invalidateQueries({ queryKey: ['system-health'] });
   const teach = useMutation({
     mutationFn: (s: AssistantLogItem['suggestions'][number]) => apiClient.systemHealth.teach(m.id, s.kind, s.phrase, s.id),
-    onSuccess: (r, s) => { refresh(); notify(`Taught: "${s.phrase}" means ${s.label}. ${r.closed} similar question${r.closed === 1 ? '' : 's'} closed.`); },
+    onSuccess: (r, s) => { setOpen(false); refresh(); notify(`Taught: "${s.phrase}" means ${s.label}. ${r.closed} similar question${r.closed === 1 ? '' : 's'} closed.`); },
   });
   const review = useMutation({ mutationFn: (r: 'left' | 'fixed' | 'open') => apiClient.systemHealth.reviewAnswer(m.id, r), onSuccess: refresh });
-  const decided = m.review !== 'open' && m.review !== 'none';
+  if (!m.flagged) return null;
+  if (m.review !== 'open') {
+    return (
+      <span className="row">
+        <span className="chip green">{REVIEW_LABEL[m.review] ?? m.review}</span>
+        {m.review !== 'taught' && m.review !== 'none' && <button type="button" className="btn small" disabled={review.isPending} onClick={() => review.mutate('open')}>Reopen</button>}
+      </span>
+    );
+  }
   return (
-    <li className="neu-card !p-4 space-y-2.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <Pill tone={OUTCOME_TONE[m.outcome] ?? 'blue'}>{m.outcome_label}</Pill>
-        {m.flagged && <Pill tone={decided ? 'green' : 'amber'}>{REVIEW_LABEL[m.review] ?? m.review}</Pill>}
-        <span className="ml-auto flex items-center gap-2 text-[11px]" style={{ color: 'var(--ink-3)' }}>
-          {m.user && <Avatar name={m.user.full_name} src={m.user.avatar_url} size={20} />}
-          {m.user?.full_name ?? 'Someone'}{m.role_name ? ` (${m.role_name})` : ''} - {dateTime(m.created_at)}
-        </span>
-      </div>
-      <p className="m-0 text-sm font-bold break-words" style={{ color: 'var(--ink)' }}>{m.question}</p>
-      {m.reason && (
-        <p className="m-0 rounded-xl px-3 py-2 text-xs leading-relaxed" style={{ background: m.flagged ? 'var(--amber-soft)' : 'var(--surface-2)', border: `1px solid ${m.flagged ? 'var(--amber-line)' : 'var(--line)'}`, color: 'var(--ink)' }}>
-          <strong>Why: </strong>{m.reason}
-        </p>
-      )}
-      <details>
-        <summary className="cursor-pointer text-[11px] font-bold" style={{ color: 'var(--ink-3)' }}>
-          The answer and the lookups behind it ({m.trace.length} lookup{m.trace.length === 1 ? '' : 's'}, {m.duration_ms != null ? `${Math.round(m.duration_ms / 100) / 10} s` : 'time unknown'})
-        </summary>
-        <p className="mb-2 mt-1.5 whitespace-pre-wrap break-words text-xs" style={{ color: 'var(--ink-2)' }}>{m.answer}</p>
-        {m.trace.length > 0 && (
-          <ul className="m-0 list-none space-y-1 p-0 text-[11px]" style={{ color: 'var(--ink-2)' }}>
-            {m.trace.map((t, n) => (
-              <li key={n} className="flex flex-wrap gap-2">
-                <span style={{ color: t.ok ? 'var(--green)' : t.status === 'denied' ? 'var(--brand)' : 'var(--coral)' }}>{t.ok ? 'worked' : TRACE_STATUS[t.status ?? 'error'] ?? 'failed'}</span>
-                <span className="font-mono">{t.name}</span>
-                {t.note && <span className="break-words" style={{ color: 'var(--ink-3)' }}>{t.note}</span>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </details>
-      {m.review_note && <p className="m-0 text-xs" style={{ color: 'var(--green)' }}>{m.review_note}</p>}
-      {m.flagged && m.review === 'open' && (
-        <>
+    <span className="row">
+      <button type="button" className="btn small" onClick={() => setOpen(true)}>Teach the assistant</button>
+      <button type="button" className="btn small" disabled={review.isPending} onClick={() => review.mutate('fixed')} title="It has been fixed in the app">Mark fixed</button>
+      <button type="button" className="btn small" disabled={review.isPending} onClick={() => review.mutate('left')} title="The answer was right, or not worth changing">Leave as it is</button>
+      {open && (
+        <Popup title="Teach the assistant" subtitle={m.question} onClose={() => setOpen(false)}>
           {m.suggestions.length > 0 && (
-            <div>
-              <p className="mb-1.5 mt-0 text-[11px] font-bold" style={{ color: 'var(--ink-3)' }}>It may have meant (one click teaches it)</p>
-              <div className="flex flex-wrap gap-1.5">
-                {m.suggestions.map((s) => (
-                  <button key={`${s.kind}${s.id}`} type="button" disabled={teach.isPending} onClick={() => teach.mutate(s)} className="chip chip-blue !px-3 !py-1 !text-xs !font-bold cursor-pointer gap-1.5 inline-flex items-center">
-                    <Check className="h-3 w-3" /> "{s.phrase}" means {s.label}
-                  </button>
-                ))}
+            <>
+              <p className="small muted">It may have meant (one click teaches it)</p>
+              <div className="row">
+                {m.suggestions.map((s) => <button key={`${s.kind}${s.id}`} type="button" className="chip" disabled={teach.isPending} onClick={() => teach.mutate(s)}>"{s.phrase}" means {s.label}</button>)}
               </div>
-            </div>
+            </>
           )}
-          {teach.error && <p className="m-0 text-xs" style={{ color: 'var(--coral)' }}>{errText(teach.error)}</p>}
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn-neu !min-h-0 !py-1.5 !px-3 !text-xs" onClick={() => setOpen((v) => !v)}>{open ? 'Close' : 'Teach a different name'}</button>
-            <button type="button" className="btn-ghost !min-h-0 !py-1.5 !px-3 !text-xs" disabled={review.isPending} onClick={() => review.mutate('left')} title="The answer was right, or not worth changing">Leave as it is</button>
-            <button type="button" className="btn-ghost !min-h-0 !py-1.5 !px-3 !text-xs" disabled={review.isPending} onClick={() => review.mutate('fixed')} title="It has been fixed in the app">Mark fixed</button>
-          </div>
-          {open && <TeachForm missId={m.id} onDone={(t) => { setOpen(false); notify(t); }} />}
-        </>
+          {teach.error && <p className="small" style={{ color: 'var(--coral)' }}>{errText(teach.error)}</p>}
+          <TeachForm missId={m.id} onDone={(t) => { setOpen(false); notify(t); }} />
+        </Popup>
       )}
-      {m.flagged && decided && m.review !== 'taught' && (
-        <button type="button" className="btn-ghost !min-h-0 !py-1.5 !px-3 !text-xs" disabled={review.isPending} onClick={() => review.mutate('open')}>Reopen</button>
-      )}
-    </li>
+    </span>
   );
 }
 
@@ -195,75 +183,78 @@ export function AssistantTab() {
   const remove = useMutation({ mutationFn: (id: string) => apiClient.systemHealth.removeAlias(id), onSuccess: () => { setRemoving(null); void qc.invalidateQueries({ queryKey: ['system-health'] }); } });
   const reset = <T,>(fn: (v: T) => void) => (v: T) => { fn(v); setPage(1); };
   const sm = summary.data;
+  const ai = useQuery({ queryKey: ['system-health', 'ai-usage'], queryFn: () => apiClient.systemHealth.aiUsage(), refetchInterval: 5 * 60_000 });
+
+  const figures: Figure[] = [
+    { label: 'Questions', value: sm?.total ?? 0, note: `${sm?.people ?? 0} ${sm?.people === 1 ? 'person' : 'people'}, ${days} days`, color: 'brand', icon: Sparkles },
+    { label: 'Answered', value: sm?.answered ?? 0, note: `${sm?.average_seconds ?? 0} s each`, color: 'green', icon: Check },
+    { label: 'Need a look', value: sm?.needs_a_look ?? 0, note: `${sm?.open_to_review ?? 0} to review`, color: 'amber', icon: AlertTriangle },
+    { label: 'AI cost', value: ai.data ? `₹${Math.round(ai.data.total.cost_inr)}` : '–', note: ai.data ? `about ₹${Math.round(ai.data.projected_month_inr)} this month` : 'this month', color: 'violet', icon: Zap },
+  ];
 
   return (
-    <div className="space-y-5">
-      <div className="rounded-2xl px-5 py-4 text-xs leading-relaxed" style={{ background: 'var(--brand-soft)', border: '1px solid var(--brand-line)', color: 'var(--brand-ink)' }}>
-        <strong>Every question to the assistant is logged here.</strong>
-      </div>
+    <div className="stack">
+      <p className="small muted">Every question to the assistant is logged here.</p>
       {msg && (
-        <p role="status" className="m-0 flex items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-xs font-semibold" style={{ background: 'var(--green-soft)', border: '1px solid var(--green-line)', color: 'var(--ink)' }}>
-          <span>{msg}</span><button type="button" onClick={() => setMsg(null)} aria-label="Dismiss message"><X className="h-3.5 w-3.5" /></button>
-        </p>
+        <p role="status" className="row"><span className="chip green">{msg}</span><button type="button" className="btn small" onClick={() => setMsg(null)} aria-label="Dismiss message"><X className="i w-4 h-4" /></button></p>
       )}
+      <Tiles figures={figures} plain />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="m-0 text-xs" style={{ color: 'var(--ink-3)' }}>{sm ? `${sm.people} ${sm.people === 1 ? 'person' : 'people'} asked; an answer took ${sm.average_seconds} seconds on average.` : ''}</p>
-        <NeuSelect compact value={days} onChange={reset(setDays)} options={[{ value: '1', label: 'Last day' }, { value: '7', label: 'Last 7 days' }, { value: '30', label: 'Last 30 days' }, { value: '90', label: 'Last 90 days' }]} />
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatTile icon={<MessageSquare className="h-5 w-5" />} label="Questions" value={String(sm?.total ?? 0)} color="blue" />
-        <StatTile icon={<ShieldCheck className="h-5 w-5" />} label="Answered" value={String(sm?.answered ?? 0)} color="green" />
-        <StatTile icon={<Users className="h-5 w-5" />} label="Declined, rightly" value={String(sm?.declined_by_design ?? 0)} sub="No access, only reads, not Pulse" color="violet" />
-        <StatTile icon={<Wrench className="h-5 w-5" />} label="Could be better" value={String(sm?.needs_a_look ?? 0)} sub={`${sm?.open_to_review ?? 0} still to review`} color={sm?.needs_a_look ? 'amber' : 'green'} />
-      </div>
+      <FilterBox>
+        <Find value={q} onChange={reset(setQ)} placeholder="Search questions and reasons" />
+        <select className="field" aria-label="Show" value={filter} onChange={(e) => { setFilter(e.target.value); setOutcome('all'); setPage(1); }}>
+          {FILTERS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+        </select>
+        <select className="field" aria-label="Result" value={outcome} onChange={(e) => reset(setOutcome)(e.target.value)}>
+          <option value="all">Any result</option>
+          {(sm?.by_outcome ?? []).map((o) => <option key={o.outcome} value={o.outcome}>{o.label} ({o.count})</option>)}
+        </select>
+        {usesReview && (
+          <select className="field" aria-label="Review state" value={review} onChange={(e) => reset(setReview)(e.target.value)}>
+            <option value="open">Still to review</option><option value="left">Left as it is</option><option value="taught">Taught</option><option value="fixed">Fixed</option><option value="all">Any review state</option>
+          </select>
+        )}
+        <select className="field" aria-label="Period" value={days} onChange={(e) => reset(setDays)(e.target.value)}>
+          <option value="1">Last day</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option>
+        </select>
+      </FilterBox>
 
-      <Section title="The log" hint={log.data ? `${log.data.total} entr${log.data.total === 1 ? 'y' : 'ies'}, newest first.` : undefined} right={<SearchBox value={q} onChange={reset(setQ)} placeholder="Search questions and reasons" />}>
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          <QuickChips label="Show" allowOff={false} value={outcome === 'all' ? filter : ''} onChange={(v) => { setFilter(v || 'to_fix'); setOutcome('all'); setPage(1); }} options={FILTERS.map((f) => ({ key: f.key, label: f.label }))} />
-          <NeuSelect compact value={outcome} onChange={reset(setOutcome)} options={[{ value: 'all', label: 'Any result' }, ...(sm?.by_outcome ?? []).map((o) => ({ value: o.outcome, label: `${o.label} (${o.count})` }))]} />
-          {usesReview && (
-            <NeuSelect compact value={review} onChange={reset(setReview)} options={[{ value: 'open', label: 'Still to review' }, { value: 'left', label: 'Left as it is' }, { value: 'taught', label: 'Taught' }, { value: 'fixed', label: 'Fixed' }, { value: 'all', label: 'Any review state' }]} />
-          )}
-        </div>
-        {log.isLoading ? (
-          <ContentLoader />
-        ) : !log.data || log.data.items.length === 0 ? (
-          <Empty icon={<BookOpenCheck className="h-6 w-6" />} title={usesReview && review === 'open' ? 'Nothing to review' : 'Nothing here'} text="Every question put to the assistant appears here, with how it went." />
-        ) : (
+      <Section title="The log" hint={log.data ? `${log.data.total} entr${log.data.total === 1 ? 'y' : 'ies'}, newest first.` : undefined}>
+        {log.isLoading ? <ContentLoader /> : (
           <>
-            <ul className="m-0 list-none space-y-3 p-0">{log.data.items.map((m) => <LogCard key={m.id} m={m} notify={setMsg} />)}</ul>
-            {log.data.total > log.data.page_size && (
-              <div className="flex items-center justify-center gap-3 pt-4">
-                <button type="button" className="btn-neu !min-h-0 !py-1.5 !px-3 !text-xs" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
-                <span className="text-xs" style={{ color: 'var(--ink-2)' }}>Page {log.data.page} of {Math.ceil(log.data.total / log.data.page_size)}</span>
-                <button type="button" className="btn-neu !min-h-0 !py-1.5 !px-3 !text-xs" disabled={page >= Math.ceil(log.data.total / log.data.page_size)} onClick={() => setPage(page + 1)}>Next</button>
-              </div>
-            )}
+            <Tbl<AssistantLogItem>
+              rows={log.data?.items ?? []}
+              rowKey={(m) => String(m.id)}
+              none={usesReview && review === 'open' ? 'Nothing to review.' : 'Every question put to the assistant appears here, with how it went.'}
+              cols={[
+                { label: 'Question', v: (m) => m.question, cell: (m) => <LogQuestion m={m} /> },
+                { label: 'Person', v: (m) => m.user?.full_name, cell: (m) => <>{m.user?.full_name ?? 'Someone'}<div className="small muted">{m.role_name}</div></> },
+                { label: 'Result', v: (m) => m.outcome_label, cell: (m) => <span className={`chip ${OUTCOME_TONE[m.outcome] === 'green' ? 'green' : OUTCOME_TONE[m.outcome] === 'blue' ? '' : 'warn'}`}>{m.outcome_label}</span> },
+                { label: 'When', v: (m) => m.created_at, cell: (m) => dateTime(m.created_at) },
+                { label: '', cell: (m) => <LogActions m={m} notify={setMsg} /> },
+              ]}
+            />
+            {log.data && <Pager page={page} size={log.data.page_size} total={log.data.total} onPage={setPage} />}
           </>
         )}
       </Section>
 
       <Section title="Names the assistant has been taught" hint="Checked before any guessing. Changes apply within a minute."
-        right={<button type="button" className="btn-neu !min-h-0 !py-1.5 !px-3 !text-xs" onClick={() => setAdding((v) => !v)}>{adding ? 'Close' : 'Add a name'}</button>}>
-        {adding && <div className="mb-4"><TeachForm onDone={(t) => { setAdding(false); setMsg(t); }} /></div>}
-        {aliases.isLoading ? (
-          <ContentLoader compact />
-        ) : !aliases.data || aliases.data.length === 0 ? (
-          <p className="m-0 text-xs" style={{ color: 'var(--ink-3)' }}>None yet. The assistant already copes with typing mistakes, hyphens, spaces and the word "team"; teach it only the names it cannot guess, like short forms.</p>
-        ) : (
-          <ul className="m-0 list-none divide-y p-0" style={{ borderColor: 'var(--line)' }}>
-            {aliases.data.map((a) => (
-              <li key={a.id} className="flex flex-wrap items-center gap-3 py-2.5 text-xs" style={{ borderColor: 'var(--line)' }}>
-                <Pill tone={a.kind === 'department' ? 'violet' : 'blue'}>{a.kind === 'department' ? 'Department' : 'Person'}</Pill>
-                <span className="font-bold" style={{ color: 'var(--ink)' }}>"{a.alias}"</span>
-                <span style={{ color: 'var(--ink-3)' }}>means</span>
-                <span className="font-bold" style={{ color: 'var(--ink)' }}>{a.target_label}</span>
-                <span className="ml-auto" style={{ color: 'var(--ink-3)' }}>{a.created_by ? `by ${a.created_by} - ` : ''}{dateTime(a.created_at)}</span>
-                <button type="button" className="btn-ghost !min-h-0 !p-1.5" onClick={() => setRemoving(a)} aria-label={`Remove ${a.alias}`}><Trash2 className="h-4 w-4" /></button>
-              </li>
-            ))}
-          </ul>
+        right={<button type="button" className="btn small" onClick={() => setAdding(true)}><Plus className="i w-4 h-4" />Add a name</button>}>
+        {adding && <Popup title="Add a name" onClose={() => setAdding(false)}><TeachForm onDone={(t) => { setAdding(false); setMsg(t); }} /></Popup>}
+        {aliases.isLoading ? <ContentLoader compact /> : (
+          <Tbl<EntityAliasRow>
+            rows={aliases.data ?? []}
+            rowKey={(a) => String(a.id)}
+            size={10}
+            none={'None yet. Teach it only the names it cannot guess, like short forms.'}
+            cols={[
+              { label: 'Name people type', v: (a) => a.alias, cell: (a) => <b>"{a.alias}"</b> },
+              { label: 'Means', v: (a) => a.target_label, cell: (a) => <>{a.target_label} <span className="chip">{a.kind === 'department' ? 'Department' : 'Person'}</span></> },
+              { label: 'Added', v: (a) => a.created_at, cell: (a) => <>{dateTime(a.created_at)}<div className="small muted">{a.created_by}</div></> },
+              { label: '', cell: (a) => <button type="button" className="btn small danger" onClick={() => setRemoving(a)} aria-label={`Remove ${a.alias}`}><Trash2 className="i w-4 h-4" />Remove</button> },
+            ]}
+          />
         )}
       </Section>
 

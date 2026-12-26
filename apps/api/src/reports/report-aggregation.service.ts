@@ -1,9 +1,10 @@
 import { NOT_A_SUBTASK } from '../common/subtask.util';
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { JobLockService } from '../common/job-lock.service';
 import { TaskStatsService } from '../stats/task-stats.service';
+import { getOrgTimezone, orgTodayUtcMidnight, zonedDayStart } from '../common/time.util';
+import { ScorecardsService } from '../scorecards/scorecards.service';
 import type { ReportMetricKey } from '@taskapp/shared-types';
 
 interface AggregateRow {
@@ -26,32 +27,18 @@ interface AggregateRow {
  * completed on a past day doesn't change), so only today's bucket needs continual refreshing.
  */
 @Injectable()
-export class ReportAggregationService implements OnModuleInit, OnModuleDestroy {
+export class ReportAggregationService {
   private readonly logger = new Logger(ReportAggregationService.name);
-  private timer?: ReturnType<typeof setInterval>;
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly config: ConfigService,
     private readonly locks: JobLockService,
     private readonly stats: TaskStatsService,
+    private readonly scorecards: ScorecardsService,
   ) {}
 
   private readonly LOCK_KEY = 4_200_117_321;
 
-  onModuleInit() {
-    if (this.config.get<string>('RUN_INLINE_JOBS') === 'false') {
-      this.logger.log('Inline jobs disabled. Aggregate refresh runs via /internal/jobs/tick.');
-      return;
-    }
-    const intervalMs = Number(this.config.get<string>('REPORT_AGGREGATE_REFRESH_MS') ?? 15 * 60_000);
-    this.timer = setInterval(() => {
-      this.refreshWithLock().catch((err) => this.logger.error(`Aggregate refresh failed: ${err.message}`, err.stack));
-    }, intervalMs);
-    // Also run once at startup so reports have data immediately in dev, rather than waiting
-    // a full interval after every restart.
-    this.refreshWithLock().catch((err) => this.logger.error(`Initial aggregate refresh failed: ${err.message}`, err.stack));
-  }
 
   /** Refreshes at most once per `minIntervalMs` per instance (the scheduler ticks every minute). */
   private lastRefreshAt = 0;
@@ -65,13 +52,12 @@ export class ReportAggregationService implements OnModuleInit, OnModuleDestroy {
     return this.locks.runExclusive(this.LOCK_KEY, () => this.refresh(), 'report-aggregation');
   }
 
-  onModuleDestroy() {
-    if (this.timer) clearInterval(this.timer);
-  }
 
   async refresh() {
     const departments = await this.prisma.department.findMany({ where: { isActive: true } });
-    const today = startOfDay(new Date());
+    // the day is the organisation's day (India), not the server's UTC day: a task finished at 2 AM belongs to that morning
+    const today = new Date(await orgTodayUtcMidnight(this.prisma));
+    const dayStart = zonedDayStart(new Date(), await getOrgTimezone(this.prisma));
     const rows: AggregateRow[] = [];
 
     for (const dept of departments) {
@@ -84,7 +70,7 @@ export class ReportAggregationService implements OnModuleInit, OnModuleDestroy {
       rows.push(...(await this.workloadDistribution(dept.id)));
       rows.push(...(await this.timeTrackedMinutes(dept.id)));
       rows.push(...(await this.callsByPerson(dept.id)));
-      rows.push(await this.completionThroughput(dept.id, today));
+      rows.push(await this.completionThroughput(dept.id, dayStart));
     }
     rows.push(...(await this.taskCountsByDepartment()));
 
@@ -179,7 +165,7 @@ export class ReportAggregationService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Overdue and over-budget (docs/10-OPEN-DECISIONS.md §I1) are tracked as two fully independent
+   * Overdue and over-budget are tracked as two fully independent
    * metrics — a task can be either, both, or neither, never merged into one "at risk" flag
    * (confirmed with the user). Definitions live in TaskStatsService so dashboards, task-list
    * drill-downs and these reports can never disagree.
@@ -229,20 +215,19 @@ export class ReportAggregationService implements OnModuleInit, OnModuleDestroy {
       .map((g) => ({ metricKey: 'workload_distribution', departmentId, dimensionValue: g.assigneeId!, value: g._count }));
   }
 
+  /**
+   * Hours worked in the last 30 days, per person, from the one place every screen reads hours from (the clock, the planned days of day-based
+   * tasks and overtime, an 8 hour day shared between tasks). Reading only the clock missed all the day-based work.
+   */
   private async timeTrackedMinutes(departmentId: string): Promise<AggregateRow[]> {
-    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const logs = await this.prisma.timeLog.findMany({
-      where: { loggedAt: { gte: since }, task: { departmentId, deletedAt: null, isGroup: false } }, // time on a subtask is still time worked
-      select: { userId: true, minutes: true },
-    });
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const byUser = new Map<string, number>();
-    for (const log of logs) byUser.set(log.userId, (byUser.get(log.userId) ?? 0) + log.minutes);
-    return [...byUser.entries()].map(([userId, minutes]) => ({
-      metricKey: 'time_tracked_minutes',
-      departmentId,
-      dimensionValue: userId,
-      value: minutes,
-    }));
+    for (const people of (await this.scorecards.workedHours(departmentId)).values()) {
+      for (const [userId, days] of people) {
+        for (const [day, hours] of days) if (day >= since) byUser.set(userId, (byUser.get(userId) ?? 0) + hours * 60);
+      }
+    }
+    return [...byUser.entries()].map(([userId, minutes]) => ({ metricKey: 'time_tracked_minutes' as const, departmentId, dimensionValue: userId, value: minutes }));
   }
 
   /** Customer calls per person for the last 30 days: how many, and the minutes on them. */
@@ -272,8 +257,4 @@ export class ReportAggregationService implements OnModuleInit, OnModuleDestroy {
     });
     return { metricKey: 'completion_throughput', departmentId, dimensionValue: 'all', value };
   }
-}
-
-function startOfDay(date: Date): Date {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 }

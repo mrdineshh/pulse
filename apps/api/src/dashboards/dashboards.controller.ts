@@ -1,3 +1,4 @@
+import { minutesAgainstPlan } from '../common/team.util';
 import { ScorecardsService } from '../scorecards/scorecards.service';
 import { NOT_A_SUBTASK } from '../common/subtask.util';
 import { Controller, Get, Query } from '@nestjs/common';
@@ -213,7 +214,7 @@ export class DashboardsController {
       };
     });
 
-    // Overdue and over-budget (docs/10-OPEN-DECISIONS.md §I1) are independent metrics, never
+    // Overdue and over-budget are independent metrics, never
     // merged — a task can appear in both counts.
     // Progress is counted in pieces of work: every task and every subtask is one piece (a task with subtasks is its subtasks and itself, so it is only
     // 100% when the task is finished too). Open pieces now against pieces finished this month (the organisation's month).
@@ -270,7 +271,7 @@ export class DashboardsController {
   }
 
   /**
-   * Role-adaptive team view (docs/10-OPEN-DECISIONS.md §K) — the same endpoint returns a
+   * Role-adaptive team view — the same endpoint returns a
    * different shape depending on the caller's *active role*: a Manager sees only their explicit
    * direct reports, a Head sees their whole department broken down by Manager, and
    * Management/Admin see an org-wide summary (or one department's detail when `department_id`
@@ -373,7 +374,8 @@ export class DashboardsController {
         estimateValue: true,
         estimateUnit: true,
         status: { select: { id: true, label: true, color: true, isReviewStatus: true } },
-        timeLogs: { select: { minutes: true } },
+        timeLogs: { select: { minutes: true, userId: true } },
+        workMode: true,
         assignee: { select: { workCountry: true, workState: true } },
       },
     });
@@ -390,7 +392,7 @@ export class DashboardsController {
       statusCounts.set(task.status.id, entry);
 
       const budget = estimateTotalMinutes({ value: task.estimateValue, unit: task.estimateUnit, startDate: task.startDate, dueDate: task.dueDate });
-      if (budget !== null && task.timeLogs.reduce((sum, l) => sum + l.minutes, 0) > budget) overBudget++;
+      if (budget !== null && minutesAgainstPlan(task) > budget) overBudget++;
 
       // waiting for review or for an answer to a request for more time is never the person's doing
       if (task.dueDate && task.assignee && !task.onHoldSince && !task.overdueWaived && !task.status.isReviewStatus && task.subtaskChangeRequests.length === 0) {

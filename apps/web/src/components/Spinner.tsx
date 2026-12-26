@@ -1,4 +1,4 @@
-/** Shared inline loading spinner (docs/10-OPEN-DECISIONS.md §M9) — for buttons mid-mutation. */
+/** Shared inline loading spinner — for buttons mid-mutation. */
 export function Spinner({ className = 'h-4 w-4' }: { className?: string }) {
   return (
     <svg className={`animate-spin ${className}`} viewBox="0 0 24 24" fill="none" aria-hidden>

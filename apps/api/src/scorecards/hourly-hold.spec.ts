@@ -141,13 +141,13 @@ describe('marks by the hour', () => {
     expect(days.get('2026-11-17')).toBeCloseTo(1 / 8, 5);
   });
 
-  it('the day a task is finished counts as the whole 8 hours, less the hours it waited that day', () => {
-    // started in the afternoon, finished at 4 PM the same day: the whole day
+  it('the day a task is finished counts only the hours worked that day (rounded up), not a whole day', () => {
+    // started at 3 PM, finished at 4 PM the same day: 1 hour
     const quick = dayTask({
       done: '2026-11-17T16:00:00+05:30',
       statusEvents: [{ at: at('2026-11-17', '15:00:00'), toActive: true }],
     });
-    expect(computeCredits([quick], ctx).credits.get('t')!.people.get('A')!.days.get('2026-11-17')).toBeCloseTo(1, 5);
+    expect(computeCredits([quick], ctx).credits.get('t')!.people.get('A')!.days.get('2026-11-17')).toBeCloseTo(1 / 8, 5);
     // worked, then 3 hours in review in the morning of the finishing day (10:30 to 1:30), approved at 1:30 PM
     const reviewed = dayTask({
       done: '2026-11-17T13:30:00+05:30',
@@ -157,8 +157,8 @@ describe('marks by the hour', () => {
       ],
     });
     const d = computeCredits([reviewed], ctx).credits.get('t')!.people.get('A')!.days.get('2026-11-17')!;
-    // 1 hour worked from 9:30 to 10:30 and 3 hours in review: 8 hours less 3 hours waited
-    expect(d).toBeCloseTo(5 / 8, 5);
+    // 1 hour worked from 9:30 to 10:30, then 3 hours in review: only the worked hour counts
+    expect(d).toBeCloseTo(1 / 8, 5);
   });
 
   it('a task finished outside working hours earns the same day as one finished in the day, with no half-day shortcut', () => {

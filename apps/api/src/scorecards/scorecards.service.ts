@@ -1,11 +1,13 @@
-import { autoOffDays, overtimeDayCap, overtimeDayCredit, countedByItsDates } from './overtime-credit';
+import { indianDate } from '../notifications/messages';
+import { marksForDay, type DayWork, overtimeMarks } from './daily-marks';
+import { autoOffDays, overtimeDayCap, overtimeDayCredit, countedByItsDates, offDayMinutes, shareWholeHours } from './overtime-credit';
 import { callReferenceMinutes, scoreCalls } from './call-credit';
 import { getOrgHolidays, halfMarks, halfEdges, halvesText, hoursText, workMinutesOnDay, WORKDAY_MINUTES, countedFinishDay, markDay } from '@taskapp/shared-types';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccessService } from '../common/access.service';
 import { HolidayCalendarsService } from '../holiday-calendars/holiday-calendars.service';
-import { countBusinessDaysBetween, effectiveDueDate, isBusinessDay, isOverdueOnBusinessDay } from '../common/business-days.util';
+import { countBusinessDaysBetween, effectiveDueDate, isBusinessDay, isOverdueOnBusinessDay, isHalfDay, inTaskWindow } from '../common/business-days.util';
 import { computeRecognition } from '../recognition/recognition.util';
 import { isShortOffPiece } from '../common/off-hours.util';
 import { creditFor, type TeamCredit, type ViewContext } from './team-view';
@@ -34,7 +36,7 @@ const forTabsOpenedEarlier = (fullMarks: number, workScore: number, fullCallMark
 
 /**
  * Computes employee scorecards LIVE for an arbitrary [start, end] range and department
- * (docs/10-OPEN-DECISIONS.md §J) — deliberately not built on ReportAggregateCache, which is a
+ * — deliberately not built on ReportAggregateCache, which is a
  * fixed-daily-snapshot system that can't serve custom ranges. All six sub-metrics are computed
  * together per department so `volume` (which is scored relative to department peers) is
  * consistent between the single-user and leaderboard endpoints.
@@ -91,14 +93,17 @@ export class ScorecardsService {
   }
 
   /**
-   * Minutes to add to the clocked time of hours-per-day tasks: the past days of work entered late and the finishing day count their planned hours.
-   * Only a task that can have any (finished, or started before the day it was entered) is looked up.
+   * Minutes to add to the clocked time of hours-per-day tasks: the past days of work entered late and the finishing day count their planned hours,
+   * and approved overtime claims count the hours claimed.
    */
   async plannedHourTotals(items: { id: string; assigneeId: string | null; estimateUnit: string | null; startDate: Date | null; createdAt: Date; completedAt: Date | null }[]): Promise<Map<string, number>> {
     const out = new Map<string, number>();
-    const wanted = items.filter((i) => i.estimateUnit === 'hours' && i.assigneeId && (i.completedAt || (i.startDate && i.startDate.toISOString().slice(0, 10) < i.createdAt.toISOString().slice(0, 10))));
-    if (wanted.length === 0) return out;
+    const hourly = items.filter((i) => i.estimateUnit === 'hours' && i.assigneeId);
+    if (hourly.length === 0) return out;
     try {
+      const claimed = new Set((await this.prisma.overtimeRequest.findMany({ where: { status: 'approved', taskId: { in: hourly.map((i) => i.id) } }, select: { taskId: true } })).map((x) => x.taskId));
+      const wanted = hourly.filter((i) => claimed.has(i.id) || i.completedAt || (i.startDate && i.startDate.toISOString().slice(0, 10) < i.createdAt.toISOString().slice(0, 10)));
+      if (wanted.length === 0) return out;
       const owners = await this.prisma.user.findMany({ where: { id: { in: [...new Set(wanted.map((i) => i.assigneeId!))] } }, select: { id: true, primaryDepartmentId: true } });
       const deptOf = new Map(owners.map((o) => [o.id, o.primaryDepartmentId]));
       const byDept = new Map<string, Map<string, Map<string, Map<string, number>>>>();
@@ -135,6 +140,13 @@ export class ScorecardsService {
         creditSink: (credits) => {
           for (const [id, c] of credits) {
             if (c.held || c.lump != null) continue;
+            // an hours task a manager approved with nothing on the clock: the hours it was given are its hours on every screen
+            if (c.task.estimateUnit === 'hours' && c.task.category === 'done' && c.task.marks?.state === 'approved') {
+              for (const [person, days] of c.worked) {
+                if (c.task.timeLogs.some((l) => l.userId === person)) continue;
+                c.auto.set(person, new Map([...days].map(([day, h]) => [day, h * 60])));
+              }
+            }
             if (c.auto.size) auto.set(id, c.auto);
             // the hours used = the hours worked in working time + the overtime hours (whole hours, any overtime counting at least 1)
             const merged = new Map<string, Map<string, number>>();
@@ -305,6 +317,7 @@ export class ScorecardsService {
         timeLogs: { select: { minutes: true, loggedAt: true, userId: true } },
         workMode: true,
         createdById: true,
+        dayPortion: true,
         collaborators: { where: { status: { in: ['accepted', 'left'] } }, orderBy: { position: 'asc' }, select: { userId: true, status: true, startedAt: true, finishedAt: true, estimateUnit: true, joinedOn: true, leftOn: true, pastSpans: true, createdAt: true, plannedStart: true, plannedEnd: true, partEstimate: true } },
         subtasks: { where: { deletedAt: null, status: { category: { not: 'cancelled' } } }, select: { id: true, startDate: true, dueDate: true, createdAt: true } },
         parentTask: {
@@ -456,6 +469,7 @@ export class ScorecardsService {
         createdAt: r.createdAt,
         estimateValue: r.estimateValue,
         estimateUnit: r.estimateUnit,
+        halfDay: isHalfDay(r),
         category: r.status.category as CreditTask['category'],
         activeNow: r.status.category === 'in_progress' && !r.status.requiresHoldReason && !r.status.isReviewStatus,
         timeLogs: r.timeLogs,
@@ -477,9 +491,9 @@ export class ScorecardsService {
     // ---- overtime by the hour: every hour somebody worked outside working time earns an eighth of a working day's marks for the task, on top of the days.
     //   - an overtime request that a manager approved (day-based work has no clock, so the person says how many hours and shows proof; an hours-based task may ask too),
     //   - clocked time of an hours-based task on a weekend or a holiday (the clock is the proof, no request),
-    //   - a subtask created and finished entirely outside working time (its hours; a main task is paid for these through its days).
+    //   - a task or subtask created and finished entirely outside working time (its hours, with no request).
     // At most 4 hours a day count for one person (8 for a whole piece done outside working time). Each started hour of a piece counts as an hour.
-    type Overtime = { target: string; user: string; day: string; minutes: number; piece: boolean; whole?: boolean };
+    type Overtime = { target: string; user: string; day: string; minutes: number; piece: boolean; whole?: boolean; claim?: boolean };
     const rowById = new Map(rows.map((x) => [x.id, x]));
     const eachDay = (first: string, last: string) => {
       const out: string[] = [];
@@ -497,7 +511,7 @@ export class ScorecardsService {
       const dayBased = (rowById.get(o.taskId)?.estimateUnit ?? creditById.get(o.taskId)?.estimateUnit) === 'days';
       for (const d of days) {
         const credit = overtimeDayCredit({ dayBased, offDay: !isBusinessDay(new Date(`${d}T00:00:00Z`), holidaysByMember.get(o.userId) ?? noHolidays), claimedMinutes: o.minutes, claimDays: days.length });
-        rawOvertime.push({ target: o.taskId, user: o.userId, day: d, minutes: credit.minutes, piece: false, whole: credit.whole });
+        rawOvertime.push({ target: o.taskId, user: o.userId, day: d, minutes: credit.minutes, piece: false, whole: credit.whole, claim: true });
         requestedDays.add(`${o.taskId}|${o.userId}|${d}`);
       }
     }
@@ -508,7 +522,8 @@ export class ScorecardsService {
       const offDays = autoOffDays({ startDate: ct.startDate, dueDate: ct.dueDate, estimateUnit: ct.estimateUnit, category: ct.category, hasSubtasks: ct.subtasks.length > 0 }, dayKey, (k) => !isBusinessDay(new Date(`${k}T00:00:00Z`), hol), nowKey);
       for (const d of offDays) {
         if (requestedDays.has(`${ct.id}|${who}|${d}`)) continue;
-        rawOvertime.push({ target: ct.id, user: who, day: d, minutes: 8 * 60, piece: false, whole: true });
+        const minutes = Math.min(ct.halfDay ? 4 * 60 : 8 * 60, offDayMinutes(ct, d, new Date(), dayKey));
+        if (minutes > 0) rawOvertime.push({ target: ct.id, user: who, day: d, minutes, piece: false, whole: true });
         requestedDays.add(`${ct.id}|${who}|${d}`);
       }
     }
@@ -517,10 +532,12 @@ export class ScorecardsService {
         for (const l of ct.timeLogs) {
           const d = dayKey(l.loggedAt);
           if (isBusinessDay(new Date(`${d}T00:00:00Z`), holidaysByMember.get(l.userId) ?? noHolidays) || requestedDays.has(`${ct.id}|${l.userId}|${d}`)) continue;
-          rawOvertime.push({ target: ct.id, user: l.userId, day: d, minutes: l.minutes, piece: false });
+          // clocked after the end date with no approved overtime: the hours are shown, they earn no marks
+          if (!inTaskWindow(d, dayKey(ct.startDate ?? ct.createdAt), ct.dueDate ? dayKey(effectiveDueDate(ct.dueDate, ct.heldDays ?? 0, holidaysByMember.get(l.userId) ?? noHolidays)) : null, ct.category === 'done' && ct.completedAt ? dayKey(ct.completedAt) : null)) continue;
+          rawOvertime.push({ target: ct.id, user: l.userId, day: d, minutes: l.minutes, piece: false, whole: true });
         }
       }
-      if (ct.offPiece && ct.parent) rawOvertime.push({ target: ct.id, user: ct.offPiece.person, day: ct.offPiece.day, minutes: ct.offPiece.hours * 60, piece: true });
+      if (ct.offPiece && !requestedDays.has(`${ct.id}|${ct.offPiece.person}|${ct.offPiece.day}`)) rawOvertime.push({ target: ct.id, user: ct.offPiece.person, day: ct.offPiece.day, minutes: ct.offPiece.hours * 60, piece: true });
     }
     // the daily limit
     const overtimeEntries: Overtime[] = [];
@@ -528,10 +545,17 @@ export class ScorecardsService {
       const perDay = new Map<string, number>();
       const bucket = (e: Overtime) => `${e.user}|${e.day}|${e.piece || e.whole ? 'whole' : 'hours'}`;
       for (const e of rawOvertime) perDay.set(bucket(e), (perDay.get(bucket(e)) ?? 0) + e.minutes);
+      const shared = new Map<Overtime, number>();
+      for (const [key, total] of perDay) {
+        const same = rawOvertime.filter((e) => bucket(e) === key);
+        const cap = overtimeDayCap(!!same[0].whole, same[0].piece);
+        if (total <= cap) continue;
+        const parts = same[0].whole ? shareWholeHours(same.map((e) => e.minutes), cap) : same.map((e) => (e.minutes * cap) / total);
+        same.forEach((e, i) => shared.set(e, parts[i]));
+      }
       for (const e of rawOvertime) {
-        const total = perDay.get(bucket(e)) ?? e.minutes;
-        const cap = overtimeDayCap(!!e.whole, e.piece);
-        overtimeEntries.push(total > cap ? { ...e, minutes: (e.minutes * cap) / total } : e);
+        const minutes = shared.get(e) ?? e.minutes;
+        if (minutes > 0) overtimeEntries.push({ ...e, minutes });
       }
     }
     /** The overtime minutes a person has on one task, leaving out a piece finished off hours (its hours are already in the days worked): what is shown as overtime hours. */
@@ -558,8 +582,9 @@ export class ScorecardsService {
     });
     // a weekend or holiday on which the task was already worked in full (a short piece finished off hours) is not counted a second time as overtime hours
     const creditsRef = credits;
+    const isPieceDay = (target: string, user: string, day: string) => offPieceMinutes.get(target)?.person === user && offPieceMinutes.get(target)?.day === day;
     const coveredByWork = (e: Overtime, worked: Map<string, Map<string, number>> | undefined) =>
-      !!worked?.get(e.user)?.has(e.day) && !isBusinessDay(new Date(`${e.day}T00:00:00Z`), holidaysByMember.get(e.user) ?? noHolidays);
+      isPieceDay(e.target, e.user, e.day) || !!worked?.get(e.user)?.has(e.day) && !isBusinessDay(new Date(`${e.day}T00:00:00Z`), holidaysByMember.get(e.user) ?? noHolidays);
     // A task whose only work was overtime (a weekend or holiday, claimed or planned entirely on off days) still belongs on the person's scorecard
     for (const e of overtimeEntries) {
       const c = credits.get(e.target);
@@ -570,6 +595,16 @@ export class ScorecardsService {
         const byDay = c.overtime.get(e.user) ?? new Map<string, number>();
         byDay.set(e.day, (byDay.get(e.day) ?? 0) + e.minutes);
         c.overtime.set(e.user, byDay);
+      }
+      // an approved claim on an hours task is paid on top of its clock: it is shown as hours too, wherever the plan counted hours are added
+      if (e.claim && c.task.estimateUnit === 'hours' && !coveredByWork(e, c.worked)) {
+        const offDay = !isBusinessDay(new Date(`${e.day}T00:00:00Z`), holidaysByMember.get(e.user) ?? noHolidays);
+        const clocked = offDay ? (rowById.get(e.target)?.timeLogs ?? []).filter((l) => l.userId === e.user && dayKey(l.loggedAt) === e.day).reduce((a, l) => a + l.minutes, 0) : 0;
+        if (e.minutes > clocked) {
+          const byDay = c.auto.get(e.user) ?? new Map<string, number>();
+          byDay.set(e.day, (byDay.get(e.day) ?? 0) + e.minutes - clocked);
+          c.auto.set(e.user, byDay);
+        }
       }
     }
     opts.creditSink?.(credits);
@@ -752,14 +787,18 @@ export class ScorecardsService {
         let usedInPeriod = 0, usedAll = 0;
         if (workedHere) for (const [d, h] of workedHere) { if (d <= nowKey && d >= rangeFromKey && d <= rangeEndKey) usedInPeriod += h; }
         if (usedHere) for (const [d, h] of usedHere) { if (d <= nowKey) usedAll += h; }
-        // a task counted in hours shows the time on the clock (to the nearest whole hour) plus its overtime, as the timesheet and the task page do
+        // a task counted in hours shows the time on the clock exactly as clocked (to a hundredth of an hour) plus its overtime, as the timesheet and the task page do
         const clock = credit.logged.get(member.id);
         if (clock) {
           let minsAll = 0, minsPeriod = 0;
           for (const [d, m] of clock) { if (d > nowKey) continue; minsAll += m; if (d >= rangeFromKey && d <= rangeEndKey) minsPeriod += m; }
           const otAll = overtimeMinutesExact(member.id, t.id, false);
-          usedAll = (minsAll > 0 ? Math.max(1, Math.round(minsAll / 60)) : 0) + (otAll > 0 ? Math.max(1, Math.round(otAll / 60)) : 0);
-          usedInPeriod = minsPeriod > 0 ? Math.max(1, Math.round(minsPeriod / 60)) : 0;
+          usedAll = Math.round(((minsAll + otAll) / 60) * 100) / 100;
+          usedInPeriod = Math.round((minsPeriod / 60) * 100) / 100;
+        } else if (t.estimateUnit === 'hours') {
+          // nothing on the clock: an approved claim is still hours used
+          const otAll = overtimeMinutesExact(member.id, t.id, false);
+          usedAll += Math.round((otAll / 60) * 100) / 100;
         }
         // the small share of a main task that is earned while its subtasks are worked (see subtaskSharePct)
         let shareDays = 0;
@@ -782,9 +821,9 @@ export class ScorecardsService {
         if (credit.group) {
           sharedCount++;
           parts.push(`group project: while two or more people are on it, each earns ${Math.round(credit.group.share * 100)}% of a day's marks`);
-          if (credit.group.left) parts.push(`you are no longer on this project (since ${credit.group.left.split('-').reverse().join('-')}): you keep the marks for your days`);
+          if (credit.group.left) parts.push(`you are no longer on this project (since ${indianDate(credit.group.left)}): you keep the marks for your days`);
         }
-        if (credit.part) parts.push(credit.part.waiting ? 'you are waiting for your turn: your part starts when the person before you hands it over' : `your own part of this task: ${round1(credit.part.days)} working day${round1(credit.part.days) === 1 ? '' : 's'}, ending ${ymd(t.dueDate!).split('-').reverse().join('-')}`);
+        if (credit.part) parts.push(credit.part.waiting ? 'you are waiting for your turn: your part starts when the person before you hands it over' : `your own part of this task: ${round1(credit.part.days)} working day${round1(credit.part.days) === 1 ? '' : 's'}, ending ${indianDate(ymd(t.dueDate!))}`);
         if (t.collaboratorIds.length >= 2) {
           sharedCount++;
           parts.push(`shared by ${Math.max(1, workingCollaborators(t).length)} ${workingCollaborators(t).length === 1 ? 'person' : 'people'} who worked on it (someone waiting for their turn takes no share)`);
@@ -988,7 +1027,7 @@ export class ScorecardsService {
             date: finishedInPeriod ? dayKey(finishAt!) : lastDay || null,
             // whole hours only: a day is 8 hours and every credited hour is a whole one
             days_worked: workedHere || clock ? usedInPeriod / 8 : Math.round(daysIn * 8) / 8,
-            hours_total: usedHere || clock ? usedAll : Math.round(pc.total * 8),
+            hours_total: usedHere || clock || usedAll > 0 ? usedAll : Math.round(pc.total * 8),
             overtime_hours: Math.round(overtimeMinutesExact(member.id, t.id, true) / 60),
             from_days: round1(progress),
             from_finishing: round1(marks),
@@ -1230,6 +1269,114 @@ export class ScorecardsService {
         }
       }
 
+      // ---- The daily rule (owner, 23 Dec 2026, counted from 1 Oct 2026): task marks come from the days worked, see daily-marks.ts. It replaces the
+      // progress and finishing split, the +1 for finishing and the late, on-time, over-budget and rework changes. Marks a manager gave by hand stay.
+      {
+        const lastKey = rangeEndKey < nowKey ? rangeEndKey : nowKey;
+        const days = new Map<string, DayWork[]>();
+        for (const [taskId, cr] of credits) {
+          if (cr.held || cr.lump != null) continue;
+          const mine = new Map(usedHours.get(taskId)?.get(member.id) ?? []);
+          for (const d of cr.active.get(member.id)?.keys() ?? []) if (!mine.has(d)) mine.set(d, 0);
+          for (const e of overtimeEntries) if (e.user === member.id && e.target === taskId && !mine.has(e.day)) mine.set(e.day, 0);
+          for (const [d, h] of mine) {
+            if (d < rangeFromKey || d > lastKey) continue;
+            const byHours = cr.task.estimateUnit === 'hours';
+            const over = overtimeEntries.filter((e) => e.user === member.id && e.target === taskId && e.day === d && (e.piece || isPieceDay(taskId, member.id, d) || !coveredByWork(e, cr.worked))).reduce((a, e) => a + e.minutes, 0);
+            // an hours-a-day task: the shared hours less the overtime hours they hold. A day-based task: the hours it was In Progress BEFORE the
+            // 8 hour day was shared (every running task earns its own day; the 75% and the cap of the daily rule do the sharing)
+            const overHours = over > 0 && byHours ? over / 60 : 0;
+            // a piece begun and ended outside working hours is paid as overtime only
+            const hours = isPieceDay(taskId, member.id, d) ? 0 : byHours ? Math.max(0, h - overHours) : cr.active.get(member.id)?.get(d) ?? 0;
+            if (hours <= 0 && over <= 0) continue;
+            (days.get(d) ?? days.set(d, []).get(d)!).push({ id: taskId, hours, byHours, parentId: cr.task.parent?.id ?? null, overtimeMinutes: over });
+          }
+        }
+        const earned = new Map<string, number>();
+        const lastDay = new Map<string, string>();
+        // weekend, holiday and outside-hours work: the bonus on top of the normal marks of its hours
+        const extra = new Map<string, { minutes: number; marks: number }>();
+        for (const [d, list] of days) {
+          for (const [id, m] of marksForDay(list)) {
+            earned.set(id, (earned.get(id) ?? 0) + m);
+            if (m > 0 && d > (lastDay.get(id) ?? '')) lastDay.set(id, d);
+          }
+          for (const w of list) {
+            if (!w.overtimeMinutes) continue;
+            const was = extra.get(w.id) ?? { minutes: 0, marks: 0 };
+            const marks = (overtimeMarks(w.overtimeMinutes) * outsidePct) / 100;
+            extra.set(w.id, { minutes: was.minutes + w.overtimeMinutes, marks: was.marks + marks });
+            earned.set(w.id, (earned.get(w.id) ?? 0) + marks);
+          }
+        }
+        const bonusRows = (id: string) => {
+          const x = extra.get(id);
+          return x && x.marks > 0 ? [{ kind: 'weekend' as const, label: `Weekend or outside hours bonus: ${outsidePct}% on top of the marks for ${hoursText(x.minutes)}`, marks: Math.round(x.marks * 100) / 100 }] : [];
+        };
+        const given = items.filter((i) => i.kind === 'task' && i.detail.startsWith('marks given by'));
+        items.splice(0, items.length, ...items.filter((i) => i.kind !== 'task'), ...given);
+        for (const [id, m] of earned) {
+          const title = credits.get(id)?.task.title ?? '';
+          if (m >= 0.05) items.push({ kind: 'task', title, date: lastDay.get(id) ?? rangeFromKey, detail: 'days worked in this period: 5 marks for a working day, 75% of each task when two or more run the same day, at most 20 a day, overtime on top', marks: round1(m) });
+        }
+        for (let n = taskItems.length - 1; n >= 0; n--) {
+          const ti = taskItems[n];
+          if (ti.status === 'overdue') { taskItems.splice(n, 1); continue; }
+          if (given.some((g) => g.title === ti.title && g.date === ti.date)) continue; // a manager's own marks stay as they are
+          const m = round1(earned.get(ti.task_id ?? '') ?? 0);
+          ti.marks = m;
+          ti.from_days = round1(m - (extra.get(ti.task_id ?? '')?.marks ?? 0));
+          ti.from_finishing = 0;
+          ti.adjustments = bonusRows(ti.task_id ?? '');
+          // a row listed without marks still shows the hours used on it
+          if (ti.hours_total == null) {
+            const mine = [...(usedHours.get(ti.task_id ?? '')?.get(member.id) ?? [])].filter(([d, h]) => h > 0 && d <= nowKey);
+            if (mine.length > 0) {
+              ti.hours_total = mine.reduce((a, [, h]) => a + h, 0);
+              ti.days_worked ||= mine.filter(([d]) => d >= rangeFromKey && d <= lastKey).reduce((a, [, h]) => a + h, 0) / 8;
+              const t = credits.get(ti.task_id ?? '')?.task;
+              const end = t?.dueDate ? dayKey(effectiveDueDate(t.dueDate, t.heldDays ?? 0, holidays)) : null;
+              if (m <= 0 && end && mine.every(([d]) => d > end)) ti.why = ['These hours were used after the end date, so they are shown with no marks. Marks count from the start date to the end date.'];
+            }
+          }
+          // an overtime-only task is never shown with 0 days
+          if (!ti.days_worked && (ti.overtime_hours ?? 0) > 0) ti.days_worked = (ti.overtime_hours ?? 0) / 8;
+          ti.why = m > 0 ? ['Marks from the days worked: 5 for a working day, 75% of each task when two or more run the same day, at most 20 a day, overtime on top.'] : ti.why?.length ? ti.why : ['No working days counted in this period.'];
+        }
+        // every task that earned marks has a row, so the rows always add up to the marks
+        for (const [id, m] of earned) {
+          if (m < 0.05 || taskItems.some((i) => i.task_id === id)) continue;
+          const c = credits.get(id);
+          if (!c) continue;
+          taskItems.push({
+            task_id: id,
+            parent_id: c.isSubtask ? c.task.parent!.id : null,
+            kind: c.isSubtask ? 'subtask' : c.hasSubtasks ? 'main' : 'task',
+            months: [],
+            marks_state: null,
+            title: c.task.title,
+            parent_title: c.isSubtask ? c.task.parent!.title : null,
+            status: c.task.category === 'done' ? 'finished' : 'in_progress',
+            date: lastDay.get(id) ?? rangeFromKey,
+            days_worked: [...(usedHours.get(id)?.get(member.id) ?? [])].filter(([d]) => d >= rangeFromKey && d <= lastKey).reduce((acc, [, h]) => acc + h, 0) / 8,
+            hours_total: [...(usedHours.get(id)?.get(member.id) ?? [])].filter(([d]) => d <= nowKey).reduce((acc, [, h]) => acc + h, 0),
+            from_days: round1(m - (extra.get(id)?.marks ?? 0)),
+            from_finishing: 0,
+            marks: round1(m),
+            adjustments: bonusRows(id),
+            why: ['Marks from the days worked: 5 for a working day, 75% of each task when two or more run the same day, at most 20 a day, overtime on top.'],
+          });
+        }
+        finishedTotal = 0;
+        taskBonusMarks = [...extra].reduce((a, [id, x]) => a + ((earned.get(id) ?? 0) >= 0.05 ? x.marks : 0), 0);
+        progressTotal = items.filter((i) => i.kind === 'task').reduce((a, i) => a + i.marks, 0) - taskBonusMarks;
+        baseTotal = progressTotal;
+        completionTotal = 0;
+        onTime = 0; late = 0; overBudget = 0; reopenedCount = 0;
+        penaltyTotal = 0; penalisedCount = 0;
+        delta.on_time = 0; delta.late = 0; delta.over_budget = 0; delta.reopened = 0;
+      }
+
       const callMarks = round1(items.filter((i) => i.kind === 'call').reduce((a, i) => a + i.marks, 0));
       const taskMarks = round1(items.filter((i) => i.kind === 'task').reduce((a, i) => a + i.marks, 0) + finishedTotal);
       const total = round1(callMarks + taskMarks);
@@ -1256,7 +1403,7 @@ export class ScorecardsService {
         const first = taskById.get(longHold[0].task.id)!;
         flags.push({ key: 'long_hold', text: `${longHold.length} ${plural(longHold.length, 'task has', 'tasks have')} been on hold for more than 5 working days (for example "${first.title}"${first.onHoldReason ? `: ${first.onHoldReason.label}` : ''}). A task on hold earns nothing.` });
       }
-      if (farUnderPlan > 0) flags.push({ key: 'estimate', text: `${farUnderPlan} finished ${plural(farUnderPlan, 'task used', 'tasks used')} less than half of the planned time. Next time, plan a little closer to the real time.` });
+      // (the 'planned too long' note is gone: marks follow the days worked, not the plan)
       if (noTimeLogged > 0) flags.push({ key: 'no_time', text: `${noTimeLogged} ${plural(noTimeLogged, 'task planned in hours was', 'tasks planned in hours were')} finished with no hours logged, so no marks could be earned. Ask your manager to add the real time.` });
       if (waitingForApproval > 0) flags.push({ key: 'marks_waiting', text: `${waitingForApproval} ${plural(waitingForApproval, 'task is', 'tasks are')} waiting for your manager to approve the marks. ${plural(waitingForApproval, 'It earns', 'They earn')} nothing until then; you can remind your manager once a day.` });
       if (noEvidence > 0) flags.push({ key: 'no_evidence', text: `${noEvidence} finished ${plural(noEvidence, 'task was', 'tasks were')} never moved to In Progress, so no work was recorded and no marks could be earned. Move a task to In Progress when you start it.` });
@@ -1304,6 +1451,7 @@ export class ScorecardsService {
         }
       }
 
+      reachMarks = 0; // the daily rule has no 'finish it and earn the rest': nothing is still to come
       drafts.set(member.id, {
         member,
         target,
@@ -1730,7 +1878,7 @@ export class ScorecardsService {
       },
     });
     const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
-    const shown = (ymd: string) => ymd.split('-').reverse().join('-'); // dates are read as day-month-year
+    const shown = indianDate;
     // a finish date the owner has already asked about (waiting, or declined by a manager) is not brought up again
     const asked = new Set((await this.prisma.taskActionRequest.findMany({ where: { actionType: 'finish_date', status: { in: ['pending', 'rejected'] } }, select: { taskId: true } })).map((r) => r.taskId));
     const items: { task_id: string; title: string; person: string; person_id: string | null; reason: string; kind: string; suggested_finish_date: string | null; fix: string }[] = [];

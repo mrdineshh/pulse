@@ -86,6 +86,8 @@ export const createTaskSchema = z.object({
   day_portion: z.enum(['half', 'morning', 'afternoon']).nullable().optional(),
   /** Both dates already over and done: create it as Completed. */
   already_completed: z.boolean().optional(),
+  /** An hours-a-day task that starts on a past day: the hours worked on each past working day, so those days count at once. */
+  past_hours: z.array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), hours: z.number() })).max(31).optional(),
   custom_field_values: z.record(z.string(), z.unknown()).optional(),
   /** Anyone can invite people to share the task and take turns on it. */
   collaborator_ids: z.array(z.string().uuid()).max(500).optional(),

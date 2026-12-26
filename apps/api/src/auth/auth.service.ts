@@ -3,7 +3,7 @@ import { AuditService } from '../audit/audit.service';
 import { AccessService } from '../common/access.service';
 import { Injectable, Inject, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
+import { JwtService, type JwtSignOptions } from '@nestjs/jwt';
 import { PrismaService } from '../prisma/prisma.service';
 import { RbacService } from '../rbac/rbac.service';
 import type { AuthProvider } from './providers/auth-provider.interface';
@@ -136,11 +136,6 @@ export class AuthService {
     if (!user || !user.isActive || AccessService.isSuspended(user)) {
       throw new UnauthorizedException('Account no longer available');
     }
-    // Signed out everywhere: a refresh token from before that moment cannot start a new session.
-    // (A sign-out time in the future can only mean "up to now", so a time-zone slip never locks anyone out.)
-    if (user.sessionsValidAfter && (payload.iat === undefined || payload.iat * 1000 < Math.min(user.sessionsValidAfter.getTime(), Date.now()))) {
-      throw new UnauthorizedException('You were signed out. Please sign in again.');
-    }
     return this.issueTokenPair(user.id, user.email);
   }
 
@@ -161,13 +156,13 @@ export class AuthService {
 
     const accessToken = await this.jwt.signAsync(accessPayload, {
       secret: this.config.get<string>('JWT_ACCESS_SECRET'),
-      expiresIn: this.config.get<string>('JWT_ACCESS_TTL') ?? '30m',
+      expiresIn: (this.config.get<string>('JWT_ACCESS_TTL') ?? '30m') as JwtSignOptions['expiresIn'],
     });
     const refreshToken = await this.jwt.signAsync(
       { sub: userId, type: 'refresh' },
       {
         secret: this.config.get<string>('JWT_REFRESH_SECRET'),
-        expiresIn: this.config.get<string>('JWT_REFRESH_TTL') ?? '180d',
+        expiresIn: (this.config.get<string>('JWT_REFRESH_TTL') ?? '180d') as JwtSignOptions['expiresIn'],
       },
     );
 

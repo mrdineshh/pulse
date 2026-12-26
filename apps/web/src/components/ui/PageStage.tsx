@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useIsFetching } from '@tanstack/react-query';
-import { useLocation, useNavigationType } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { usePageLoader } from '../../lib/motion/pageLoader';
-import { enterPage, watchChanges, type Direction } from '../../lib/motion/enterPage';
+import { reveal } from '../../lib/motion/reveal';
 
 /** A page is shown after this long even if something is still on the way, so a slow or failing request can never hide it for ever. */
 const LONGEST_WAIT_MS = 9000;
@@ -53,17 +53,6 @@ export function PageStage({ pageKey, children }: { pageKey: string; children: Re
     return () => setHolds((n) => n - 1);
   }, []);
 
-  // which way the person is moving, for the direction the page comes from
-  const how = useNavigationType();
-  const previous = useRef(pathname);
-  const direction = useRef<Direction>('same');
-  useLayoutEffect(() => {
-    const from = previous.current;
-    if (from === pathname) { direction.current = how === 'POP' ? 'back' : 'same'; return; }
-    direction.current = how === 'POP' || from.startsWith(`${pathname}/`) ? 'back' : pathname.startsWith(`${from}/`) || pathname.split('/').length > from.split('/').length ? 'deeper' : 'same';
-    previous.current = pathname;
-  }, [pageKey, pathname, how]);
-
   const waited = useRef(false);
   useEffect(() => { waited.current = false; }, [pageKey]);
   useEffect(() => {
@@ -87,9 +76,9 @@ export function PageStage({ pageKey, children }: { pageKey: string; children: Re
   if (outerWaiting) cameWithOuter.current = true;
   useLayoutEffect(() => {
     if (!ready || outerWaiting || !ref.current) return;
+    // inside an outer stage that brought everything in already, nothing moves twice
     if (cameWithOuter.current) cameWithOuter.current = false;
-    else enterPage(ref.current, direction.current);
-    return watchChanges(ref.current);
+    else reveal(ref.current);
   }, [ready, outerWaiting, pageKey]);
 
   return (

@@ -52,8 +52,8 @@ describe('every piece of real work is counted', () => {
     const whole = task({});
     const hour = task({ estimateUnit: 'hours', estimateValue: 1, timeLogs: [{ minutes: 60, loggedAt: at('2026-11-10', '08:00'), userId: 'A' }] });
     const got = await marks([whole, hour], [started(whole.id), finished(whole.id)]);
-    expect(got.get(hour.id)).toBeGreaterThan(1); // an hour of marks, and 1 for finishing
-    expect(got.get(whole.id)).toBeGreaterThan(4);
+    expect(got.get(hour.id)).toBeGreaterThan(0.5); // one hour is an eighth of a 5 mark day (nothing extra for finishing under the daily rule)
+    expect(got.get(whole.id)).toBeGreaterThan(3.5);
   });
 
   it('a task whose planned days are used up does not take the day from one that can be paid', async () => {
@@ -61,7 +61,7 @@ describe('every piece of real work is counted', () => {
     const used = task({ startDate: D('2026-11-09'), dueDate: D('2026-11-09'), createdAt: at('2026-11-09') });
     const next = task({});
     const got = await marks([used, next], [started(used.id, at('2026-11-09')), started(next.id), finished(used.id), finished(next.id)]);
-    expect(got.get(next.id)).toBeGreaterThanOrEqual(5);
+    expect(got.get(next.id)).toBeGreaterThanOrEqual(3.2); // (it shares its day with the other task: 75% of its 7 worked hours)
   });
 
   it('a task created for nobody and given to someone afterwards counts its earlier days for them', async () => {

@@ -1,3 +1,4 @@
+import { stopClocksOf } from '../tasks/stop-clocks';
 import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { IsDateString, IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
@@ -291,12 +292,10 @@ export class UserAccessController {
         accessSuspendedAt: new Date(),
         accessSuspendedUntil: dto.until ? new Date(dto.until) : null,
         accessSuspendedReason: dto.reason?.trim() || null,
-        pushToken: null,
       },
     });
     // Their running timers stop — nobody should accrue time while locked out.
-    await this.prisma.task.updateMany({ where: { assigneeId: id, timerStartedAt: { not: null } }, data: { timerStartedAt: null } });
-    await this.prisma.taskCollaborator.updateMany({ where: { userId: id, timerStartedAt: { not: null } }, data: { timerStartedAt: null } });
+    await stopClocksOf(this.prisma, id, 'Auto-logged: access suspended');
     this.access.invalidateSuspensionCache();
     await this.accessLog.record(caller.sub, id, 'access_suspended', dto.reason?.trim() || (dto.until ? `Until ${dto.until}` : 'Until restored'));
     return { success: true };

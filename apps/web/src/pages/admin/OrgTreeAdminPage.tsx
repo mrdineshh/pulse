@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronDown, ChevronRight, Crown, Info, Users as UsersIcon } from 'lucide-react';
+import { Users } from 'lucide-react';
+import { BannerActions, Empty } from '../../components/ui/AdminKit';
+import { Popup } from '../../components/ui/Popup';
 import { Avatar } from '../../components/ui/Avatar';
-import { NeuSelect } from '../../components/NeuSelect';
-import { EmptyState } from '../../components/EmptyState';
 import { useDepartmentsAdmin, useUpdateUser, useUsersAdmin } from '../../features/admin/hooks';
 import { canBeManager } from '../../lib/utils/org';
 import { ContentLoader } from '../../components/ui/ContentLoader';
@@ -36,6 +36,7 @@ export function OrgTreeAdminPage() {
   const { data: departments } = useDepartmentsAdmin();
   const update = useUpdateUser();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [personId, setPersonId] = useState<string | null>(null);
 
   const people = useMemo(() => ((data ?? []) as unknown as Person[]).filter((p) => p.is_active), [data]);
   const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
@@ -57,82 +58,80 @@ export function OrgTreeAdminPage() {
     return seen;
   };
 
-  const toggle = (id: string) => setCollapsed((cur) => { const n = new Set(cur); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const setOpen = (id: string, open: boolean) => setCollapsed((cur) => {
+    if (cur.has(id) !== open) return cur;
+    const n = new Set(cur);
+    open ? n.delete(id) : n.add(id);
+    return n;
+  });
 
-  function Node({ p, depth, trail }: { p: Person; depth: number; trail: Set<string> }) {
-    const kids = children.get(p.id) ?? [];
-    const open = !collapsed.has(p.id);
-    const options = managers.filter((m) => m.id !== p.id && !below(p.id).has(m.id));
-    const manager = p.manager_id ? byId.get(p.manager_id) : undefined;
+  const label = (p: Person) => (
+    <span className="node">
+      <span className="row" style={{ flexWrap: 'nowrap' }}><Avatar name={p.full_name} size={26} />{p.full_name}</span>
+      <span className="small muted">{roleTitle(p)} · {deptName(p.primary_department_id) || 'No department'}</span>
+    </span>
+  );
+
+  const node = (p: Person, trail: Set<string>): ReactNode => {
+    const kids = trail.has(p.id) ? [] : children.get(p.id) ?? [];
+    if (!kids.length) return <li key={p.id} data-note={p.id}>{label(p)}</li>;
     return (
-      <li>
-        <div data-fold className="neu-card !p-3.5 flex flex-wrap items-center gap-3 rounded-2xl">
-          {kids.length > 0 ? (
-            <button type="button" onClick={() => toggle(p.id)} aria-label={open ? 'Hide their team' : 'Show their team'} className="nav-icon-btn !h-7 !w-7 shrink-0">
-              {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-            </button>
-          ) : <span className="w-7 shrink-0" />}
-          <Avatar name={p.full_name} size={38} />
-          <div className="min-w-0 flex-1 basis-48">
-            <p className="flex flex-wrap items-center gap-1.5 font-bold" style={{ color: 'var(--text-primary)' }}>
-              {p.full_name}
-              {canBeManager(p) && <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold" style={{ background: 'color-mix(in srgb, #3d5bff 16%, var(--surface))', color: 'var(--t-blue)' }}><Crown className="h-3 w-3" />{roleTitle(p)}</span>}
-            </p>
-            <p className="break-words text-xs" style={{ color: 'var(--text-muted)' }}>{roleTitle(p)} · {deptName(p.primary_department_id) || 'No department'}{kids.length > 0 ? ` · ${kids.length} direct report${kids.length === 1 ? '' : 's'}` : ''}</p>
-          </div>
-          <div data-more className="w-full sm:w-64">
-            <label className="mb-0.5 block text-[10px] font-bold uppercase tracking-wide" style={{ color: 'var(--text-faint)' }}>
-              Reports to{p.manager_id && p.manager_is_auto ? ' (automatic)' : ''}
-            </label>
-            <NeuSelect
-              value={p.manager_id ?? ''}
-              onChange={(v) => update.mutate({ id: p.id, data: { manager_id: v || null } })}
-              options={[
-                { value: '', label: 'Automatic (head of department)' },
-                // a manager who no longer holds the role stays visible so the screen never lies
-                ...(manager && !options.some((o) => o.id === manager.id) ? [{ value: manager.id, label: `${manager.full_name} (no manager role)` }] : []),
-                ...options.map((m) => ({ value: m.id, label: m.full_name })),
-              ]}
-              style={{ width: '100%' }}
-            />
-          </div>
-        </div>
-        {kids.length > 0 && open && depth < 12 && (
-          <ul className={`ml-5 mt-2 grid gap-2 border-l-2 pl-4 ${kids.every((k) => !children.get(k.id)?.length) ? 'xl:grid-cols-2' : ''}`} style={{ borderColor: 'var(--line)' }}>
-            {kids.filter((k) => !trail.has(k.id)).map((k) => <Node key={k.id} p={k} depth={depth + 1} trail={new Set([...trail, p.id])} />)}
-          </ul>
-        )}
+      <li key={p.id}>
+        <details open={!collapsed.has(p.id)} onToggle={(e) => setOpen(p.id, e.currentTarget.open)}>
+          <summary>{label(p)}<span className="fan" style={{ marginLeft: 8 }}>{kids.slice(0, 4).map((k) => <Avatar key={k.id} name={k.full_name} size={24} />)}</span><span className="chip">{kids.length} in team</span></summary>
+          <ul>{kids.map((k) => node(k, new Set([...trail, p.id])))}</ul>
+        </details>
       </li>
     );
-  }
+  };
+
+  const leads = roots.filter((r) => children.get(r.id)?.length);
+  const alone = roots.filter((r) => !children.get(r.id)?.length);
+  const person = personId ? byId.get(personId) : undefined;
+  const options = person ? managers.filter((m) => m.id !== person.id && !below(person.id).has(m.id)) : [];
+  const manager = person?.manager_id ? byId.get(person.manager_id) : undefined;
 
   return (
-    <div className="space-y-5 animate-fade-in">
-      <div className="flex gap-3 rounded-2xl px-4 py-3 text-sm" style={{ background: 'color-mix(in srgb, var(--brand-tint) 8%, var(--surface))', border: '1px solid color-mix(in srgb, var(--brand-tint) 25%, var(--surface))', color: 'var(--text-muted)' }}>
-        <Info className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--brand)' }} />
-        <div className="space-y-1">
-          <p>Only people with the <strong>Manager</strong> or <strong>Head</strong> role can be picked as a manager ({managers.length} right now: {managers.map((m) => m.full_name).join(', ') || 'nobody'}). To add someone to that list, give them the role in <Link to="/admin/users" className="font-semibold underline">Users</Link>.</p>
-          <p>Changing a manager does not change scores.</p>
-        </div>
-      </div>
+    <div className="stack">
+      <BannerActions>
+        <span className="row">
+          <button type="button" className="btn small" onClick={() => setCollapsed(new Set())}>Show everyone</button>
+          <button type="button" className="btn small" onClick={() => setCollapsed(new Set(people.filter((p) => children.get(p.id)?.length).map((p) => p.id)))}>Hide teams</button>
+          <button type="button" className="btn small" onClick={() => setPersonId('')}><Users className="i w-4 h-4" />Change reporting line</button>
+        </span>
+      </BannerActions>
 
       {isLoading ? (
         <ContentLoader />
       ) : people.length === 0 ? (
-        <div className="neu-card"><EmptyState icon={<UsersIcon className="h-8 w-8" />} title="No people yet" subtitle="Add people under Users first." /></div>
+        <Empty title="No people yet">Add people under Users first.</Empty>
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
-            <span>{people.length} people · {managers.length} manager{managers.length === 1 ? '' : 's'}</span>
-            <span className="flex gap-3">
-              <button type="button" className="font-semibold underline" onClick={() => setCollapsed(new Set())}>Show everyone</button>
-              <button type="button" className="font-semibold underline" onClick={() => setCollapsed(new Set(people.filter((p) => (children.get(p.id) ?? []).length > 0).map((p) => p.id)))}>Hide teams</button>
-            </span>
-          </div>
-          <ul className="space-y-3">
-            {roots.map((r) => <Node key={r.id} p={r} depth={0} trail={new Set()} />)}
-          </ul>
+          {leads.length > 0 && <section className="card"><header><h2 className="row">Reporting lines</h2></header><ul className="tree">{leads.map((u) => node(u, new Set()))}</ul></section>}
+          {alone.length > 0 && <section className="card"><header><h2 className="row">No reporting line set</h2></header><ul className="tree loose">{alone.map((u) => node(u, new Set()))}</ul></section>}
         </>
+      )}
+
+      {personId !== null && (
+        <Popup title="Change reporting line" onClose={() => setPersonId(null)}>
+          <label className="stack" style={{ gap: 6 }}><b className="small">Person</b>
+            <select className="field" value={personId} onChange={(e) => setPersonId(e.target.value)}>
+              <option value="">Choose a person…</option>
+              {[...people].sort((a, b) => a.full_name.localeCompare(b.full_name)).map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}
+            </select>
+          </label>
+          {person && (
+            <label className="stack" style={{ gap: 6 }}><b className="small">Reports to{person.manager_id && person.manager_is_auto ? ' (automatic)' : ''}</b>
+              <select className="field" value={person.manager_id ?? ''} disabled={update.isPending} onChange={(e) => update.mutate({ id: person.id, data: { manager_id: e.target.value || null } })}>
+                <option value="">Automatic (head of department)</option>
+                {/* a manager who no longer holds the role stays visible so the screen never lies */}
+                {manager && !options.some((o) => o.id === manager.id) && <option value={manager.id}>{manager.full_name} (no manager role)</option>}
+                {options.map((m) => <option key={m.id} value={m.id}>{m.full_name}</option>)}
+              </select>
+            </label>
+          )}
+          <p className="small muted">Only people with the Manager or Head role can be picked. To add someone to that list, give them the role in <Link to="/admin/users">Users</Link>. Changing a manager does not change scores.</p>
+        </Popup>
       )}
     </div>
   );

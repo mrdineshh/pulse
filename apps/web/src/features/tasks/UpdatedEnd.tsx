@@ -17,7 +17,7 @@ export function UpdatedEnd({ value, notes }: { value: string; notes: DateNote[] 
         <Info className="h-3 w-3" />
       </button>
       {open && (
-        <span className="absolute right-0 top-full z-50 mt-1.5 w-72 rounded-xl p-3 text-left text-[11px] font-medium leading-snug" style={{ background: 'var(--pop-bg)', border: '1px solid var(--line-strong)', boxShadow: 'var(--shadow-pop)', color: 'var(--ink-2)' }}>
+        <span className="absolute right-0 top-full z-50 mt-1.5 before:absolute before:inset-x-0 before:-top-2 before:h-2 before:content-[''] w-72 rounded-xl p-3 text-left text-[11px] font-medium leading-snug" style={{ background: 'var(--pop-bg)', border: '1px solid var(--line-strong)', boxShadow: 'var(--shadow-pop)', color: 'var(--ink-2)' }}>
           <strong className="mb-1 block text-xs" style={{ color: 'var(--ink)' }}>Why the end date moved</strong>
           {why.length === 0 ? (
             <span>Waiting time moved the end date.</span>

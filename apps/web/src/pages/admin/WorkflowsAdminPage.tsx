@@ -1,7 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { ContentLoader } from '../../components/ui/ContentLoader';
-import { SortTh, useTableSort, SortChips } from '../../components/SortableTable';
-import { AlertTriangle, X } from 'lucide-react';
+import { useTableSort } from '../../components/SortableTable';
+import { Check, Plus } from 'lucide-react';
+import { BannerActions, Empty, Tbl } from '../../components/ui/AdminKit';
+import { Popup } from '../../components/ui/Popup';
+import { appConfirm } from '../../components/ConfirmHost';
+import { toast } from '../../lib/toast/toast-store';
+import { apiClient } from '../../lib/api-client/client';
 import {
   useAddStatus,
   useAddTransition,
@@ -15,30 +21,44 @@ import {
   useWorkflowTransitionsAdmin,
   useWorkflowsAdmin,
 } from '../../features/admin/hooks';
-import { Badge } from '../../components/Badge';
-import { NeuSelect } from '../../components/NeuSelect';
-import { Portal } from '../../components/ui/Portal';
 
 const CATEGORIES = ['todo', 'in_progress', 'done', 'cancelled'] as const;
+const CATEGORY_NAME = { todo: 'To do', in_progress: 'In progress', done: 'Done', cancelled: 'Cancelled' } as const;
 
-/**
- * Workflow builder: statuses + transition matrix (docs/06-FRONTEND-WEB.md §6) — the most
- * complex admin screen, since it directly shapes what every department's Kanban/list looks like.
- */
+/** Workflow builder: each workflow's statuses and the moves allowed between them (docs/06-FRONTEND-WEB.md §6). */
 export function WorkflowsAdminPage() {
   const { data: workflows } = useWorkflowsAdmin();
-  const [workflowId, setWorkflowId] = useState<string>('');
   const createWorkflow = useCreateWorkflow();
+  const [name, setName] = useState('');
 
-  useEffect(() => {
-    if (!workflowId && workflows && workflows.length > 0) {
-      const def = workflows.find((w) => w.is_default) ?? workflows[0];
-      if (def) setWorkflowId(def.id);
-    }
-  }, [workflows, workflowId]);
+  async function create(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    await createWorkflow.mutateAsync({ name: name.trim() });
+    setName('');
+  }
 
-  const { data: statuses } = useWorkflowStatusesAdmin(workflowId || undefined);
-  const { data: transitions } = useWorkflowTransitionsAdmin(workflowId || undefined);
+  if (!workflows) return <ContentLoader />;
+
+  return (
+    <div className="stack">
+      <BannerActions>
+        <form className="row" onSubmit={create}>
+          <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="New workflow name" aria-label="New workflow name" />
+          <button type="submit" className="btn" disabled={!name.trim() || createWorkflow.isPending}><Plus className="i w-4 h-4" />Create workflow</button>
+        </form>
+      </BannerActions>
+      {workflows.length === 0 && <Empty title="No workflows yet">Create the first one above.</Empty>}
+      {[...workflows].sort((a, b) => Number(b.is_default) - Number(a.is_default)).map((w) => <Workflow key={w.id} workflow={w} />)}
+    </div>
+  );
+}
+
+function Workflow({ workflow }: { workflow: { id: string; name: string; is_default: boolean } }) {
+  const workflowId = workflow.id;
+  const qc = useQueryClient();
+  const { data: statuses } = useWorkflowStatusesAdmin(workflowId);
+  const { data: transitions } = useWorkflowTransitionsAdmin(workflowId);
   const addStatus = useAddStatus(workflowId);
   const updateStatus = useUpdateStatus(workflowId);
   const removeStatus = useRemoveStatus(workflowId);
@@ -46,8 +66,8 @@ export function WorkflowsAdminPage() {
   const removeTransition = useRemoveTransition(workflowId);
   const updateTransition = useUpdateTransition(workflowId);
   const updateWorkflow = useUpdateWorkflow();
-  const currentWorkflow = workflows?.find((w) => w.id === workflowId);
-  const { sorted: sortedStatuses, sort: statusSort } = useTableSort<any>(statuses, {
+  const ordered = useMemo(() => [...((statuses ?? []) as any[])].sort((a, b) => a.display_order - b.display_order), [statuses]);
+  const { sorted, sort } = useTableSort<any>(ordered, {
     label: (st) => st.label,
     category: (st) => st.category,
     hold: (st) => st.requires_hold_reason,
@@ -61,25 +81,13 @@ export function WorkflowsAdminPage() {
   const [fromStatus, setFromStatus] = useState('');
   const [toStatus, setToStatus] = useState('');
   const [requiredPermission, setRequiredPermission] = useState('');
-  const [editingStatusId, setEditingStatusId] = useState<string | undefined>(undefined);
-  const [editStatusLabel, setEditStatusLabel] = useState('');
+  const [renaming, setRenaming] = useState<{ id: string; label: string } | null>(null);
 
-  async function saveStatusLabel(id: string) {
-    if (!editStatusLabel.trim()) return;
-    await updateStatus.mutateAsync({ id, data: { label: editStatusLabel } });
-    setEditingStatusId(undefined);
-  }
-
-  const [newWorkflowModalOpen, setNewWorkflowModalOpen] = useState(false);
-  const [newWorkflowName, setNewWorkflowName] = useState('');
-
-  async function handleCreateWorkflowSubmit(e: React.FormEvent) {
+  async function rename(e: React.FormEvent) {
     e.preventDefault();
-    if (!newWorkflowName.trim()) return;
-    const wf = await createWorkflow.mutateAsync({ name: newWorkflowName.trim() });
-    setWorkflowId((wf as { id: string }).id);
-    setNewWorkflowName('');
-    setNewWorkflowModalOpen(false);
+    if (!renaming?.label.trim()) return;
+    await updateStatus.mutateAsync({ id: renaming.id, data: { label: renaming.label } });
+    setRenaming(null);
   }
 
   async function handleAddStatus(e: React.FormEvent) {
@@ -97,275 +105,111 @@ export function WorkflowsAdminPage() {
     setRequiredPermission('');
   }
 
-  const statusLabelOf = (id: string) => statuses?.find((s) => s.id === id)?.label ?? id;
+  async function saveOrder(ids: string[]) {
+    // one question for the whole move; the saves that follow count as answered
+    if (!(await appConfirm({ title: 'Change the workflow?', message: 'The new order of the stages is what everyone sees.', confirmLabel: 'Save the order' }))) return;
+    await Promise.all(ids.map((id, i) => apiClient.workflows.updateStatus(id, { display_order: i })));
+    await qc.invalidateQueries({ queryKey: ['workflows', workflowId, 'statuses'] });
+    toast.success('Order saved');
+  }
 
-  const orphanStatuses = statuses?.filter((s) => {
-    if (!statuses || statuses.length <= 1) return false;
-    const hasIncoming = transitions?.some((t) => t.to_status_id === s.id);
-    const hasOutgoing = transitions?.some((t) => t.from_status_id === s.id);
-    return !hasIncoming && !hasOutgoing;
-  }) ?? [];
-
-  if (!workflows) return <ContentLoader />;
+  const labelOf = (id: string) => ordered.find((s) => s.id === id)?.label ?? id;
+  const orphans = ordered.length > 1 && transitions ? ordered.filter((s) => !transitions.some((t) => t.to_status_id === s.id || t.from_status_id === s.id)) : [];
+  const flag = (st: any, key: 'requires_hold_reason' | 'requires_estimate_before_entry' | 'is_review_status', name: string) => (
+    <label className="check"><input type="checkbox" checked={Boolean(st[key])} onChange={(e) => updateStatus.mutate({ id: st.id, data: { [key]: e.target.checked } })} /><span className="sr">{st.label}: {name}</span></label>
+  );
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <NeuSelect
-          value={workflowId}
-          onChange={setWorkflowId}
-          options={(workflows ?? []).map((w) => ({ value: w.id, label: `${w.name}${w.is_default ? ' (default)' : ''}` }))}
-          placeholder="Select workflow…"
-          style={{ minWidth: '200px' }}
-        />
-        <button type="button" onClick={() => setNewWorkflowModalOpen(true)} className="m-extfab btn-neu">
-          + New workflow
-        </button>
-        {currentWorkflow && !currentWorkflow.is_default && (
-          <button
-            type="button"
-            onClick={() => updateWorkflow.mutate({ id: currentWorkflow.id, data: { is_default: true } })}
-            disabled={updateWorkflow.isPending}
-            className="btn-neu text-xs"
-            title="New tasks use the default workflow unless their department has its own"
-          >
-            Make default
-          </button>
-        )}
-      </div>
-
-      {workflowId && (
-        <>
-          {orphanStatuses.length > 0 && (
-            <div className="flex items-start gap-3 rounded-lg border-2 border-amber-500 bg-[var(--surface)]  p-4 text-sm text-[color:var(--ink)]">
-              <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold text-[color:var(--ink)]">Orphan Statuses Detected</p>
-                <p className="mt-0.5 text-xs text-[color:var(--ink-2)]">
-                  The following statuses have no incoming or outgoing transitions:{' '}
-                  <span className="font-semibold text-[color:var(--ink)]">{orphanStatuses.map((s) => s.label).join(', ')}</span>.
-                  Tasks will not be able to transition into or out of these statuses until transitions are configured.
-                </p>
-              </div>
-            </div>
+    <>
+      <section className="card">
+        <header>
+          <h2 className="row">{workflow.name}{workflow.is_default ? ' (default)' : ''}</h2>
+          {!workflow.is_default && (
+            <button type="button" className="btn small" disabled={updateWorkflow.isPending} title="New tasks use the default workflow unless their department has its own" onClick={() => updateWorkflow.mutate({ id: workflowId, data: { is_default: true } })}><Check className="i w-4 h-4" />Make default</button>
           )}
+        </header>
+        {orphans.length > 0 && <p className="small muted">No move leads into or out of {orphans.map((s) => s.label).join(', ')}. Add one under Allowed moves.</p>}
+        {!statuses ? <ContentLoader compact /> : (
+          <Tbl<any>
+            rows={sorted}
+            rowKey={(s) => s.id}
+            sort={sort}
+            onReorder={saveOrder}
+            none="No statuses yet."
+            cols={[
+              { label: 'Status', k: 'label', cell: (s) => <><span className="dot" style={{ background: s.color }} /> <b>{s.label}</b></> },
+              { label: 'Category', k: 'category', cell: (s) => (
+                <select className="field" aria-label={`${s.label}: category`} value={s.category} onChange={(e) => updateStatus.mutate({ id: s.id, data: { category: e.target.value } })}>
+                  {CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_NAME[c]}</option>)}
+                </select>
+              ) },
+              { label: 'Needs reason', k: 'hold', cell: (s) => flag(s, 'requires_hold_reason', 'needs a reason') },
+              { label: 'Starts work', k: 'start', cell: (s) => flag(s, 'requires_estimate_before_entry', 'starts work') },
+              { label: 'Review gate', k: 'review', cell: (s) => flag(s, 'is_review_status', 'review gate') },
+              { label: '', cell: (s) => (
+                <span className="row">
+                  <button type="button" className="btn small" onClick={() => setRenaming({ id: s.id, label: s.label })}>Rename</button>
+                  <button type="button" className="btn small danger" onClick={async () => { if (await appConfirm({ title: `Delete the status ${s.label}?`, message: 'A status that still holds tasks cannot be deleted.', confirmLabel: 'Delete', variant: 'danger' })) removeStatus.mutate(s.id); }}>Delete</button>
+                </span>
+              ) },
+            ]}
+          />
+        )}
+      </section>
 
-          <div className="neu-card !p-4">
-            <h2 className="mb-2 text-sm font-semibold text-[color:var(--ink-2)]">Statuses</h2>
-            <div className="mb-3 flex flex-wrap items-center gap-2 max-md:hidden">
-              {statuses?.map((s) => {
-                const isOrphan = orphanStatuses.some((o) => o.id === s.id);
-                return editingStatusId === s.id ? (
-                  <div key={s.id} className="flex items-center gap-1">
-                    <input
-                      value={editStatusLabel}
-                      onChange={(e) => setEditStatusLabel(e.target.value)}
-                      autoFocus
-                      className="w-28 rounded-xl border border-[color:var(--line)] px-2 py-0.5 text-xs"
-                    />
-                    <button onClick={() => saveStatusLabel(s.id)} className="text-xs text-brand-700 dark:text-brand-300 hover:underline">
-                      Save
-                    </button>
-                    <button onClick={() => setEditingStatusId(undefined)} className="text-xs text-[color:var(--ink-3)] hover:underline">
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <div key={s.id} className="flex items-center gap-1">
-                    <button
-                      onClick={() => {
-                        setEditingStatusId(s.id);
-                        setEditStatusLabel(s.label);
-                      }}
-                      title={isOrphan ? 'Orphan status — click to rename' : 'Click to rename'}
-                      className="inline-flex items-center gap-1"
-                    >
-                      <Badge label={s.label} color={s.color} />
-                      {isOrphan && (
-                        <span title="Orphan status (no transitions connected)">
-                          <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-                        </span>
-                      )}
-                    </button>
-                    <button onClick={() => removeStatus.mutate(s.id)} className="p-0.5 text-[color:var(--ink-3)] hover:text-red-600 dark:hover:text-red-400 rounded transition-colors" title="Delete status">
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="mb-4 overflow-x-auto">
-              <SortChips sort={statusSort} className="sticky left-0 px-4 py-2" />
-              <table className="m-fold neu-table">
-                <thead>
-                  <tr className="text-left text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-faint)' }}>
-                    <SortTh label="Status" sortKey="label" sort={statusSort} className="px-3" />
-                    <SortTh label="Category" sortKey="category" sort={statusSort} className="px-3" />
-                    <SortTh label="Needs reason" sortKey="hold" sort={statusSort} className="px-3" title="Moving a task here makes the person pick a reason (e.g. On Hold)" />
-                    <SortTh label="Starts work" sortKey="start" sort={statusSort} className="px-3" title="Start Date, Due Date and an effort estimate are required before entering this status" />
-                    <SortTh label="Review gate" sortKey="review" sort={statusSort} className="px-3" title="Entering this status stops the timer and asks the assigner or a manager to review" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {sortedStatuses.map((st) => (
-                    <tr key={st.id} className="border-t border-[color:var(--line)]">
-                      <td className="px-3 font-semibold">
-                        {st.label}
-                        {orphanStatuses.some((o) => o.id === st.id) && <AlertTriangle className="ml-1 inline w-3.5 h-3.5 text-amber-500" aria-label="No transitions" />}
-                        <span data-more className="mt-2 flex flex-wrap items-center gap-2 md:hidden">
-                          {editingStatusId === st.id ? (
-                            <>
-                              <input value={editStatusLabel} onChange={(e) => setEditStatusLabel(e.target.value)} className="neu-input flex-1" aria-label="Status name" />
-                              <button type="button" onClick={() => saveStatusLabel(st.id)} className="btn-neu">Save</button>
-                              <button type="button" onClick={() => setEditingStatusId(undefined)} className="btn-neu">Cancel</button>
-                            </>
-                          ) : (
-                            <>
-                              <button type="button" onClick={() => { setEditingStatusId(st.id); setEditStatusLabel(st.label); }} className="btn-neu">Rename</button>
-                              <button type="button" onClick={() => removeStatus.mutate(st.id)} className="btn-danger">Delete status</button>
-                            </>
-                          )}
-                        </span>
-                      </td>
-                      <td className="px-3">
-                        <NeuSelect
-                          value={st.category}
-                          onChange={(v) => updateStatus.mutate({ id: st.id, data: { category: v } })}
-                          options={CATEGORIES.map((c) => ({ value: c, label: c.replace('_', ' ') }))}
-                          compact
-                          style={{ minWidth: '110px' }}
-                        />
-                      </td>
-                      {(['requires_hold_reason', 'requires_estimate_before_entry', 'is_review_status'] as const).map((flag) => (
-                        <td key={flag} className="px-3">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(st[flag])}
-                            onChange={(e) => updateStatus.mutate({ id: st.id, data: { [flag]: e.target.checked } })}
-                            className="h-4 w-4 accent-brand-500 cursor-pointer"
-                            aria-label={`${st.label}: ${flag}`}
-                          />
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <form onSubmit={handleAddStatus} className="flex flex-wrap gap-2">
-              <input value={statusKey} onChange={(e) => setStatusKey(e.target.value)} placeholder="key" className="w-28 neu-input" />
-              <input value={statusLabel} onChange={(e) => setStatusLabel(e.target.value)} placeholder="Label" className="w-36 neu-input" />
-              <NeuSelect
-                value={statusCategory}
-                onChange={(v) => setStatusCategory(v as typeof statusCategory)}
-                options={CATEGORIES.map((c) => ({ value: c, label: c }))}
-                compact
-                style={{ minWidth: '130px' }}
-              />
-              <button type="submit" className="btn-primary !py-1">
-                Add status
-              </button>
-            </form>
+      <section className="card">
+        <header><h2 className="row">Add a status</h2><button type="submit" form={`status-${workflowId}`} className="btn small" disabled={!statusKey.trim() || !statusLabel.trim() || addStatus.isPending}><Plus className="i w-4 h-4" />Add status</button></header>
+        <form id={`status-${workflowId}`} onSubmit={handleAddStatus}>
+          <div className="formgrid">
+            <label className="stack" style={{ gap: 6 }}><b className="small">Key</b><input className="field" value={statusKey} onChange={(e) => setStatusKey(e.target.value)} placeholder="key" /></label>
+            <label className="stack" style={{ gap: 6 }}><b className="small">Label</b><input className="field" value={statusLabel} onChange={(e) => setStatusLabel(e.target.value)} placeholder="Label" /></label>
+            <label className="stack" style={{ gap: 6 }}><b className="small">Group</b>
+              <select className="field" value={statusCategory} onChange={(e) => setStatusCategory(e.target.value as typeof statusCategory)}>
+                {CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_NAME[c]}</option>)}
+              </select>
+            </label>
           </div>
+        </form>
+      </section>
 
-          <div className="neu-card !p-4">
-            <h2 className="mb-2 text-sm font-semibold text-[color:var(--ink-2)]">Transitions</h2>
-            <ul className="mb-3 space-y-1">
-              {transitions?.map((t) => (
-                <li key={t.id} className="flex items-center justify-between text-sm">
-                  <span>
-                    {statusLabelOf(t.from_status_id)} → {statusLabelOf(t.to_status_id)}
-                    {t.required_permission && <span className="ml-2 text-xs text-[color:var(--ink-3)]">requires {t.required_permission}</span>}
-                  </span>
-                  <span className="flex items-center gap-3">
-                    <label className="inline-flex items-center gap-1.5 text-xs text-[color:var(--ink-3)] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(t.requires_approval)}
-                        onChange={(e) => updateTransition.mutate({ id: t.id, data: { requires_approval: e.target.checked } })}
-                        className="h-3.5 w-3.5 accent-brand-500"
-                      />
-                      needs approval
-                    </label>
-                    <button onClick={() => removeTransition.mutate(t.id)} className="text-xs text-red-600 dark:text-red-400 hover:underline">
-                      Remove
-                    </button>
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <form onSubmit={handleAddTransition} className="flex flex-wrap gap-2">
-              <NeuSelect
-                value={fromStatus}
-                onChange={setFromStatus}
-                options={[{ value: '', label: 'From…' }, ...(statuses ?? []).map((s) => ({ value: s.id, label: s.label }))]}
-                compact
-                style={{ minWidth: '140px' }}
-              />
-              <NeuSelect
-                value={toStatus}
-                onChange={setToStatus}
-                options={[{ value: '', label: 'To…' }, ...(statuses ?? []).map((s) => ({ value: s.id, label: s.label }))]}
-                compact
-                style={{ minWidth: '140px' }}
-              />
-              <input
-                value={requiredPermission}
-                onChange={(e) => setRequiredPermission(e.target.value)}
-                placeholder="required permission (optional)"
-                className="w-56 neu-input"
-              />
-              <button type="submit" className="btn-primary !py-1">
-                Add transition
+      <section className="card">
+        <header><h2 className="row">Allowed moves</h2><button type="submit" form={`move-${workflowId}`} className="btn small" disabled={!fromStatus || !toStatus || addTransition.isPending}><Plus className="i w-4 h-4" />Add move</button></header>
+        <div className="row">
+          {(transitions ?? []).map((t) => (
+            <span key={t.id} data-note={t.id} className="row" style={{ flexWrap: 'nowrap' }}>
+              <button type="button" className="chip holds" title="Press and hold to remove this move" onClick={() => removeTransition.mutate(t.id)}>
+                {labelOf(t.from_status_id)} to {labelOf(t.to_status_id)}{t.required_permission ? ` · needs ${t.required_permission}` : ''} ×
               </button>
-            </form>
+              <label className="check" title="This move needs approval">
+                <input type="checkbox" checked={Boolean(t.requires_approval)} onChange={(e) => updateTransition.mutate({ id: t.id, data: { requires_approval: e.target.checked } })} />
+                <span className="small muted">approval</span>
+              </label>
+            </span>
+          ))}
+        </div>
+        <form id={`move-${workflowId}`} onSubmit={handleAddTransition}>
+          <div className="formgrid" style={{ marginTop: 12 }}>
+            {([['From', fromStatus, setFromStatus], ['To', toStatus, setToStatus]] as const).map(([name, value, set]) => (
+              <label key={name} className="stack" style={{ gap: 6 }}><b className="small">{name}</b>
+                <select className="field" value={value} onChange={(e) => set(e.target.value)}>
+                  <option value="">Choose…</option>
+                  {ordered.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                </select>
+              </label>
+            ))}
+            <label className="stack" style={{ gap: 6 }}><b className="small">Required permission (optional)</b><input className="field" value={requiredPermission} onChange={(e) => setRequiredPermission(e.target.value)} /></label>
           </div>
-        </>
+        </form>
+      </section>
+
+      {renaming && (
+        <Popup title="Rename status" onClose={() => setRenaming(null)}>
+          <form className="stack" onSubmit={rename}>
+            <label className="stack" style={{ gap: 6 }}><b className="small">Label</b><input autoFocus className="field" value={renaming.label} onChange={(e) => setRenaming({ ...renaming, label: e.target.value })} /></label>
+            <button type="submit" className="btn primary" disabled={!renaming.label.trim() || updateStatus.isPending}>Save</button>
+          </form>
+        </Popup>
       )}
-
-      {newWorkflowModalOpen && (
-        <Portal><div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-sm neu-card shadow-xl animate-fade-in">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-semibold text-[color:var(--ink)]">Create Workflow</h3>
-              <button
-                type="button"
-                onClick={() => setNewWorkflowModalOpen(false)}
-                className="rounded-xl p-1 text-[color:var(--ink-3)] hover:text-slate-600 dark:hover:text-slate-200"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateWorkflowSubmit} className="space-y-3">
-              <input
-                type="text"
-                autoFocus
-                value={newWorkflowName}
-                onChange={(e) => setNewWorkflowName(e.target.value)}
-                placeholder="Workflow name (e.g. Content Production)"
-                className="w-full rounded-xl border border-[color:var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[color:var(--ink)] focus:outline-none focus:ring-1 focus:ring-brand-500"
-                required
-              />
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setNewWorkflowModalOpen(false)}
-                  className="rounded-xl border border-[color:var(--line)] px-3 py-1.5 text-xs text-[color:var(--ink-2)] hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={createWorkflow.isPending || !newWorkflowName.trim()}
-                  className="btn-primary !text-xs"
-                >
-                  {createWorkflow.isPending ? 'Creating…' : 'Create'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div></Portal>
-      )}
-    </div>
+    </>
   );
 }

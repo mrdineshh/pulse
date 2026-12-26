@@ -1,3 +1,4 @@
+import { dayMonthYear } from '../../lib/locale';
 import { useState, type ReactNode } from 'react';
 import { Popup } from '../../components/ui/Popup';
 import { Trophy, ArrowRight, Clock, PhoneCall, ListChecks, Users, RotateCcw, Hourglass, Gauge, CheckCircle2, AlertTriangle } from 'lucide-react';
@@ -98,10 +99,10 @@ export function MarksSummary({ data }: { data: Scorecard }) {
   );
 }
 
-/** "01-11-2026 to 30-11-2026" (organisation time) for the period a scorecard covers. */
+/** "1 Nov 2026 to 30 Nov 2026" (organisation time) for the period a scorecard covers. */
 function periodText(startIso: string, endIso: string): string {
   const ymd = (iso: string) => new Date(Date.parse(iso) + 330 * 60_000).toISOString().slice(0, 10);
-  const f = (k: string) => `${k.slice(8, 10)}-${k.slice(5, 7)}-${k.slice(0, 4)}`;
+  const f = (k: string) => dayMonthYear(new Date(k), true);
   const a = ymd(startIso);
   const e = ymd(endIso);
   return a === e ? f(a) : `${f(a)} to ${f(e)}`;
@@ -244,7 +245,7 @@ function ExtrasAndDeductions({ items }: { items: ScorecardTaskItem[] }) {
         })}
       </div>
       {shown && (
-        <Popup wide title={`${shown.title} (${shown.total})`} subtitle={shown.hint} icon={shown.icon} onClose={() => setOpen(null)}>
+        <Popup title={`${shown.title} (${shown.total})`} subtitle={shown.hint} icon={shown.icon} onClose={() => setOpen(null)}>
           <ul className="m-0 list-none divide-y p-0" style={{ borderColor: 'var(--line)' }}>
             {shown.list.map((r, k) => (
               <li key={k} className="flex items-start gap-3 py-2.5 text-[13px]" style={{ borderColor: 'var(--line)' }}>
@@ -362,10 +363,10 @@ function FullScoreWhy({ m, taskPoints }: { m: NonNullable<Scorecard['marks']>; t
 }
 
 /** How this person's score is worked out, in plain steps, using their own numbers. */
-export function ScoreBreakdown({ data }: { data: Scorecard }) {
+export function ScoreBreakdown({ data, summary = true }: { data: Scorecard; /** false where the summary card is already on the page */ summary?: boolean }) {
   const currentUserId = useSessionStore((st) => st.currentUser?.id);
   const m = data.marks;
-  if (!m) return <MarksSummary data={data} />;
+  if (!m) return summary ? <MarksSummary data={data} /> : null;
   const r = m.rates;
   const s = m.stats;
   const qualityEffect = Math.round((m.tasks - m.tasks_before_quality) * 10) / 10;
@@ -384,17 +385,17 @@ export function ScoreBreakdown({ data }: { data: Scorecard }) {
 
   return (
     <div className="space-y-4">
-      <MarksSummary data={data} />
+      {summary && <MarksSummary data={data} />}
       <section className="neu-card space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h3 className="text-base font-extrabold" style={{ color: 'var(--ink)' }}>Where your marks came from</h3>
           <span className="text-xs font-semibold" style={{ color: 'var(--ink-3)' }}>{periodText(data.range_start, data.range_end)}{m.period?.provisional ? ' · still running' : ''}</span>
         </div>
-        <div className="grid gap-3 sm:grid-cols-3">
+        {summary && <div className="grid gap-3 sm:grid-cols-3">
           <Box icon={<PhoneCall className="h-4 w-4" />} tone="#0e48a5" label="Calls" value={`${fmt(m.calls)}`} sub={`${s.calls} call${s.calls === 1 ? '' : 's'}`} />
           <Box icon={<ListChecks className="h-4 w-4" />} tone="#10b981" label="Tasks" value={`${fmt(m.tasks)}`} sub={finishedText(s)} />
           <Box icon={<Trophy className="h-4 w-4" />} tone="#8b5cf6" label="Score" value={`${fmt(data.overall_score)} / 100`} sub={m.variable ? 'What 100 needs is noted above' : `Full score is ${fmt(denominator)} marks`} />
-        </div>
+        </div>}
         <ExtrasAndDeductions items={m.task_items ?? []} />
         {(m.task_items ?? []).length > 0 && <p className="m-0 text-xs" style={{ color: 'var(--ink-3)' }}>Hours are for this period only. A working day is 8 hours, shared between the tasks worked on that day, and today counts only the hours since 9:30. "In all" is the task's total so far.</p>}
         <TaskRows items={m.task_items ?? []} isOwner={!!currentUserId && currentUserId === data.user_id} />

@@ -4,7 +4,7 @@ import type { CurrentUser } from '@taskapp/shared-types';
 const ROLE_PRIORITY = ['Admin', 'Management', 'Viewer', 'Head', 'Manager', 'Employee'];
 
 /**
- * Client-side mirror of RbacService.resolveActiveRoleName (docs/10-OPEN-DECISIONS.md §G3/§K)
+ * Client-side mirror of RbacService.resolveActiveRoleName
  * — which role the UI should currently be framed around. Used to decide nav visibility; the
  * backend independently re-derives the same thing for scope decisions, so the two can never
  * drift into showing a nav item for a view the API would then refuse to serve.

@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
+import { WORKDAY_BLOCKS, WORKDAY_END_MINUTE, zonedInstant } from '@taskapp/shared-types';
 
 /** Falls back to India Standard Time when the org hasn't configured a timezone yet. */
 const DEFAULT_TIMEZONE = 'Asia/Kolkata';
@@ -100,3 +101,10 @@ export async function orgTodayUtcMidnight(prisma: Pick<PrismaClient, 'organizati
 
 /** The Sunday that closes the week of this day (both as UTC midnight): "this week" is Monday to Sunday, as on the Home calendar. */
 export const weekEndMs = (dayUtcMs: number) => dayUtcMs + ((7 - new Date(dayUtcMs).getUTCDay()) % 7) * 86_400_000;
+
+/** Is this working time (9:30 AM to 6:30 PM on a working day)? */
+export function isWorkingNow(at: Date, tz: string, holidays: ReadonlySet<string>): boolean {
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+  const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
+  return weekday !== 0 && weekday !== 6 && !holidays.has(day) && at >= zonedInstant(day, WORKDAY_BLOCKS[0][0], tz) && at < zonedInstant(day, WORKDAY_END_MINUTE, tz);
+}

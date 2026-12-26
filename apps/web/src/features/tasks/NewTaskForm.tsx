@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCreateTask, useDepartments, usePriorities, useUsers } from './hooks';
 import { ArrowRight, CalendarDays, Check, Clock, FileText, Plus, SunMedium, Timer, Users, X } from 'lucide-react';
-import { countPlannedDays, countWorkingDays, estimateTotalMinutes } from '@taskapp/shared-types';
+import { countPlannedDays, countWorkingDays, estimateTotalMinutes, plannedDayList } from '@taskapp/shared-types';
 import { RichTextEditor } from '../../components/RichTextEditor';
 import { todayLocalISO } from '../../lib/utils/dates';
 import { Spinner } from '../../components/Spinner';
@@ -90,6 +90,15 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
   const pastRunning = !!startDate && startDate < todayStr && !!dueDate && dueDate >= todayStr; // started in the past, still running: overdue if it runs past its end date
   // both dates over and the work done: the person can save it as Completed at once (not for one task per person)
   const [alreadyDone, setAlreadyDone] = useState(false);
+  // an hours-a-day task that starts on a past day: the hours worked on each past day must be typed now (today is clocked in and out)
+  const [pastHours, setPastHours] = useState<Record<string, string>>({});
+  const pastDays = useMemo(() => {
+    if (estimateUnit !== 'hours' || !startDate || startDate >= todayStr || isRelay || isGroup) return [];
+    const yesterday = new Date(`${todayStr}T00:00:00Z`);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const y = yesterday.toISOString().slice(0, 10);
+    return plannedDayList(startDate, dueDate && dueDate < y ? dueDate : y);
+  }, [estimateUnit, startDate, dueDate, todayStr, isRelay, isGroup]);
   // A task can start today or up to two days back. The picker does not offer earlier days (an admin can still pick any day).
   const backdateFloor = useMemo(() => earliestPastDate(), []);
   const durationDays = useMemo(() => {
@@ -134,6 +143,14 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
       }
     }
 
+    for (const day of pastDays) {
+      const h = parseFloat(pastHours[day] ?? '');
+      if (isNaN(h) || h < 0.25 || h > 8) {
+        setValidationError(`Enter the hours worked on ${day} (0.25 to 8): this task started on a past day.`);
+        return;
+      }
+    }
+
     // Hours/day is optional for managers (the assignee can scope it later); day-based estimates
     // are derived from the schedule.
     const finalEstVal = halfDay ? 0.5 : estimateUnit === 'hours'
@@ -157,6 +174,7 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
         estimate_unit: finalEstVal ? (halfDay ? 'days' : estimateUnit) : undefined,
         day_portion: halfDay ? 'half' : undefined,
         already_completed: pastRecorded && !isRelay && alreadyDone ? true : undefined,
+        past_hours: pastDays.length ? pastDays.map((date) => ({ date, hours: parseFloat(pastHours[date]) })) : undefined,
       });
       taskId = (task as any)?.id ?? '';
     } catch {
@@ -283,6 +301,20 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
           {estimateUnit === 'days' && !halfDay && startDate && dueDate && (
             <p className="mt-3 text-xs font-semibold" style={{ color: 'var(--ink-3)' }}>{workingDays} {startDate && dueDate && countWorkingDays(startDate, dueDate) === 0 ? 'weekend or holiday' : 'working'} day{workingDays === 1 ? '' : 's'} · {workingDays * 8} hours in all</p>
           )}
+          {pastDays.length > 0 && (
+            <div className="new-past mt-3">
+              <p><strong>Hours already worked:</strong> type the hours for each past day so those days count now. Today is clocked in and out as usual.</p>
+              <div className="mt-2 flex flex-wrap gap-3">
+                {pastDays.map((day) => (
+                  <label key={day} className="flex items-center gap-2 text-xs font-bold" style={{ color: 'var(--ink)' }}>
+                    {day.slice(8)}/{day.slice(5, 7)}
+                    <input type="number" step="any" min="0.25" max="8" required className="neu-input w-20" value={pastHours[day] ?? ''} onChange={(e) => setPastHours((h) => ({ ...h, [day]: e.target.value }))} aria-label={`Hours worked on ${day}`} />
+                    <span style={{ color: 'var(--ink-3)' }}>hours</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
           {(pastRecorded || pastRunning) && (
             <div className="new-past mt-3">
               {pastRecorded ? (
@@ -365,7 +397,8 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
             </div>
             <div>
               <label className="section-label">End {needsDates && star}</label>
-              <NeuDatePicker value={dueDate} min={startDate || (isAdminUser ? undefined : backdateFloor)} onChange={(v) => setDueDate(halfDay && startDate ? startDate : v)} placeholder="End date" compact style={{ width: '100%' }} />
+              <NeuDatePicker value={dueDate} min={startDate || (isAdminUser ? undefined : backdateFloor)} onChange={(v) => setDueDate(halfDay && startDate ? startDate : v)} placeholder="End date" compact disabled={halfDay} style={{ width: '100%' }} />
+              {halfDay && <p className="mt-1 text-[11px] text-muted">A half day lasts one day. For 4 hours a day over several days, choose Hours a day.</p>}
             </div>
             <div>
               <label className="section-label">Priority</label>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { holidayName } from '../lib/holidays/useOrgHolidays';
 import { createPortal } from 'react-dom';
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 
 export interface NeuDatePickerProps {
   value: string; // 'YYYY-MM-DD' or ''
@@ -13,6 +13,8 @@ export interface NeuDatePickerProps {
   compact?: boolean;
   className?: string;
   style?: React.CSSProperties;
+  /** false for a date that must always be set */
+  clearable?: boolean;
 }
 
 const MONTH_NAMES = [
@@ -50,6 +52,7 @@ export function NeuDatePicker({
   compact = false,
   className = '',
   style,
+  clearable = true,
 }: NeuDatePickerProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -80,9 +83,11 @@ export function NeuDatePicker({
     bottom?: number;
     left: number;
     openUpwards: boolean;
+    maxHeight: number;
   }>({
     left: 0,
     openUpwards: false,
+    maxHeight: 520,
   });
 
   const updatePosition = useCallback(() => {
@@ -107,6 +112,8 @@ export function NeuDatePicker({
       bottom: openUpwards ? Math.round(window.innerHeight - rect.top + 6) : undefined,
       left: Math.round(left),
       openUpwards,
+      // never taller than the room on the side it opens to; the calendar scrolls inside itself instead of running off the window
+      maxHeight: Math.max(220, Math.round((openUpwards ? spaceAbove : spaceBelow) - 14)),
     });
   }, []);
 
@@ -267,30 +274,22 @@ export function NeuDatePicker({
       className={`relative inline-flex flex-col ${className}`}
       style={style}
     >
-      {/* Trigger */}
+      {/* Trigger: the day, then the month */}
       <button
         type="button"
         disabled={disabled}
         onClick={toggleOpen}
         aria-expanded={open}
-        className={`pk-trigger ${compact ? 'compact' : ''}`}
+        aria-label={value ? formatDisplay(value) : placeholder}
+        className={`datepill ${value ? 'set' : ''}`}
       >
-        <span className={`min-w-0 break-words ${value ? '' : 'pk-ph'}`}>{value ? formatDisplay(value) : placeholder}</span>
-        <span className="flex items-center gap-1 shrink-0">
-          {value && !disabled && (
-            <span
-              role="button"
-              tabIndex={0}
-              onClick={clearDate}
-              onKeyDown={(e) => e.key === 'Enter' && clearDate()}
-              className="pk-x"
-              title="Clear date"
-            >
-              <X className="w-3 h-3" />
-            </span>
-          )}
-          <CalendarIcon className="pk-ico" />
-        </span>
+        <b>{value ? Number(value.slice(8, 10)) : '–'}</b>
+        <span className="flex-1 text-left">{value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : placeholder}</span>
+        {clearable && value && !disabled && (
+          <span role="button" tabIndex={0} onClick={clearDate} onKeyDown={(e) => e.key === 'Enter' && clearDate()} className="pk-x" title="Clear date">
+            <X className="w-3 h-3" />
+          </span>
+        )}
       </button>
 
       {/* Calendar */}
@@ -304,6 +303,8 @@ export function NeuDatePicker({
               left: `${coords.left}px`,
               top: coords.top !== undefined ? `${coords.top}px` : undefined,
               bottom: coords.bottom !== undefined ? `${coords.bottom}px` : undefined,
+              maxHeight: `${coords.maxHeight}px`,
+              overflowY: 'auto',
             }}
           >
             <div className="cal-head">

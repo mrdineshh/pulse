@@ -1,3 +1,4 @@
+import { effectiveDueDate, inTaskWindow } from '../common/business-days.util';
 import { WORKDAY_END_MINUTE, zonedInstant, WORK_DAY_MINUTES, estimateTotalMinutes } from '@taskapp/shared-types';
 import { plannedHourMinutes } from '../tasks/planned-hours';
 import { stayCovers, type Stay } from '../common/team.util';
@@ -42,6 +43,8 @@ export interface CreditTask {
   createdAt: Date;
   estimateValue: number | null;
   estimateUnit: string | null;
+  /** A half-day task: worth half a day, so it counts 4 hours a day at most. */
+  halfDay?: boolean;
   category: 'todo' | 'in_progress' | 'done' | 'cancelled';
   /** In an actively-worked status right now (in progress, not on hold or in review). */
   activeNow: boolean;
@@ -172,7 +175,7 @@ export interface CreditContext {
   halfMarks?: (dayKey: string) => [Date, Date];
   /**
    * The working minutes (9:30 AM to 6:30 PM without the lunch hour: 480 a day) of a calendar day that fall inside [from, to). When given, a day In Progress is credited
-   * by the hour: the hours worked that day divided by 8. The day a task is finished counts as a whole 8 hour day, less the hours it was On Hold or In Review that day.
+   * by the hour: the hours worked that day divided by 8. The day a task is finished counts only the hours worked that day (changed 2026-12-24).
    */
   workMinutesOn?: (dayKey: string, from: Date, to: Date) => number;
   /** While a subtask of a main task is worked, the main task still earns this percent of the day marks of those hours (a small share, on top of the 8 hour day). */
@@ -227,6 +230,8 @@ export interface TaskCredit {
    * Not limited by the task's budget (that only limits the marks): this is the one number every screen shows as the hours used.
    */
   worked: Map<string, Map<string, number>>;
+  /** Whole hours each day the task was In Progress, BEFORE the 8 hour day was shared between tasks (person, then day): what the daily marks pay. */
+  active: Map<string, Map<string, number>>;
   /** A task counted in hours per day: the minutes really on the clock, person by person and day by day (the clock is shown as it is, never rounded up per day). */
   logged: Map<string, Map<string, number>>;
   /** An hours-per-day task: the minutes counted by the plan without the clock (past days of a late entry, the finishing day): person, then day. */
@@ -387,6 +392,7 @@ export function computeCredits(tasks: CreditTask[], ctx: CreditContext): CreditR
       people: new Map(),
       subtaskShare: new Map(),
       worked: new Map(),
+      active: new Map(),
       logged: new Map(),
       auto: new Map(),
       overtime: new Map(),
@@ -437,6 +443,10 @@ export function computeCredits(tasks: CreditTask[], ctx: CreditContext): CreditR
       const own = t.turns?.find((x) => x.userId === person)?.unit;
       return own ?? (t.estimateUnit === 'hours' ? 'hours' : 'days');
     };
+
+    const finishKey = t.category === 'done' && t.completedAt ? ctx.dayKey(t.completedAt) : null;
+    const inWindow = (day: string, person: string): boolean =>
+      inTaskWindow(day, ctx.dayKey(t.startDate ?? t.createdAt), t.dueDate ? ctx.dayKey(effectiveDueDate(t.dueDate, t.heldDays ?? 0, ctx.holidaysOf(person))) : null, finishKey);
 
     // ---- on which days was it really being worked?
     if (t.estimateUnit === 'hours' || sharedUnits) {
@@ -493,7 +503,13 @@ export function computeCredits(tasks: CreditTask[], ctx: CreditContext): CreditR
       if (perDay.size > 0 || decision !== 'approved' || sharedUnits) {
         for (const [key, load] of perDay) {
           const [person, day] = key.split('|');
-          entries.push({ taskId: t.id, person, day, load });
+          if (inWindow(day, person)) entries.push({ taskId: t.id, person, day, load });
+          else {
+            // outside start to end: the hours are still shown as used, they just earn nothing
+            const used = credit.worked.get(person) ?? new Map<string, number>();
+            used.set(day, (used.get(day) ?? 0) + load * 8);
+            credit.worked.set(person, used);
+          }
         }
         // a shared task with some parts in days goes on to count those days below
         if (!sharedUnits) continue;
@@ -518,6 +534,10 @@ export function computeCredits(tasks: CreditTask[], ctx: CreditContext): CreditR
         }
       }
       if (from) spans.push([from, t.completedAt ?? (ctx.nowAt && ctx.dayKey(ctx.nowAt) === ctx.nowKey ? ctx.nowAt : new Date(`${ctx.nowKey}T12:00:00Z`))]);
+      // nothing after the real finish time counts, however late Completed was clicked (12:00 UTC is a claimed day, not a time)
+      if (finishKey && !t.completedAt!.toISOString().endsWith('T12:00:00.000Z')) {
+        for (const span of spans) if (span[1] > t.completedAt!) span[1] = span[0] > t.completedAt! ? span[0] : t.completedAt!;
+      }
       // started on the very day it was created (for that day or earlier): that whole day counts, from the start of the working day
       countCreationDayWhole(spans, t, ctx.dayKey);
       if (ctx.workMinutesOn) {
@@ -525,24 +545,6 @@ export function computeCredits(tasks: CreditTask[], ctx: CreditContext): CreditR
         const byHour = new Map<string, number>();
         for (const [x, y] of spans) {
           for (const k of eachKey(ctx.dayKey(x), ctx.dayKey(y))) byHour.set(k, Math.min(1, (byHour.get(k) ?? 0) + workMinutesOn(k, x, y) / WORK_DAY_MINUTES));
-        }
-        // the day it was finished counts as the whole 8 hour day, less the hours the task waited (On Hold or In Review) that day
-        if (t.completedAt) {
-          const fk = ctx.dayKey(t.completedAt);
-          const touched = spans.some(([x, y]) => ctx.dayKey(x) <= fk && ctx.dayKey(y) >= fk);
-          if (touched) {
-            const paused: [Date, Date][] = [];
-            let pf: Date | null = null;
-            for (const e of t.statusEvents) {
-              if (pf) { paused.push([pf, e.at]); pf = null; }
-              if (e.paused) pf = e.at;
-            }
-            if (pf) paused.push([pf, t.completedAt]);
-            const waited = paused.reduce((a, [x, y]) => a + workMinutesOn(fk, x, y), 0);
-            const active = byHour.get(fk) ?? 0;
-            // (finished in the evening, at night or on a weekend counts the same: the same day's marks, and no extra)
-            byHour.set(fk, Math.max(1 - Math.min(waited, WORK_DAY_MINUTES) / WORK_DAY_MINUTES, active));
-          }
         }
         const kept = new Map<string, number>();
         // a task counted in days earns whole hours: every started hour counts as a full hour (an eighth of a day)
@@ -623,6 +625,7 @@ export function computeCredits(tasks: CreditTask[], ctx: CreditContext): CreditR
       for (const person of ownersOn(day)) {
         if (!ctx.memberIds.has(person)) continue;
         if (sharedUnits && unitOf(person) === 'hours') continue;
+        if (!inWindow(day, person)) continue;
         // weekends and holidays are not working days, unless the whole piece of work was started and finished outside working time
         if (!ctx.isBusinessDay(new Date(`${day}T00:00:00Z`), ctx.holidaysOf(person)) && !t.offOnlyDays?.has(`${person}|${day}`)) continue;
         // (work added for past dates finished on its end date, whatever day it was typed in)
@@ -638,10 +641,13 @@ export function computeCredits(tasks: CreditTask[], ctx: CreditContext): CreditR
   // (never beyond its budget, and a collaborator's fair share of it)
   const DAY_HOURS = 8;
   const groups = new Map<string, { e: Entry; h: number }[]>();
+  const isHoursTask = (e: Entry) => credits.get(e.taskId)!.task.estimateUnit === 'hours';
   // share `cap` whole hours between the entries by what each asked for (largest remainder, so the shares add up to exactly `cap`)
   const shareHours = (items: { e: Entry; h: number }[], cap: number) => {
     const total = items.reduce((acc, x) => acc + x.h, 0);
     if (total <= cap) return;
+    // an hours task is the exact clock: share by proportion, no whole hours
+    if (items.some((x) => !Number.isInteger(x.h))) { for (const x of items) x.h = (x.h * cap) / total; return; }
     const shares = items.map((x) => (x.h * cap) / total);
     const floors = shares.map((v) => Math.floor(v));
     let left = cap - floors.reduce((acc, v) => acc + v, 0);
@@ -654,7 +660,9 @@ export function computeCredits(tasks: CreditTask[], ctx: CreditContext): CreditR
     items.forEach((x, i) => { x.h = floors[i]; });
   };
   for (const e of entries) {
-    const h = Math.min(DAY_HOURS, Math.max(1, Math.ceil(e.load * DAY_HOURS - 1e-9)));
+    // a task counted in hours uses exactly what was clocked; a task counted in days uses whole started hours
+    const most = credits.get(e.taskId)!.task.halfDay ? DAY_HOURS / 2 : DAY_HOURS;
+    const h = isHoursTask(e) ? Math.min(most, Math.max(0, e.load * DAY_HOURS)) : Math.min(most, Math.max(1, Math.ceil(e.load * DAY_HOURS - 1e-9)));
     const key = `${e.person}|${e.day}`;
     const list = groups.get(key);
     if (list) list.push({ e, h });
@@ -666,7 +674,7 @@ export function computeCredits(tasks: CreditTask[], ctx: CreditContext): CreditR
     for (const x of list) {
       const c = credits.get(x.e.taskId)!;
       if (!c.hasSubtasks || c.evidence === 'hours') continue;
-      const taken = list.filter((y) => credits.get(y.e.taskId)!.task.parent?.id === c.task.id).reduce((acc, y) => acc + y.h, 0);
+      const taken = list.filter((y) => !y.e.off && credits.get(y.e.taskId)!.task.parent?.id === c.task.id).reduce((acc, y) => acc + y.h, 0);
       const give = Math.min(x.h, taken);
       if (give > 0) {
         x.h -= give;
@@ -679,6 +687,15 @@ export function computeCredits(tasks: CreditTask[], ctx: CreditContext): CreditR
           if (!c.people.has(x.e.person)) c.people.set(x.e.person, { days: new Map<string, number>(), total: 0 });
         }
       }
+    }
+  }
+  // what each task asked for before the day was shared (the daily marks pay every running task its own day)
+  for (const list of groups.values()) {
+    for (const x of list) {
+      const c = credits.get(x.e.taskId)!;
+      const byDay = c.active.get(x.e.person) ?? new Map<string, number>();
+      byDay.set(x.e.day, (byDay.get(x.e.day) ?? 0) + x.h);
+      c.active.set(x.e.person, byDay);
     }
   }
   /** Marks one day of one task for one person: never beyond the task's planned days or the person's fair share of them. */
@@ -697,7 +714,7 @@ export function computeCredits(tasks: CreditTask[], ctx: CreditContext): CreditR
     const n = t.collaboratorIds.length >= 2 ? Math.max(1, workingCollaborators(t).length) : 1;
     // the hours used: what was worked that day (whole hours), whatever the budget lets the marks pay
     const usedByDay = credit.worked.get(e.person) ?? new Map<string, number>();
-    usedByDay.set(e.day, (usedByDay.get(e.day) ?? 0) + Math.round(e.load * DAY_HOURS));
+    usedByDay.set(e.day, (usedByDay.get(e.day) ?? 0) + (isHoursTask(e) ? e.load * DAY_HOURS : Math.round(e.load * DAY_HOURS)));
     credit.worked.set(e.person, usedByDay);
     const person = credit.people.get(e.person) ?? { days: new Map<string, number>(), total: 0 };
     // a shared task is taken from one pool of days in the order they were worked: the first person keeps every day they worked, and what
@@ -714,7 +731,9 @@ export function computeCredits(tasks: CreditTask[], ctx: CreditContext): CreditR
   const dayOrder = [...groups.keys()].sort((a, b) => (a.split('|')[1] < b.split('|')[1] ? -1 : a.split('|')[1] > b.split('|')[1] ? 1 : 0));
   for (const key of dayOrder) {
     const list = groups.get(key)!;
-    const live = list.filter((x) => x.h > 0);
+    // (a piece done outside working time is not part of the 8 hour day: it keeps its own hours and takes none from the day's other work)
+    for (const x of list) if (x.e.off && x.h > 0) pay({ ...x.e, load: x.h / DAY_HOURS });
+    const live = list.filter((x) => x.h > 0 && !x.e.off);
     // Who comes first when a day is more than 8 hours: the hours really on the clock; then the work finished that day (it keeps its whole
     // day); then the rest. Hours a task can no longer be paid for (its planned days are used up) only take what is left over.
     const real = (x: (typeof live)[number]) => {
@@ -722,8 +741,9 @@ export function computeCredits(tasks: CreditTask[], ctx: CreditContext): CreditR
       return Math.max(0, (credit.logged.get(x.e.person)?.get(x.e.day) ?? 0) - (credit.auto.get(x.e.person)?.get(x.e.day) ?? 0));
     };
     const wants = live.map((x) => {
-      const payable = Math.min(x.h, Math.max(0, Math.ceil(roomFor(x.e) * DAY_HOURS - 1e-9)));
-      const clocked = Math.min(payable, Math.ceil(real(x) / 60 - 1e-9));
+      const exact = isHoursTask(x.e);
+      const payable = Math.min(x.h, Math.max(0, exact ? roomFor(x.e) * DAY_HOURS : Math.ceil(roomFor(x.e) * DAY_HOURS - 1e-9)));
+      const clocked = Math.min(payable, exact ? real(x) / 60 : Math.ceil(real(x) / 60 - 1e-9));
       return { x, clocked, rest: payable - clocked, spare: x.h - payable, got: 0 };
     });
     let left = DAY_HOURS;
@@ -733,7 +753,7 @@ export function computeCredits(tasks: CreditTask[], ctx: CreditContext): CreditR
     const passed = day === ctx.nowKey && ctx.nowAt && ctx.workMinutesOn && ctx.isBusinessDay(new Date(`${day}T00:00:00Z`), ctx.holidaysOf(who))
       ? Math.min(DAY_HOURS, Math.ceil(ctx.workMinutesOn(day, zonedInstant(day, 0), ctx.nowAt) / 60 - 1e-9))
       : null;
-    const kept = (w: (typeof wants)[number]) => !!w.x.e.finish || (passed !== null && !!w.x.e.off);
+    const kept = (w: (typeof wants)[number]) => !!w.x.e.finish;
     const hand = (items: { w: (typeof wants)[number]; h: number }[]) => {
       const asked = items.filter((i) => i.h > 0).map((i) => ({ e: i.w.x.e, h: i.h, w: i.w }));
       shareHours(asked, left);

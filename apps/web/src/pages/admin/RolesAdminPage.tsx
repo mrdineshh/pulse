@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react';
 import { ContentLoader } from '../../components/ui/ContentLoader';
 import { PERMISSION_GROUPS, PERMISSION_INFO, roleLabel } from '@taskapp/shared-types';
-import { Users, UserPlus, X, Search } from 'lucide-react';
-import { NeuSelect } from '../../components/NeuSelect';
+import { Check, Pencil, Plus, Users, UserPlus, X } from 'lucide-react';
+import { BannerActions, Empty, FilterBox, Find } from '../../components/ui/AdminKit';
+import { useFlow } from '../../components/ui/useFlow';
+import { Avatar } from '../../components/ui/Avatar';
+import { Popup } from '../../components/ui/Popup';
+import { appConfirm } from '../../components/ConfirmHost';
 import {
   useAssignRole,
   useCreateRole,
@@ -14,6 +18,8 @@ import {
   useUpdateRole,
   useUsersAdmin,
 } from '../../features/admin/hooks';
+
+const SYSTEM_ROLES = ['Admin', 'Management', 'Viewer', 'Head', 'Manager', 'Employee'];
 
 /**
  * Role editor: name, scope, assigned users, and a permission matrix grouped by resource
@@ -76,6 +82,7 @@ export function RolesAdminPage() {
   ]
     .map((g) => ({ ...g, rows: g.keys.map(infoOf).filter((r) => { const q = permSearch.trim().toLowerCase(); return !q || r.label.toLowerCase().includes(q) || r.description.toLowerCase().includes(q) || r.key.includes(q); }) }))
     .filter((g) => g.rows.length > 0);
+  const flow = useFlow(groups, 6, `${selected?.id}|${permSearch}`);
   function setGroup(keys: string[], on: boolean) {
     setCheckedPermissions((prev) => {
       const next = new Set(prev);
@@ -102,6 +109,8 @@ export function RolesAdminPage() {
   }
 
   const [newRoleName, setNewRoleName] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [people, setPeople] = useState(false);
   async function handleCreate() {
     const roleName = (newRoleName ?? '').trim();
     if (!roleName) return;
@@ -122,223 +131,117 @@ export function RolesAdminPage() {
     setDeptToAssignId('');
   }
 
+  const locked = selected ? selected.name === 'Admin' || selected.name === 'Viewer' : true;
+  const system = selected ? SYSTEM_ROLES.includes(selected.name) : true;
+  const shownKeys = groups.flatMap((g) => g.rows.map((r) => r.key));
+  const holders = [...new Map(assignedUsers.map((a) => [a.user.id, a.user])).values()];
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <NeuSelect className="w-full md:hidden" value={selected?.id ?? ''} onChange={setSelectedId} placeholder="Choose a role" options={(roles ?? []).map((r) => ({ value: r.id, label: roleLabel(r.name) }))} />
-        {!roles && <ContentLoader compact />}
-        <div className="max-md:hidden"><div className="pill-tabs" role="group" aria-label="Roles">
-          {roles?.map((r) => {
-            const count = (users as any[])?.filter((u) =>
-              u.roles?.some((ur: any) => ur.id === r.id || ur.name === r.name)
-            ).length ?? 0;
-            return (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => setSelectedId(r.id)}
-                aria-pressed={selected?.id === r.id}
-                title={r.is_system_role ? 'System role' : undefined}
-                className={`pill !py-1.5 !px-3.5 gap-1.5 ${selected?.id === r.id ? 'active' : ''}`}
-              >
-                {roleLabel(r.name)} <span className="text-[11px] opacity-75">{count}</span>
-              </button>
-            );
-          })}
-        </div></div>
-        <button onClick={() => setNewRoleName('')} className="m-extfab btn-primary md:ml-auto">
-          + New Role
-        </button>
+    <div className="stack">
+      <BannerActions>
+        <button type="button" className="btn" onClick={() => setNewRoleName('')}><Plus className="i w-4 h-4" />Add role</button>
+      </BannerActions>
+      {!roles && <ContentLoader compact />}
+      <div className="seg" role="group" aria-label="Roles">
+        {roles?.map((r) => (
+          <button key={r.id} type="button" onClick={() => setSelectedId(r.id)} aria-pressed={selected?.id === r.id} title={r.is_system_role ? 'System role' : undefined}>
+            {roleLabel(r.name)}<small>{r.permission_keys.length}</small>
+          </button>
+        ))}
       </div>
-      {newRoleName !== null && (
-        <div className="neu-card !p-3 flex flex-wrap items-end gap-2">
-          <div className="flex-1 min-w-[14rem]">
-            <label className="section-label" htmlFor="new-role-name">Name of the new role</label>
-            <input id="new-role-name" autoFocus className="neu-input w-full" value={newRoleName} onChange={(e) => setNewRoleName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void handleCreate(); if (e.key === 'Escape') setNewRoleName(null); }} placeholder="e.g. Team lead" />
-          </div>
-          <button type="button" className="btn-primary" disabled={!newRoleName.trim() || createRole.isPending} onClick={() => void handleCreate()}>Create</button>
-          <button type="button" className="btn-neu" onClick={() => setNewRoleName(null)}>Cancel</button>
-        </div>
+
+      {selected && (
+        <>
+          <FilterBox>
+            <Find value={permSearch} onChange={setPermSearch} placeholder="Find a permission" />
+            {!locked && <button type="button" className="btn small" onClick={() => setGroup(shownKeys, true)}><Check className="i w-4 h-4" />All</button>}
+            {!locked && <button type="button" className="btn small" onClick={() => setGroup(shownKeys, false)}><X className="i w-4 h-4" />None</button>}
+            {!system && (
+              <button type="button" className="btn small danger" onClick={async () => { if (await appConfirm({ title: `Delete the ${selected.name} role?`, message: 'The people who hold it lose what it allowed.', confirmLabel: 'Delete', variant: 'danger' })) { deleteRole.mutate(selected.id); setSelectedId(null); } }}><X className="i w-4 h-4" />Delete role</button>
+            )}
+            <button type="button" className="btn small" onClick={() => setPeople(true)}><Users className="i w-4 h-4" />{selected.name === 'Employee' ? 'Who has this role' : 'Give this role to someone'}</button>
+            <button type="button" className="btn small" onClick={() => setEditing(true)}><Pencil className="i w-4 h-4" />Name and scope</button>
+            <button type="button" className="btn small primary" onClick={handleSave} disabled={updateRole.isPending}><Check className="i w-4 h-4" />{updateRole.isPending ? 'Saving…' : 'Save changes'}</button>
+          </FilterBox>
+
+          <section className="card">
+            <header>
+              <h2 className="row">What this role may do</h2>
+              <span className="row">
+                <span className="fan">{holders.slice(0, 4).map((u: any) => <Avatar key={u.id} name={u.full_name} size={26} />)}</span>
+                <span className="chip">{checkedPermissions.size} allowed</span>
+              </span>
+            </header>
+            {groups.length === 0 && <Empty title="No permission matches">Try another word.</Empty>}
+            <div ref={flow.box}>
+            {flow.shown.map((g) => (
+              <div key={g.key} className="permrow" title={g.hint}>
+                <div><b>{g.label}</b><span className="small muted">{g.rows.filter((r) => checkedPermissions.has(r.key)).length} of {g.rows.length}</span></div>
+                <div className="perms">
+                  {g.rows.map((r) => (
+                    <label key={r.key} className="check">
+                      <input type="checkbox" checked={checkedPermissions.has(r.key)} onChange={() => togglePermission(r.key)} disabled={locked} />
+                      <span><b>{r.label}</b><span className="small muted">{r.description}</span></span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))}
+            </div>
+            {flow.bar}
+          </section>
+        </>
       )}
 
-      {selected ? (
-        <div className="space-y-5 neu-card">
-          <div className="flex flex-wrap gap-3">
-            <div className="flex-1 min-w-[200px]">
-              <label className="block text-xs font-medium text-[color:var(--ink-3)] mb-1">Role Name</label>
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                disabled={(['Admin', 'Management', 'Viewer', 'Head', 'Manager', 'Employee'] as string[]).includes(selected.name)}
-                title={(['Admin', 'Management', 'Viewer', 'Head', 'Manager', 'Employee'] as string[]).includes(selected.name) ? 'System roles cannot be renamed' : undefined}
-                className="w-full rounded-xl border border-[color:var(--line)] bg-[var(--surface)] px-3 py-1.5 text-sm disabled:opacity-60"
-              />
-            </div>
-            <div className="w-56">
-              <label className="block text-xs font-medium text-[color:var(--ink-3)] mb-1">Scope</label>
-              <NeuSelect
-                value={departmentId}
-                onChange={setDepartmentId}
-                options={[
-                  { value: '', label: 'Org-wide' },
-                  ...(departments ?? []).map((d) => ({ value: d.id, label: d.name })),
-                ]}
-                placeholder="Org-wide"
-                style={{ width: '100%' }}
-              />
-            </div>
-          </div>
+      {newRoleName !== null && (
+        <Popup title="Add role" onClose={() => setNewRoleName(null)}>
+          <form className="stack" onSubmit={(e) => { e.preventDefault(); void handleCreate(); }}>
+            <label className="stack" style={{ gap: 6 }}><b className="small">Name of the new role</b><input autoFocus className="field" value={newRoleName} onChange={(e) => setNewRoleName(e.target.value)} placeholder="e.g. Team lead" /></label>
+            <button type="submit" className="btn primary" disabled={!newRoleName.trim() || createRole.isPending}>Add role</button>
+          </form>
+        </Popup>
+      )}
 
-          {/* Assigned Team Members */}
-          <div className="m-plainbox rounded-xl border border-[color:var(--line)] bg-[var(--surface-2)] p-4 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-brand-600 dark:text-brand-400" />
-                <h3 className="text-xs font-semibold uppercase text-[color:var(--ink-2)]">
-                  Assigned Team Members ({assignedUsers.length})
-                </h3>
-              </div>
+      {editing && selected && (
+        <Popup title={`${roleLabel(selected.name)}: name and scope`} onClose={() => setEditing(false)}>
+          <label className="stack" style={{ gap: 6 }}><b className="small">Role name</b><input className="field" value={name} onChange={(e) => setName(e.target.value)} disabled={system} title={system ? 'System roles cannot be renamed' : undefined} /></label>
+          <label className="stack" style={{ gap: 6 }}><b className="small">Scope</b>
+            <select className="field" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
+              <option value="">Org-wide</option>
+              {(departments ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </label>
+          <button type="button" className="btn primary" disabled={updateRole.isPending} onClick={async () => { await handleSave(); setEditing(false); }}>Save changes</button>
+        </Popup>
+      )}
 
+      {people && selected && (
+        <Popup title={`Who has ${roleLabel(selected.name)} (${assignedUsers.length})`} onClose={() => setPeople(false)}>
+          {assignedUsers.length === 0 && <p className="small muted">Nobody holds this role.</p>}
+          {assignedUsers.map(({ user: u, departmentId }) => (
+            <div key={`${u.id}-${departmentId ?? 'org'}`} className="row between logrow">
+              <span className="row" style={{ flexWrap: 'nowrap' }}><Avatar name={u.full_name} size={26} /><span>{u.full_name}{departmentId && <span className="small muted"> · {deptLabel(departmentId)}</span>}</span></span>
               {selected.name !== 'Employee' && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <NeuSelect
-                    value={userToAssignId}
-                    onChange={setUserToAssignId}
-                    options={assignableUsers.map((u) => ({ value: u.id, label: `${u.full_name} (${u.email})` }))}
-                    placeholder={`Choose a person…`}
-                    compact
-                    style={{ minWidth: '200px' }}
-                  />
-                  {!isOrgRole && (
-                    <NeuSelect
-                      value={deptToAssignId}
-                      onChange={setDeptToAssignId}
-                      options={[{ value: '', label: "Their primary department" }, ...(departments ?? []).filter((d) => d.is_active !== false).map((d) => ({ value: d.id, label: d.name }))]}
-                      compact
-                      style={{ minWidth: '170px' }}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleAssignUser}
-                    disabled={!userToAssignId || assignRole.isPending}
-                    className="btn-neu !min-h-[2rem] !text-xs gap-1 disabled:opacity-50"
-                  >
-                    <UserPlus className="w-3 h-3" />
-                    Assign
-                  </button>
-                </div>
+                <button type="button" className="btn small danger" disabled={removeRole.isPending} title={`Remove ${selected.name} from ${u.full_name}`} onClick={async () => { if (await appConfirm({ title: `Remove this role from ${u.full_name}?`, message: `They lose what ${roleLabel(selected.name)} allowed.`, confirmLabel: 'Remove', variant: 'danger' })) removeRole.mutate({ userId: u.id, roleId: selected.id, departmentId }); }}>Remove</button>
               )}
             </div>
-
-            {assignedUsers.length === 0 ? (
-              <p className="text-xs text-[color:var(--ink-3)] italic py-1">
-                No users currently hold the {selected.name} role.
-              </p>
-            ) : (
-              <div className="m-members flex flex-wrap gap-2 pt-1">
-                {assignedUsers.map(({ user: u, departmentId }) => (
-                  <span
-                    key={`${u.id}-${departmentId ?? 'org'}`}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--surface)] border border-[color:var(--line)] px-3 py-1 text-xs text-[color:var(--ink)] shadow-sm"
-                  >
-                    <span className="font-medium">{u.full_name}</span>
-                    {departmentId && <span className="text-[11px] text-[color:var(--ink-3)]">({deptLabel(departmentId)})</span>}
-                    {selected.name !== 'Employee' && (
-                      <button
-                        type="button"
-                        onClick={() => removeRole.mutate({ userId: u.id, roleId: selected.id, departmentId })}
-                        disabled={removeRole.isPending}
-                        className="text-[color:var(--ink-3)] hover:text-red-600 dark:hover:text-red-400 ml-0.5"
-                        title={`Remove ${selected.name} from ${u.full_name}${departmentId ? ` in ${deptLabel(departmentId)}` : ''}`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Permissions */}
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <h3 className="section-label">What this role may do</h3>
-                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{checkedPermissions.size} of {allKeys.length} permissions given.</p>
-              </div>
-              <div className="filter-search" style={{ maxWidth: '16rem' }}>
-                <Search aria-hidden="true" />
-                <input type="text" value={permSearch} onChange={(e) => setPermSearch(e.target.value)} placeholder="Find a permission…" aria-label="Find a permission" />
-              </div>
+          ))}
+          {selected.name !== 'Employee' && (
+            <div className="stack">
+              <select className="field" aria-label="Person" value={userToAssignId} onChange={(e) => setUserToAssignId(e.target.value)}>
+                <option value="">Choose a person…</option>
+                {assignableUsers.map((u) => <option key={u.id} value={u.id}>{u.full_name} ({u.email})</option>)}
+              </select>
+              {!isOrgRole && (
+                <select className="field" aria-label="Department" value={deptToAssignId} onChange={(e) => setDeptToAssignId(e.target.value)}>
+                  <option value="">Their primary department</option>
+                  {(departments ?? []).filter((d) => d.is_active !== false).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </select>
+              )}
+              <button type="button" className="btn primary" onClick={handleAssignUser} disabled={!userToAssignId || assignRole.isPending}><UserPlus className="i w-4 h-4" />Give role</button>
             </div>
-            {groups.length === 0 && <p className="text-sm" style={{ color: 'var(--text-muted)' }}>No permission matches that search.</p>}
-            <div className="gap-3 md:columns-2 2xl:columns-3">
-              {groups.map((g) => {
-                const locked = selected.name === 'Admin' || selected.name === 'Viewer';
-                const on = g.rows.filter((r) => checkedPermissions.has(r.key)).length;
-                return (
-                  <div key={g.key} className="m-plainbox mb-3 break-inside-avoid rounded-2xl p-4" style={{ background: 'var(--neu-card)' }}>
-                    <div className="mb-2 flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>{g.label} <span className="text-xs font-semibold" style={{ color: 'var(--text-faint)' }}>{on}/{g.rows.length}</span></p>
-                        <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{g.hint}</p>
-                      </div>
-                      {!locked && (
-                        <div className="flex shrink-0 gap-1">
-                          <button type="button" className="btn-ghost !py-0.5 !px-2 text-[11px] font-bold" onClick={() => setGroup(g.rows.map((r) => r.key), true)}>All</button>
-                          <button type="button" className="btn-ghost !py-0.5 !px-2 text-[11px] font-bold" onClick={() => setGroup(g.rows.map((r) => r.key), false)}>None</button>
-                        </div>
-                      )}
-                    </div>
-                    <ul className="space-y-1">
-                      {g.rows.map((r) => {
-                        const checked = checkedPermissions.has(r.key);
-                        return (
-                          <li key={r.key}>
-                            <label className={`flex items-start gap-2.5 rounded-xl px-2 py-1.5 ${locked ? 'cursor-not-allowed opacity-90' : 'cursor-pointer hover:bg-black/5 dark:hover:bg-white/5'}`}>
-                              <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={checked} onChange={() => togglePermission(r.key)} disabled={locked} />
-                              <span className="min-w-0">
-                                <span className="block text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{r.label}</span>
-                                {r.description && <span className="block text-xs" style={{ color: 'var(--text-muted)' }}>{r.description}</span>}
-                              </span>
-                            </label>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 border-t border-[color:var(--line)] bg-[var(--surface)] py-3 md:sticky md:-bottom-6 md:z-10">
-            <button
-              onClick={handleSave}
-              disabled={updateRole.isPending}
-              className="btn-primary"
-            >
-              {updateRole.isPending ? 'Saving…' : 'Save changes'}
-            </button>
-            {!(['Admin', 'Management', 'Viewer', 'Head', 'Manager', 'Employee'] as string[]).includes(selected.name) && (
-              <button
-                onClick={() => {
-                  deleteRole.mutate(selected.id);
-                  setSelectedId(null);
-                }}
-                className="text-sm text-red-600 dark:text-red-400 hover:underline"
-              >
-                Delete role
-              </button>
-            )}
-          </div>
-        </div>
-      ) : (
-        <div className="rounded-lg border border-dashed border-[color:var(--line)] p-8 text-center text-sm text-[color:var(--ink-3)]">
-          Select a role above to edit permissions and view assigned team members.
-        </div>
+          )}
+        </Popup>
       )}
     </div>
   );

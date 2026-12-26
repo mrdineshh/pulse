@@ -11,3 +11,9 @@ scorecard-*.csv
 .git
 # the phone app project is built on a developer computer, never in the cloud build
 mobile
+
+# reference UIs (the old UI and the mock-up), not part of any build; the live UI is apps/web
+/design/
+
+# build cache
+.turbo/

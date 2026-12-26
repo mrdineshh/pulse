@@ -19,7 +19,6 @@ export class AccessService {
 
   // ── suspension ───────────────────────────────────────────────────────────
   private suspended = { ids: new Set<string>(), at: 0 };
-  private revoked = { after: new Map<string, number>(), at: 0 };
 
   static isSuspended(u: { accessSuspendedAt: Date | null; accessSuspendedUntil: Date | null }, now = new Date()): boolean {
     return !!u.accessSuspendedAt && (!u.accessSuspendedUntil || u.accessSuspendedUntil > now);
@@ -29,29 +28,14 @@ export class AccessService {
   async isSuspendedNow(userId: string): Promise<boolean> {
     const now = Date.now();
     if (now - this.suspended.at > 10_000) {
+      // a deactivated person is locked out the same way: their 30-minute sign-in token must not keep working
       const rows = await this.prisma.user.findMany({
-        where: { accessSuspendedAt: { not: null } },
-        select: { id: true, accessSuspendedAt: true, accessSuspendedUntil: true },
+        where: { OR: [{ accessSuspendedAt: { not: null } }, { isActive: false }] },
+        select: { id: true, isActive: true, accessSuspendedAt: true, accessSuspendedUntil: true },
       });
-      this.suspended = { ids: new Set(rows.filter((r) => AccessService.isSuspended(r)).map((r) => r.id)), at: now };
+      this.suspended = { ids: new Set(rows.filter((r) => !r.isActive || AccessService.isSuspended(r)).map((r) => r.id)), at: now };
     }
     return this.suspended.ids.has(userId);
-  }
-
-  /** True when this token was issued before the person was signed out everywhere. */
-  async isSessionRevoked(userId: string, issuedAtSeconds: number | undefined): Promise<boolean> {
-    const now = Date.now();
-    if (now - this.revoked.at > 10_000) {
-      const rows = await this.prisma.user.findMany({ where: { sessionsValidAfter: { not: null } }, select: { id: true, sessionsValidAfter: true } });
-      this.revoked = { after: new Map(rows.map((r) => [r.id, r.sessionsValidAfter!.getTime()])), at: now };
-    }
-    const stored = this.revoked.after.get(userId);
-    if (stored === undefined) return false;
-    // A sign-out time in the future (a clock or time-zone slip when it was written) must never lock people out for
-    // hours: it can only mean "signed out up to now".
-    const after = Math.min(stored, now);
-    // A token without an issue time cannot be proven newer, so it is refused too.
-    return issuedAtSeconds === undefined || issuedAtSeconds * 1000 < after;
   }
 
   invalidateSuspensionCache() {

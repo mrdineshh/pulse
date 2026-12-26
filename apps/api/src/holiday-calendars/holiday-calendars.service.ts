@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { setOrgHolidays } from '@taskapp/shared-types';
 import { PrismaService } from '../prisma/prisma.service';
 
-/** Shared lookup for business-day calculations (docs/10-OPEN-DECISIONS.md §I1). Also keeps the
+/** Shared lookup for business-day calculations. Also keeps the
  * process-wide organisation holiday set (used by effort budgets and progress math) current. */
 @Injectable()
 export class HolidayCalendarsService {

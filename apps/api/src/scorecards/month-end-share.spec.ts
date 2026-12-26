@@ -60,25 +60,25 @@ describe('a task that runs from one month into the next', () => {
     expect(await marks(moved, 'Oct')).toBe(50);
   });
 
-  it('keeps the closed month unchanged when the task is finished late, and takes 5% in the month it ran late', async () => {
+  it('keeps the closed month unchanged when the task is finished late (no late marks)', async () => {
     const late = task({ due: '2026-11-13', days: 20, doneOn: '2026-11-20' });
     expect(await marks(late, 'Oct')).toBe(50);
-    // November: 10 days of 5 marks, minus 5% of 100, plus 1 for finishing it
-    expect(await marks(late, 'Nov')).toBe(46);
+    // November: only the days up to the end date (the 2nd to the 13th) earn marks
+    expect(await marks(late, 'Nov')).toBe(50);
   });
 
-  it('gives each month its own part when finished on time (and 1 mark for finishing in the last month)', async () => {
+  it('gives each month its own part when finished on time (5 a day, nothing extra for finishing)', async () => {
     const onTime = task({ due: '2026-11-13', days: 20, doneOn: '2026-11-13' });
     expect(await marks(onTime, 'Oct')).toBe(50);
-    expect(await marks(onTime, 'Nov')).toBe(51);
+    expect(await marks(onTime, 'Nov')).toBe(49.4); // the finishing day (5:30 PM) counts its 7 worked hours, not a whole day
   });
 
-  it('pays nothing extra to a month that closed while the task was still due inside it: that share goes with the completion', async () => {
+  it('pays a month only the days worked in it, whatever the end date was then', async () => {
     // due 30 October; on 3 November the end date is moved to 13 November
     const notes = [{ kind: 'edited', fromDate: D('2026-10-30'), toDate: D('2026-11-13'), days: 0, createdAt: at('2026-11-03') }];
-    expect(await marks(task({ due: '2026-11-13', days: 20, notes }), 'Oct')).toBe(42.5);
+    expect(await marks(task({ due: '2026-11-13', days: 20, notes }), 'Oct')).toBe(50);
     const done = task({ due: '2026-11-13', days: 20, doneOn: '2026-11-13', notes });
-    expect(await marks(done, 'Oct')).toBe(42.5);
-    expect(await marks(done, 'Nov')).toBe(58.5); // its own 50, October's 7.5 and 1 for finishing
+    expect(await marks(done, 'Oct')).toBe(50);
+    expect(await marks(done, 'Nov')).toBe(49.4); // each month pays only the days worked in it
   });
 });

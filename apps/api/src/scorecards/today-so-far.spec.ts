@@ -57,13 +57,13 @@ describe('today counts only as far as it has gone', () => {
     at('19:00');
     expect((await today('2026-10-05', '2026-11-02', [], [{ id: 'n' }, { id: 'o' }])).all).toBe(8);
   });
-  it('still gives a task finished today its whole day, and the open ones only what is left of the time passed', async () => {
+  it('gives a task finished today only the hours it worked, and the open ones only what is left of the time passed', async () => {
     at('11:20');
     const history = [{ taskId: 'f', action: 'status_changed', createdAt: new Date('2026-12-01T04:00:00Z'), metadata: { from: 'todo', to: 'prog' } }, { taskId: 'f', action: 'status_changed', createdAt: new Date('2026-12-01T05:00:00Z'), metadata: { from: 'prog', to: 'done' } }];
     const done = { id: 'f', completedAt: new Date('2026-12-01T05:00:00Z'), status: { id: 'done', category: 'done', requiresHoldReason: false, isReviewStatus: false }, startDate: D('2026-12-01'), createdAt: new Date('2026-12-01T04:00:00Z'), dueDate: D('2026-12-01'), estimateValue: 1 };
     const got = await today('2026-10-05', '2026-11-02', history, [done]);
-    expect(got.of('f')).toBe(8);
-    expect(got.hours).toBe(0);
+    expect(got.of('f')).toBe(1);
+    expect(got.hours).toBe(1);
   });
   it('matches a task that has its stage history', async () => {
     at('11:20');

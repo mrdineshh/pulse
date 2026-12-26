@@ -37,11 +37,11 @@ const STATIC_LABELS: Record<string, string> = {
   // Admin sections
   admin: 'Admin',
   departments: 'Departments',
-  roles: 'Roles & Permissions',
+  roles: 'Roles and Permissions',
   users: 'Users',
   'custom-fields': 'Custom Fields',
   workflows: 'Workflows',
-  priorities: 'Priorities & Fields',
+  priorities: 'Priorities and Fields',
   sla: 'SLA Policies',
   organization: 'Organisation Settings',
   'access-log': 'Access History',

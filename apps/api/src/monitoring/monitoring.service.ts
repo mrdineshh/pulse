@@ -1,3 +1,4 @@
+import { indianDate } from '../notifications/messages';
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { getOrgHolidays } from '@taskapp/shared-types';
 import type { Prisma } from '@prisma/client';
@@ -130,7 +131,7 @@ export class MonitoringService {
       take: 400,
     });
     const late = openTasks.filter((t) => isOverdueOnBusinessDay(effectiveDueDate(t.dueDate!, t.heldDays, holidays), now, holidays, t.graceDays));
-    add('overdue', scope.kind === 'self' ? 'Past their end date' : 'Late work', 'red', scope.kind === 'self' ? 'Ask for new dates if you need more time: nothing is taken off while a request waits for an answer.' : 'Work past the end date it is judged against.', late.map((t) => ({ label: t.title, detail: `${t.assignee?.fullName ?? 'Someone'} · end date ${t.dueDate!.toISOString().slice(0, 10).split('-').reverse().join('-')}`, link: link(t.id) })), late.length);
+    add('overdue', scope.kind === 'self' ? 'Past their end date' : 'Late work', 'red', scope.kind === 'self' ? 'Ask for new dates if you need more time: nothing is taken off while a request waits for an answer.' : 'Work past the end date it is judged against.', late.map((t) => ({ label: t.title, detail: `${t.assignee?.fullName ?? 'Someone'} · end date ${indianDate(t.dueDate!.toISOString())}`, link: link(t.id) })), late.length);
 
     // too many things In Progress at once
     const working = await this.prisma.task.groupBy({ by: ['assigneeId'], where: { ...taskScope, parentTaskId: null, status: { category: 'in_progress', requiresHoldReason: false, isReviewStatus: false } }, _count: { _all: true } });
@@ -225,7 +226,7 @@ export class MonitoringService {
       if (!done && t.dueDate && !t.overdueWaived && !t.onHoldSince && !t.status.isReviewStatus && t.subtaskChangeRequests.length === 0) {
         const eff = effectiveDueDate(t.dueDate, t.heldDays, holidays);
         if (isOverdueOnBusinessDay(eff, new Date(now.getTime() - 5 * DAY), holidays, t.graceDays)) {
-          push({ kind: 'stale_overdue', severity: 'warn', person, task, detail: `Open and more than a week past its end date (${eff.toISOString().slice(0, 10).split('-').reverse().join('-')})`, fix: 'Finish it, or ask for new dates: a request for more time stops the late marks while it waits.', fixed_by: 'owner' });
+          push({ kind: 'stale_overdue', severity: 'warn', person, task, detail: `Open and more than a week past its end date (${indianDate(eff.toISOString())})`, fix: 'Finish it, or ask for new dates: a request for more time stops the late marks while it waits.', fixed_by: 'owner' });
         }
       }
       // on hold for a long time

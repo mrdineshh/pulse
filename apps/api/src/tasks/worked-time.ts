@@ -1,5 +1,5 @@
 import { WORKDAY_END_MINUTE, WORKDAY_MINUTES, workMinutesOnDay, zonedInstant } from '@taskapp/shared-types';
-import { isBusinessDay } from '../common/business-days.util';
+import { effectiveDueDate, inTaskWindow, isBusinessDay } from '../common/business-days.util';
 
 /**
  * The hours a task has really used, day by day, for tasks counted in days (they have no clock). One rule for the task page, the Timeline
@@ -10,13 +10,15 @@ import { isBusinessDay } from '../common/business-days.util';
  *  - a task entered with a start date earlier than the day it was entered (created yesterday's start and started today) counts every working day
  *    from its start date up to the day before it was entered as a full 8 hours, then its real In Progress hours from the day it was entered;
  *  - work entered after its own end date counts its planned working days in full;
- *  - the day a task is finished counts as a whole 8 hours, less the hours it waited that day;
+ *  - the day a task is finished counts only the hours it was really worked that day (rounded up to a whole hour), not a whole day;
  *  - every started hour counts as a whole hour (5.1 hours is 6), a day never more than 8.
  */
 export interface WorkedTask {
   createdAt: Date;
   startDate: Date | null;
   dueDate: Date | null;
+  /** Working days the end date moved because the task waited. */
+  heldDays?: number | null;
   completedAt: Date | null;
   category: string;
   requiresHoldReason?: boolean | null;
@@ -62,7 +64,9 @@ export function workedMinutesByDay(t: WorkedTask, events: WorkedEvent[], ctx: Wo
   const finish = (): Map<string, number> => {
     const cap = t.halfDay ? WORKDAY_MINUTES / 2 : WORKDAY_MINUTES;
     const out = new Map<string, number>();
+    const endDate = t.dueDate ? ymdUtc(effectiveDueDate(t.dueDate, t.heldDays ?? 0, ctx.holidays)) : null;
     for (const [k, m] of perDay) {
+      if (!inTaskWindow(k, startKey, endDate, done ? endKey : null)) continue;
       const rounded = opts.roundUp ? Math.ceil(m / 60) * 60 : m;
       const v = Math.min(cap, rounded);
       if (v > 0) out.set(k, v);
@@ -100,7 +104,11 @@ export function workedMinutesByDay(t: WorkedTask, events: WorkedEvent[], ctx: Wo
     spans[0] = [zonedInstant(createdKey, 0, ctx.tz), spans[0][1]];
   }
 
-  for (const [a, b] of spans) {
+  // nothing after the finish counts, however late Completed was clicked (a finish day claimed afterwards is stored as 12:00 UTC: the whole day)
+  const limit = done && t.completedAt!.toISOString().endsWith('T12:00:00.000Z') ? zonedInstant(endKey, WORKDAY_END_MINUTE, ctx.tz) : now;
+  for (const [a, until] of spans) {
+    const b = done && until > limit ? limit : until;
+    if (b <= a) continue;
     for (const k of eachKey(key(a), key(b))) if (isBiz(k)) add(k, Math.min(WORKDAY_MINUTES, (perDay.get(k) ?? 0) + workMinutesOnDay(k, a, b, ctx.tz)));
   }
 
@@ -110,21 +118,6 @@ export function workedMinutesByDay(t: WorkedTask, events: WorkedEvent[], ctx: Wo
     for (const k of eachKey(startKey, lastPast)) if (isBiz(k)) add(k, WORKDAY_MINUTES);
   }
 
-  // the day it was finished is a whole day, less the hours it waited that day
-  if (done) {
-    const fk = key(t.completedAt!);
-    if (isBiz(fk) && (perDay.has(fk) || spans.some(([a, b]) => key(a) <= fk && key(b) >= fk))) {
-      const waits: [Date, Date][] = [];
-      let waitFrom: Date | null = null;
-      for (const e of events) {
-        if (waitFrom) { waits.push([waitFrom, e.at]); waitFrom = null; }
-        if (e.paused) waitFrom = e.at;
-      }
-      if (waitFrom) waits.push([waitFrom, t.completedAt!]);
-      const waited = waits.reduce((sum, [a, b]) => sum + workMinutesOnDay(fk, a, b, ctx.tz), 0);
-      perDay.set(fk, Math.max(perDay.get(fk) ?? 0, WORKDAY_MINUTES - Math.min(waited, WORKDAY_MINUTES)));
-    }
-  }
   return finish();
 }
 
@@ -136,5 +129,7 @@ function addDays(k: string, n: number): string {
 
 export function workedMinutes(t: WorkedTask, events: WorkedEvent[], ctx: WorkedContext, opts: { roundUp?: boolean } = {}): number | null {
   const total = [...workedMinutesByDay(t, events, ctx, opts).values()].reduce((a, b) => a + b, 0);
-  return total > 0 ? total : null;
+  if (total > 0) return total;
+  // worked, but all of it outside start to end: 0 hours, not "unknown" (which pages would replace with the planned days)
+  return t.dueDate && workedMinutesByDay({ ...t, dueDate: null, startDate: null }, events, ctx, opts).size > 0 ? 0 : null;
 }

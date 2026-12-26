@@ -27,7 +27,7 @@ export function MultiSelect({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [coords, setCoords] = useState<{ top: number; left: number; width: number }>({ top: 0, left: 0, width: 240 });
+  const [coords, setCoords] = useState<{ top?: number; bottom?: number; left: number; width: number; maxHeight: number }>({ top: 0, left: 0, width: 240, maxHeight: 360 });
   const box = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const chosen = useMemo(() => new Set(value.split(',').filter(Boolean)), [value]);
@@ -36,7 +36,18 @@ export function MultiSelect({
     if (!open) return;
     const place = () => {
       const r = box.current?.getBoundingClientRect();
-      if (r) setCoords({ top: r.bottom + 6, left: r.left, width: Math.max(r.width, 240) });
+      if (!r) return;
+      const width = Math.max(r.width, 240);
+      const below = window.innerHeight - r.bottom - 14;
+      const above = r.top - 14;
+      const up = below < 260 && above > below; // flip above the button when there is more room there
+      setCoords({
+        top: up ? undefined : r.bottom + 6,
+        bottom: up ? window.innerHeight - r.top + 6 : undefined,
+        left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
+        width,
+        maxHeight: Math.min(420, Math.max(160, up ? above : below)),
+      });
     };
     place();
     const close = (e: MouseEvent) => {
@@ -91,7 +102,7 @@ export function MultiSelect({
           role="listbox"
           aria-multiselectable="true"
           className="pk-pop animate-pop-in"
-          style={{ top: coords.top, left: coords.left, width: coords.width }}
+          style={{ top: coords.top, bottom: coords.bottom, left: coords.left, width: coords.width, maxHeight: coords.maxHeight }}
         >
           {options.length > 6 && (
             <div className="dd-search mb-1">
@@ -99,7 +110,7 @@ export function MultiSelect({
               <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search…" className="nsel-search w-full" />
             </div>
           )}
-          <div className="pk-list" style={{ maxHeight: '16rem' }}>
+          <div className="pk-list" style={{ minHeight: 0 }}>
             <button type="button" onClick={() => onChange('')} className={`pk-opt ${chosen.size === 0 ? 'on' : ''}`}>
               <span className="min-w-0 break-words">{allLabel}</span>
               {chosen.size === 0 && <Check className="pk-tick" />}

@@ -10,7 +10,7 @@ import { grantCoversPerson } from '../common/access-grants.util';
 import { scorecardRangeQuerySchema, updateScorecardConfigSchema } from '@taskapp/shared-types';
 
 /**
- * Employee scorecard + department leaderboard (docs/10-OPEN-DECISIONS.md §J). Viewing is
+ * Employee scorecard + department leaderboard. Viewing is
  * intentionally NOT department-scope-restricted like most resources — the user was explicit
  * that scorecards are visible to everyone ("the idea is to motivate everyone and create a
  * healthy competition... a transparent system"), gated only by `task.view` (every real role

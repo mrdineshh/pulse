@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { CreateOnHoldReasonDto, UpdateOnHoldReasonDto } from './dto/on-hold-reason.dto';
 
-/** Admin-configurable On-Hold reasons (docs/10-OPEN-DECISIONS.md §H1) — org-wide, not
+/** Admin-configurable On-Hold reasons — org-wide, not
  * department-scoped. Picked by the assignee when moving a task into a status flagged
  * WorkflowStatus.requiresHoldReason (see tasks.service.ts's transition()). */
 @ApiTags('on-hold-reasons')

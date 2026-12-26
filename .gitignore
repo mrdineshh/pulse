@@ -18,9 +18,6 @@ apps/api/prisma/dev.db
 # Mock Cloud Storage (local dev stand-in — see apps/api/src/storage/mock-storage.service.ts)
 apps/api/.mock-storage/
 
-# Expo / React Native
-apps/mobile/.expo/
-apps/mobile/.expo-shared/
 
 # Terraform
 infra/**/.terraform/
@@ -32,3 +29,9 @@ infra/**/*.tfvars
 infra/**/*key.json
 infra/**/*-key.json
 infra/**/service-account*.json
+
+# reference UIs (the old UI and the mock-up), kept on this computer only; the live UI is apps/web
+/design/
+
+# security audit of the live app; this repository is public
+/docs/AUDIT-2026-12.md

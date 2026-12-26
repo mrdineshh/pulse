@@ -21,6 +21,7 @@ import {
   SubmitEstimateDto,
   TaskListQueryDto,
   TransitionTaskDto,
+  FinishPartDto,
   UpdateTaskDto,
   UpdateTimeLogDto,
   CreateTaskActionRequestDto,
@@ -68,8 +69,9 @@ export class TasksController {
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('user_id') userId?: string,
+    @Query('team') team?: string,
   ) {
-    return this.tasks.listAllTimeLogs(user, { department_id: departmentId, from, to, user_id: userId });
+    return this.tasks.listAllTimeLogs(user, { department_id: departmentId, from, to, user_id: userId, team: team === '1' });
   }
 
   /**
@@ -138,7 +140,7 @@ export class TasksController {
 
   @Post(':id/collaborators/finish-part')
   @RequirePermission('task.view')
-  finishPart(@CurrentUser() user: AccessTokenPayload, @Param('id') id: string, @Body() body?: { part_description?: string }) {
+  finishPart(@CurrentUser() user: AccessTokenPayload, @Param('id') id: string, @Body() body?: FinishPartDto) {
     return this.collaborators.finishPart(user, id, body ?? {});
   }
 
@@ -178,6 +180,9 @@ export class TasksController {
     return this.tasks.bulkAction(user, dto.ids, dto.action, {
       assignee_id: dto.assignee_id,
       status_id: dto.status_id,
+      finished_on: dto.finished_on,
+      finished_time: dto.finished_time,
+      finished_now: dto.finished_now,
     });
   }
 
@@ -349,10 +354,10 @@ export class TasksController {
   transition(@CurrentUser() user: AccessTokenPayload, @Param('id') id: string, @Body() dto: TransitionTaskDto) {
     // Permission is per-transition (WorkflowTransition.required_permission), checked in the service —
     // no single @RequirePermission fits here, per 03-RBAC-AUTH.md §2.3.
-    return this.tasks.transition(user, id, dto.to_status_id, dto.on_hold_reason_id, dto.on_hold_note, { finishedOn: dto.finished_on, finishNote: dto.finish_note }, { new_due_date: dto.new_due_date, date_reason: dto.date_reason, is_rework: dto.is_rework });
+    return this.tasks.transition(user, id, dto.to_status_id, dto.on_hold_reason_id, dto.on_hold_note, { finishedOn: dto.finished_on, finishedTime: dto.finished_time, finishedNow: dto.finished_now, finishNote: dto.finish_note, ask: true }, { new_due_date: dto.new_due_date, date_reason: dto.date_reason, is_rework: dto.is_rework });
   }
 
-  /** Effort estimation (docs/10-OPEN-DECISIONS.md §H2) — self-service by the assignee, own
+  /** Effort estimation — self-service by the assignee, own
    * permission gate lives inside the service (assignee-only, or task.override_locked_edits). */
   @Post(':id/estimate')
   @RequirePermission('task.edit')
@@ -457,7 +462,7 @@ export class TasksController {
     return this.tasks.requestTimeLog(user, id, dto.minutes, dto.note, dto.logged_at);
   }
 
-  /** 30-minute self-edit window + Admin override (docs/10-OPEN-DECISIONS.md §H3) — enforced in the service. */
+  /** 30-minute self-edit window + Admin override — enforced in the service. */
   @Patch(':id/time-logs/:logId')
   @RequirePermission('task.edit')
   updateTimeLog(

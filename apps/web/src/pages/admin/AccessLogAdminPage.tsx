@@ -1,12 +1,10 @@
-import { NeuDateTimePicker } from '../../components/NeuDatePicker';
+import { NeuDatePicker } from '../../components/NeuDatePicker';
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Download, MousePointerClick, ShieldCheck } from 'lucide-react';
+import { Download } from 'lucide-react';
+import { BannerActions, FilterBox, Find, Pager, Pick, Tbl } from '../../components/ui/AdminKit';
 import type { ActivityItem } from '@taskapp/api-client';
 import { apiClient } from '../../lib/api-client/client';
-import { NeuSelect } from '../../components/NeuSelect';
-import { FilterBar, QuickChips, SearchBox } from '../../components/ui/FilterBar';
-import { FilterField, FilterMenu } from '../../components/ui/FilterMenu';
 import { usePersistedState } from '../../lib/utils/usePersisted';
 import { ContentLoader } from '../../components/ui/ContentLoader';
 import { pageName, resultText, signInHow, whatHappened } from './accessLogText';
@@ -42,13 +40,7 @@ const KINDS: { key: Kind; label: string }[] = [
   { key: 'auth', label: 'Sign-ins' },
   { key: 'history', label: 'Work records' },
 ];
-const KIND_STYLE: Record<Kind, { label: string; color: string }> = {
-  click: { label: 'Click', color: 'var(--t-blue)' },
-  page: { label: 'Page opened', color: 'var(--t-violet)' },
-  api: { label: 'Change saved', color: 'var(--t-amber)' },
-  auth: { label: 'Sign-in', color: 'var(--t-green)' },
-  history: { label: 'Work record', color: 'var(--t-coral)' },
-};
+const KIND_NAME: Record<Kind, string> = { click: 'Click', page: 'Page opened', api: 'Change saved', auth: 'Sign-in', history: 'Work record' };
 const ALL_KINDS: Kind[] = ['click', 'page', 'api', 'auth', 'history'];
 
 /** What a recorded event of the work itself means, in plain words (task events, requests, decisions, calls ...). */
@@ -80,7 +72,7 @@ const PRESETS: { key: Preset; label: string }[] = [
   { key: '30d', label: '30 days' },
   { key: 'all', label: 'All time' },
 ];
-const PAGE_SIZE = 100;
+const PAGE_SIZE = 10;
 
 function rangeOf(preset: Preset, from: string, to: string): { from?: string; to?: string } {
   const now = Date.now();
@@ -92,7 +84,8 @@ function rangeOf(preset: Preset, from: string, to: string): { from?: string; to?
   }
   if (preset === '7d') return { from: new Date(now - 7 * 86_400_000).toISOString() };
   if (preset === '30d') return { from: new Date(now - 30 * 86_400_000).toISOString() };
-  if (preset === 'custom') return { from: from ? new Date(from).toISOString() : undefined, to: to ? new Date(to).toISOString() : undefined };
+  // whole days on the organisation's clock; an earlier saved value may still carry a time
+  if (preset === 'custom') return { from: from ? new Date(`${from.slice(0, 10)}T00:00:00+05:30`).toISOString() : undefined, to: to ? new Date(`${to.slice(0, 10)}T23:59:59.999+05:30`).toISOString() : undefined };
   return {};
 }
 
@@ -105,12 +98,10 @@ function csvCell(v: unknown) {
 export function AccessLogAdminPage() {
   const [tab, setTab] = useState<'activity' | 'access'>('activity');
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-end gap-3">
-        <div className="pill-tabs">
-          <button type="button" className={`pill ${tab === 'activity' ? 'active' : ''}`} onClick={() => setTab('activity')}><MousePointerClick className="mr-1 inline h-3.5 w-3.5" /> Activity</button>
-          <button type="button" className={`pill ${tab === 'access' ? 'active' : ''}`} onClick={() => setTab('access')}><ShieldCheck className="mr-1 inline h-3.5 w-3.5" /> Roles and access</button>
-        </div>
+    <div className="stack">
+      <div className="seg" role="group" aria-label="View">
+        <button type="button" aria-pressed={tab === 'activity'} onClick={() => setTab('activity')}>Activity</button>
+        <button type="button" aria-pressed={tab === 'access'} onClick={() => setTab('access')}>Roles and access</button>
       </div>
       {tab === 'activity' ? <ActivityLog /> : <AccessChanges />}
     </div>
@@ -137,7 +128,6 @@ function ActivityLog() {
   const reset = () => { setUser(''); setKinds(ALL_KINDS); setPreset('7d'); setFrom(''); setTo(''); setQ(''); setPath(''); setErrorsOnly(false); setPage(1); };
   const change = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPage(1); };
   const toggleKind = (k: Kind) => { setKinds(kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k]); setPage(1); };
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
   async function exportCsv() {
     const rows: ActivityItem[] = [];
@@ -156,102 +146,54 @@ function ActivityLog() {
     URL.revokeObjectURL(url);
   }
 
+  const what = (r: ActivityItem) => (r.kind === 'history' ? historyText(r.action, r.detail) : whatHappened(r));
+
   return (
-    <div className="space-y-3">
-      <FilterBar>
-        <SearchBox value={q} onChange={change(setQ)} placeholder="Search the history…" />
-        <QuickChips label="Period" allowOff={false} options={PRESETS} value={preset === 'custom' ? '' : preset} onChange={(k) => { if (k) { setPreset(k as Preset); setPage(1); } }} />
-        <span className="flex-1" />
-        <span className="phone-hide text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>{isFetching ? 'Updating…' : `${(data?.total ?? 0).toLocaleString('en-IN')} events`}</span>
-        <button type="button" className="phone-hide btn-neu !py-2 !px-3 gap-1.5 text-xs font-bold" onClick={exportCsv}><Download className="h-3.5 w-3.5" /> Export</button>
-        <FilterMenu activeCount={activeCount} onReset={reset} align="right">
-          <button type="button" className="btn-neu gap-1.5 text-xs font-bold md:hidden" onClick={exportCsv}><Download className="h-3.5 w-3.5" /> Export these events</button>
-          <FilterField label="Person">
-            <NeuSelect value={user} onChange={change(setUser)} options={[{ value: '', label: 'Everyone' }, ...(people ?? []).map((p) => ({ value: p.user_id, label: `${p.name} (${p.events})` }))]} style={{ width: '100%' }} />
-          </FilterField>
-          <FilterField label="What">
-            <div className="flex flex-wrap gap-1.5">
-              {KINDS.map((k) => (
-                <button key={k.key} type="button" aria-pressed={kinds.includes(k.key)} onClick={() => toggleKind(k.key)} className={`pill !py-1 !px-3 !text-xs ${kinds.includes(k.key) ? 'active' : ''}`}>{k.label}</button>
-              ))}
-            </div>
-          </FilterField>
-          <FilterField label="Page contains">
-            <input className="neu-input w-full" value={path} onChange={(e) => change(setPath)(e.target.value)} placeholder="e.g. /scorecard or /tasks" />
-          </FilterField>
-          <FilterField label="From (exact)">
-            <NeuDateTimePicker value={from} onChange={(v) => { setFrom(v); setPreset('custom'); setPage(1); }} />
-          </FilterField>
-          <FilterField label="To (exact)">
-            <NeuDateTimePicker value={to} onChange={(v) => { setTo(v); setPreset('custom'); setPage(1); }} />
-          </FilterField>
-          <label className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-            <input type="checkbox" checked={errorsOnly} onChange={(e) => change(setErrorsOnly)(e.target.checked)} /> Only things that failed
-          </label>
-        </FilterMenu>
-      </FilterBar>
-
-      <div className="neu-card !p-0 overflow-x-auto">
-        <table className="m-log w-full text-sm">
-          <thead>
-            <tr className="text-left text-xs uppercase tracking-wider" style={{ color: 'var(--text-faint)' }}>
-              <th className="px-4 py-3">Date and time</th>
-              <th className="px-4 py-3">Person</th>
-              <th className="px-4 py-3">Kind</th>
-              <th className="px-4 py-3">What happened</th>
-              <th className="px-4 py-3">On which page</th>
-              <th className="px-4 py-3">Result</th>
-            </tr>
-          </thead>
-          <tbody>
-            {isLoading && <tr><td colSpan={6}><ContentLoader compact /></td></tr>}
-            {!isLoading && (data?.items.length ?? 0) === 0 && <tr><td colSpan={6} className="px-4 py-6 text-center" style={{ color: 'var(--text-faint)' }}>Nothing matches these filters. Activity is recorded from now on.</td></tr>}
-            {data?.items.map((r) => {
-              const k = KIND_STYLE[r.kind] ?? { label: r.kind, color: 'var(--ink-3)' };
-                            return (
-                <tr key={r.id} className="border-t align-top" style={{ borderColor: 'var(--line)' }}>
-                  <td className="px-4 py-2 whitespace-nowrap tabular-nums" style={{ color: 'var(--text-muted)' }} title={r.occurred_at}>{stamp(r.occurred_at)}</td>
-                  <td className="px-4 py-2 font-semibold whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>{r.user_name ?? (r.kind === 'history' ? 'Pulse (automatic)' : 'Not signed in')}</td>
-                  <td className="px-4 py-2"><span className="badge whitespace-nowrap" style={{ background: `color-mix(in srgb, ${k.color} 14%, var(--surface))`, color: k.color }}>{k.label}</span></td>
-                  <td className="px-4 py-3" style={{ color: 'var(--text-primary)' }}>
-                    <span className="font-semibold">{r.kind === 'history' ? historyText(r.action, r.detail) : whatHappened(r)}</span>
-                    {r.kind === 'auth' && signInHow(r.detail) && <span style={{ color: 'var(--text-muted)' }}> {signInHow(r.detail)}</span>}
-                    {r.kind === 'history' && r.target && <span className="block text-xs" style={{ color: 'var(--text-muted)' }}>{r.target}</span>}
-                  </td>
-                  <td className="px-4 py-3 text-sm" style={{ color: 'var(--text-primary)' }}>
-                    {r.kind === 'history' ? <span style={{ color: 'var(--text-muted)' }}>{r.path ?? ''}</span> : (
-                      <>
-                        <span className="font-semibold">{r.kind === 'api' ? 'Sent from the app' : pageName(r.path) || (r.kind === 'auth' ? 'Sign-in page' : '')}</span>
-                        {r.path && r.path !== '/' && <span className="phone-hide block text-xs break-all" style={{ color: 'var(--text-muted)' }}>{r.path}</span>}
-                      </>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 whitespace-nowrap text-sm font-semibold">
-                    {(() => {
-                      const res = resultText(r.status);
-                      return res ? (
-                        <>
-                          <span style={{ color: res.ok ? 'var(--t-green)' : 'var(--t-coral)' }}>{res.text}</span>
-                          {r.duration_ms !== null && <span className="block text-xs font-normal" style={{ color: 'var(--text-muted)' }}>took {r.duration_ms < 1000 ? `${r.duration_ms} ms` : `${(r.duration_ms / 1000).toFixed(1)} s`}</span>}
-                        </>
-                      ) : null;
-                    })()}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
-        <span>Page {page} of {totalPages}</span>
-        <div className="flex gap-2">
-          <button type="button" className="btn-neu !py-1.5 !px-3" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
-          <button type="button" className="btn-neu !py-1.5 !px-3" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Next</button>
+    <>
+      <BannerActions>
+        <button type="button" className="btn" onClick={exportCsv}><Download className="i w-4 h-4" />Export CSV</button>
+      </BannerActions>
+      <div className="row">
+        <div className="seg" role="group" aria-label="Period">
+          {PRESETS.map((p) => <button key={p.key} type="button" aria-pressed={preset === p.key} onClick={() => { setPreset(p.key); setPage(1); }}>{p.label}</button>)}
+        </div>
+        <div className="seg" role="group" aria-label="What">
+          {KINDS.map((k) => <button key={k.key} type="button" aria-pressed={kinds.includes(k.key)} onClick={() => toggleKind(k.key)}>{k.label}</button>)}
         </div>
       </div>
-    </div>
+
+      <FilterBox>
+        <Find value={q} onChange={change(setQ)} placeholder="Search the history" />
+        <Pick value={user} onChange={change(setUser)} label="Everyone" options={(people ?? []).map((p) => [p.user_id, `${p.name} (${p.events})`])} />
+        <label className="range">Page contains<input className="field" value={path} onChange={(e) => change(setPath)(e.target.value)} placeholder="/scorecard" /></label>
+        <span className="dates">
+          <span className="range">From<NeuDatePicker value={from.slice(0, 10)} max={to.slice(0, 10) || undefined} placeholder="Any day" onChange={(v) => { setFrom(v); setPreset(v || to ? 'custom' : '7d'); setPage(1); }} /></span>
+          <span className="range">To<NeuDatePicker value={to.slice(0, 10)} min={from.slice(0, 10) || undefined} placeholder="Any day" onChange={(v) => { setTo(v); setPreset(v || from ? 'custom' : '7d'); setPage(1); }} /></span>
+        </span>
+        <Pick value={errorsOnly ? '1' : ''} onChange={(v) => change(setErrorsOnly)(v === '1')} label="Every result" options={[['1', 'Only things that failed']]} />
+        {activeCount > 0 && <button type="button" className="btn" onClick={reset}>Clear all</button>}
+      </FilterBox>
+
+      <p className="small muted">{isFetching ? 'Updating…' : `${(data?.total ?? 0).toLocaleString('en-IN')} events match`}</p>
+      {isLoading ? <ContentLoader compact /> : (
+        <Tbl<ActivityItem>
+          rows={data?.items ?? []}
+          rowKey={(r) => String(r.id)}
+          none="Nothing matches these filters. Activity is recorded from now on."
+          cols={[
+            { label: 'What happened', v: (r) => what(r), cell: (r) => <><b>{what(r)}</b>{r.kind === 'history' && r.target && <div className="small muted">{r.target}</div>}{r.kind === 'auth' && signInHow(r.detail) && <div className="small muted">{signInHow(r.detail)}</div>}</> },
+            { label: 'Date and time', v: (r) => r.occurred_at, cell: (r) => stamp(r.occurred_at) },
+            { label: 'Person', v: (r) => r.user_name, cell: (r) => r.user_name ?? (r.kind === 'history' ? 'Pulse (automatic)' : 'Not signed in') },
+            { label: 'Kind', v: (r) => KIND_NAME[r.kind] ?? r.kind, cell: (r) => <span className="chip">{KIND_NAME[r.kind] ?? r.kind}</span> },
+            { label: 'On which page', v: (r) => r.path, cell: (r) => r.kind === 'history' ? (r.path ?? '') : (
+              <>{r.kind === 'api' ? 'Sent from the app' : pageName(r.path) || (r.kind === 'auth' ? 'Sign-in page' : '')}{r.path && r.path !== '/' && <div className="small muted" style={{ wordBreak: 'break-all' }}>{r.path}</div>}</>
+            ) },
+            { label: 'Result', v: (r) => r.status, cell: (r) => { const res = resultText(r.status); return res ? <><span className={`chip ${res.ok ? 'green' : 'warn'}`}>{res.text}</span>{r.duration_ms !== null && <div className="small muted">{r.duration_ms < 1000 ? `${r.duration_ms} ms` : `${(r.duration_ms / 1000).toFixed(1)} s`}</div>}</> : null; } },
+          ]}
+        />
+      )}
+      <Pager page={page} size={PAGE_SIZE} total={data?.total ?? 0} onPage={setPage} />
+    </>
   );
 }
 
@@ -263,36 +205,25 @@ function AccessChanges() {
     return !t || [r.actor_name, r.target_name, r.detail, LABELS[r.action] ?? r.action].some((v) => (v ?? '').toLowerCase().includes(t));
   });
   return (
-    <div className="space-y-3">
-      <FilterBar>
-        <SearchBox value={q} onChange={setQ} placeholder="Search by person or change…" />
-        <span className="flex-1" />
-        {q && <button type="button" className="btn-ghost !py-2 !px-3 text-xs font-bold" onClick={() => setQ('')}>Clear all</button>}
-      </FilterBar>
-      <div className="neu-card !p-0 overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-xs uppercase tracking-wider" style={{ color: 'var(--text-faint)' }}>
-              <th className="px-4 py-3">Date and time</th>
-              <th className="px-4 py-3">Person</th>
-              <th className="px-4 py-3">Change</th>
-              <th className="px-4 py-3">Done by</th>
-            </tr>
-          </thead>
-          <tbody>
-            {isLoading && <tr><td colSpan={4}><ContentLoader compact /></td></tr>}
-            {!isLoading && rows.length === 0 && <tr><td colSpan={4} className="px-4 py-6 text-center" style={{ color: 'var(--text-faint)' }}>No changes recorded yet. New changes appear here from now on.</td></tr>}
-            {rows.map((r) => (
-              <tr key={r.id} className="border-t" style={{ borderColor: 'var(--line)' }}>
-                <td className="px-4 py-2.5 whitespace-nowrap tabular-nums" style={{ color: 'var(--text-muted)' }}>{stamp(r.created_at)}</td>
-                <td className="px-4 py-2.5 font-semibold" style={{ color: 'var(--text-primary)' }}>{r.target_name ?? 'Deleted user'}</td>
-                <td className="px-4 py-2.5"><span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{LABELS[r.action] ?? r.action}</span>{r.detail && <span style={{ color: 'var(--text-muted)' }}> — {r.detail}</span>}</td>
-                <td className="px-4 py-2.5" style={{ color: 'var(--text-muted)' }}>{r.actor_name ?? 'System'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <>
+      <FilterBox>
+        <Find value={q} onChange={setQ} placeholder="Search by person or change" />
+        {q && <button type="button" className="btn" onClick={() => setQ('')}>Clear all</button>}
+      </FilterBox>
+      {isLoading ? <ContentLoader compact /> : (
+        <Tbl<(typeof rows)[number]>
+          rows={rows}
+          rowKey={(r) => String(r.id)}
+          size={PAGE_SIZE}
+          none="No changes recorded yet. New changes appear here from now on."
+          cols={[
+            { label: 'Date and time', v: (r) => r.created_at, cell: (r) => stamp(r.created_at) },
+            { label: 'Person', v: (r) => r.target_name, cell: (r) => r.target_name ?? 'Deleted user' },
+            { label: 'Change', v: (r) => LABELS[r.action] ?? r.action, cell: (r) => <><b>{LABELS[r.action] ?? r.action}</b><div className="small muted">{r.detail}</div></> },
+            { label: 'Done by', v: (r) => r.actor_name, cell: (r) => r.actor_name ?? 'System' },
+          ]}
+        />
+      )}
+    </>
   );
 }

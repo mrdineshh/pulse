@@ -158,6 +158,8 @@ export class JobsController {
     });
     // reminders about a task that has since been archived or deleted can no longer be acted on
     const dead = await this.prisma.$executeRaw`DELETE FROM notifications n USING tasks t WHERE t.id::text = n.payload->>'taskId' AND t.deleted_at IS NOT NULL AND n.type IN ('due_soon','due_today','task_overdue','clock_in_reminder','clock_out_reminder','task_on_hold','stale_todo_escalation') AND n.created_at < now() - interval '2 days'`;
-    return { notifications_purged: purged.count, aggregates_purged: aggregates.count, reminders_purged: reminders.count, dead_reminders_purged: dead };
+    // notifications about a task that was removed for good (purged, or turned into a call) open nothing, so they go too
+    const gone = await this.prisma.$executeRaw`DELETE FROM notifications n WHERE n.payload->>'taskId' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id::text = n.payload->>'taskId')`;
+    return { notifications_purged: purged.count, gone_task_notifications_purged: gone, aggregates_purged: aggregates.count, reminders_purged: reminders.count, dead_reminders_purged: dead };
   }
 }

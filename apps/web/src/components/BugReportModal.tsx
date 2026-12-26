@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
-import { X, Bug, Send, ImageIcon, Trash2 } from 'lucide-react';
+import { Bug, Send, ImageIcon, Trash2 } from 'lucide-react';
 import { useSubmitBugReport } from '../features/tasks/hooks';
-import { Portal } from '../components/ui/Portal';
+import { Popup } from './ui/Popup';
 
 interface BugReportModalProps {
   onClose: () => void;
@@ -67,21 +67,7 @@ export function BugReportModal({ onClose }: BugReportModalProps) {
   }
 
   return (
-    <Portal><div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in" style={{ background: 'rgba(15,23,42,0.45)', backdropFilter: 'blur(6px)' }}>
-      <div className="w-full max-w-lg rounded-2xl p-6 animate-pop-in max-h-[92vh] overflow-y-auto" style={{ background: 'var(--pop-bg)', border: '1px solid var(--line)', boxShadow: 'var(--shadow-pop)' }}>
-        <div className="flex items-start justify-between gap-3 mb-5">
-          <div className="flex items-center gap-3">
-            <span className="icon-box"><Bug className="w-5 h-5" /></span>
-            <div>
-              <h3 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>Report a bug</h3>
-              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Your current page is included.</p>
-            </div>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="nav-icon-btn !w-8 !h-8 shrink-0">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
+    <Popup title="Report a bug" subtitle="Your current page is included." icon={<Bug className="w-5 h-5" />} onClose={onClose} sticky>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="section-label">Describe the issue <span className="text-red-500">*</span></label>
@@ -132,7 +118,6 @@ export function BugReportModal({ onClose }: BugReportModalProps) {
             </button>
           </div>
         </form>
-      </div>
-    </div></Portal>
+    </Popup>
   );
 }

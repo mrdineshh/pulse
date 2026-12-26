@@ -1,3 +1,5 @@
+import { useFlow } from '../../components/ui/useFlow';
+import { fmtMinutes } from '../../lib/utils/duration';
 import { atMost } from '../../lib/utils/atMost';
 import { ENTRY_MAX_MINUTES } from '@taskapp/shared-types';
 import { RemindFromMine } from '../../components/ui/RemindFromMine';
@@ -23,16 +25,7 @@ import { NeuSelect } from '../../components/NeuSelect';
 import { useShortName } from '../../lib/names';
 import { useSessionStore } from '../../lib/auth/session-store';
 
-function fmtMinutes(minutes: number) {
-  if (minutes <= 0) return '0m';
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  if (h === 0) return `${m}m`;
-  if (m === 0) return `${h}h`;
-  return `${h}h ${m}m`;
-}
-
-const VISIBLE_ENTRIES = 4;
+const VISIBLE_ENTRIES = 5;
 
 /**
  * Time tracking for one task, sized to the role.
@@ -70,7 +63,6 @@ export function TimeLogWidget({
   const [date, setDate] = useState(todayLocalISO());
   const [note, setNote] = useState('');
   const [adding, setAdding] = useState(false);
-  const [showAll, setShowAll] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editHours, setEditHours] = useState('');
   const [declineId, setDeclineId] = useState<string | null>(null);
@@ -162,11 +154,11 @@ export function TimeLogWidget({
   );
 
   // Employees get no log here — they ask for time through the "Add time" button next to Request Archive / Delete.
+  const flow = useFlow(manualLogs, VISIBLE_ENTRIES, taskId);
   if (!seesLog) return null;
 
   // ── Reviewers ───────────────────────────────────────────────────────────────
   const entries = manualLogs;
-  const shown = showAll ? entries : entries.slice(0, VISIBLE_ENTRIES);
 
   return (
     <div className="neu-card !py-4">
@@ -247,8 +239,8 @@ export function TimeLogWidget({
       {entries.length === 0 ? (
         <p className="text-xs text-[color:var(--ink-3)]">Nothing added by hand.</p>
       ) : (
-        <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-          {shown.map((l) => (
+        <ul className="divide-y divide-slate-100 dark:divide-slate-800" ref={flow.box as never}>
+          {flow.shown.map((l) => (
             <li key={l.id} className="flex items-center justify-between gap-2 py-1.5 text-sm text-[color:var(--ink)]">
               {editingId === l.id ? (
                 <div className="flex flex-1 items-center gap-2">
@@ -297,11 +289,7 @@ export function TimeLogWidget({
           ))}
         </ul>
       )}
-      {entries.length > VISIBLE_ENTRIES && (
-        <button type="button" onClick={() => setShowAll((v) => !v)} className="mt-2 text-xs font-semibold text-blue-600 hover:underline">
-          {showAll ? 'Show fewer' : `Show all ${entries.length} entries`}
-        </button>
-      )}
+      {flow.bar}
     </div>
   );
 }

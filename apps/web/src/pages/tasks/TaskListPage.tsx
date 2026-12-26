@@ -1,3 +1,4 @@
+import { askFinishTime, isWorkingNow } from "../../components/FinishTimeHost";
 import { useViewOnly } from "../../lib/permissions/useViewOnly";
 import { KanbanBoardPage } from "./KanbanBoardPage";
 import { endOf } from '../../lib/utils/overdue';
@@ -7,26 +8,25 @@ import { taskPath, taskState } from '../../lib/utils/taskPath';
 import { UserRound } from "lucide-react";
 import { MonthStepper } from "../scorecard/MonthStepper";
 import { useMonthView } from "../../features/tasks/useMonthView";
-import { FilterBar, SearchBox } from "../../components/ui/FilterBar";
+import { SearchBox } from "../../components/ui/FilterBar";
 import { isTaskOverdue } from '../../lib/utils/overdue';
 import { appConfirm } from '../../components/ConfirmHost';
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { ListTree, Phone, ListTodo, Columns3, X, Plus, SlidersHorizontal, Archive, Users, Building2, Lock, CheckCircle2, XCircle, PlayCircle, PauseCircle, Circle, Trash2 } from "lucide-react";
+import { ListTree, Phone, ListTodo, Columns3, X, Plus, Archive, XCircle, PauseCircle, Trash2, Search } from "lucide-react";
 import { useDepartments, usePriorities, useTasks, useTaskStageCounts, useUsers, useWorkflowStatuses, useWorkflows } from "../../features/tasks/hooks";
-import { Badge } from "../../components/Badge";
-import { EmptyState } from "../../components/EmptyState";
+import { useFlow } from "../../components/ui/useFlow";
+import { FloatBar } from "../../components/ui/FloatBar";
+import { toast } from "../../lib/toast/toast-store";
 import { NeuSelect } from "../../components/NeuSelect";
 import { NewTaskForm } from "../../features/tasks/NewTaskForm";
 import { CompletedTimeChip, WorkSessionTimer } from "../../features/tasks/WorkSessionTimer";
 import { apiClient } from "../../lib/api-client/client";
 import { useRoleScope } from "../../lib/permissions/useRoleScope";
 import { usePermission } from "../../lib/permissions/usePermission";
-import { fmtDate } from "../../lib/utils/dates";
 import { useTableSort } from "../../components/SortableTable";
 import { MultiSelect } from "../../components/ui/MultiSelect";
 import { usePersistedParams, usePersistedState } from "../../lib/utils/usePersisted";
-import { SortBar } from "../../components/ui/SortBar";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { CallFormModal } from "../../features/calls/CallFormModal";
 import { CallsPanel } from "../calls/CallsPage";
@@ -37,12 +37,13 @@ import { DateRangeFilter } from "../../components/ui/DateRangeFilter";
 import { dateFilterFromParams, dateFilterQuery, describeDateFilter, isDateFilterActive, writeDateFilterParams } from "../../lib/utils/dateFilter";
 import { ContentLoader } from '../../components/ui/ContentLoader';
 import { taskStage } from '../../lib/utils/taskStage';
-import { TaskListRow, listTemplate, LIST_COLUMNS, DEFAULT_COLUMNS } from './TaskListRow';
+import { TaskListRow } from './TaskListRow';
 import { isDoing } from '../../lib/utils/isDoing';
 import { useShortName } from '../../lib/names';
 import { useIsMobile } from '../../lib/useIsMobile';
 import { Fab } from '../../components/ui/Fab';
 import { Portal } from '../../components/ui/Portal';
+import { Popup } from '../../components/ui/Popup';
 
 const SORT_OPTIONS = [
           { key: "title", label: "Title" },
@@ -92,6 +93,8 @@ export function TaskListPage() {
   }, [params]);
   usePersistedParams('tasks', ['call']); // the filters are still there when you come back from opening a task
   const [showNewTask, setShowNewTask] = useState(() => params.get("new") === "1");
+  const [monthSlot, setMonthSlot] = useState<HTMLElement | null>(null);
+  const [filterSlot, setFilterSlot] = useState<HTMLElement | null>(null);
   const [showCallForm, setShowCallForm] = useState(() => params.get("newcall") === "1");
   // one page, three ways to look at it: the list, the board (Kanban) and the calls
   const view: 'tasks' | 'board' | 'calls' = params.get('view') === 'calls' ? 'calls' : params.get('view') === 'board' ? 'board' : 'tasks';
@@ -99,7 +102,6 @@ export function TaskListPage() {
   const isAdminUser = usePermission("role.manage");
   const convertToCalls = useConvertTasksToCalls();
   const [selected, setSelected]       = useState<Set<string>>(new Set());
-  const [bulkStatus, setBulkStatus]   = useState<string | null>(null);
   const [bulkPending, setBulkPending] = useState(false);
   const qc = useQueryClient();
 
@@ -296,19 +298,20 @@ export function TaskListPage() {
     tasks.filter((t: any) => isManagerOrAdmin || isDoing(t, currentUser?.id)),
     [tasks, isManagerOrAdmin, currentUser?.id]);
 
-  const allSelected = selectableTasks.length > 0 && selectableTasks.every((t) => selected.has(t.id));
-
-  function toggleAll()         { setSelected(allSelected ? new Set() : new Set(selectableTasks.map((t) => t.id))); }
-  function toggleOne(id: string) { setSelected((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; }); }
-
   async function runBulk(action: "reassign" | "transition" | "archive" | "delete", payload: { assignee_id?: string | null; status_id?: string } = {}) {
+    let finish: Awaited<ReturnType<typeof askFinishTime>> = null;
+    // marking tasks Completed outside working hours: when were they finished?
+    if (action === "transition" && !isWorkingNow() && (statuses ?? []).some((s: any) => s.id === payload.status_id && s.category === "done")) {
+      finish = await askFinishTime();
+      if (!finish) return;
+    }
     setBulkPending(true);
     try {
-      const res = await apiClient.tasks.bulk({ ids: [...selected], action, ...payload });
-      setBulkStatus(res.failed > 0 ? `${res.succeeded} updated, ${res.failed} failed.` : `${res.succeeded} task(s) updated.`);
+      const res = await apiClient.tasks.bulk({ ids: [...selected], action, ...payload, ...finish });
+      (res.failed > 0 ? toast.error(`${res.succeeded} updated, ${res.failed} failed.`) : toast.success(`${res.succeeded} task(s) updated.`));
       setSelected(new Set());
       qc.invalidateQueries({ queryKey: ["tasks"] });
-    } catch (err) { setBulkStatus(err instanceof Error ? err.message : "Bulk action failed"); }
+    } catch (err) { toast.error(err instanceof Error ? err.message : "Bulk action failed"); }
     finally { setBulkPending(false); }
   }
 
@@ -321,11 +324,21 @@ export function TaskListPage() {
       try { await apiClient.tasks.requestAction(id, actionType); sent++; } catch { failed++; }
     }
     const what = actionType === 'delete' ? 'delete' : 'convert-to-call';
-    setBulkStatus(failed > 0 ? `${sent} ${what} request(s) sent, ${failed} could not be sent (already pending?).` : `${sent} ${what} request(s) sent for approval.`);
+    if (failed > 0) toast.error(`${sent} ${what} request(s) sent, ${failed} could not be sent (already pending?).`); else toast.success(`${sent} ${what} request(s) sent for approval.`);
     setSelected(new Set());
     qc.invalidateQueries({ queryKey: ["task-action-requests"] });
     setBulkPending(false);
   }
+
+  const flow = useFlow<any>(sortedTasks, 15, `${shownKey}|${sort.key}|${sort.dir}`);
+  const pageIds = flow.shown.filter((t: any) => selectableTasks.some((x: any) => x.id === t.id)).map((t: any) => t.id as string);
+  const allSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+  function toggleAll()         { setSelected(allSelected ? new Set() : new Set(pageIds)); }
+  function toggleOne(id: string) { setSelected((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; }); }
+  // a column head: up, down, then back to the usual order
+  const th = (key: string, label: string) => (
+    <button type="button" aria-pressed={sort.key === key} title={`Sort by ${label}`} onClick={() => sort.toggle(key)}>{label}<i>{sort.key !== key ? '↕' : sort.dir === 'asc' ? '↑' : '↓'}</i></button>
+  );
 
   // the order of the list is kept for the task page (previous / next task)
   useEffect(() => {
@@ -435,8 +448,9 @@ export function TaskListPage() {
           </FilterField>
         </FilterMenu>
   );
-  const monthPicker = allMonths ? <span className="chip chip-blue">All months</span> : <MonthStepper value={monthView.range} onChange={monthView.setRange} allowFuture />;
+  const monthPicker = allMonths ? <span className={isMobile ? "chip chip-blue" : "allmonths"}>All months</span> : <MonthStepper value={monthView.range} onChange={monthView.setRange} allowFuture />;
   const mine = assigneeIds === currentUser?.id;
+
   const toggleMine = () => setParam("assignee_id", mine ? "" : (currentUser?.id ?? ""));
   const quickStages = [["all", "All", counts.all], ["in_progress", "In progress", counts.inProgress], ["todo", "To do", counts.todo], ["overdue", "Overdue", counts.overdue], ["on_hold", "On hold", counts.onHold], ["in_review", "In review", counts.inReview], ["done", "Done", counts.done]] as const;
 
@@ -446,19 +460,22 @@ export function TaskListPage() {
       {isMobile ? (
         <Fab actions={canCreate ? [{ label: "Add call", icon: Phone, onClick: () => setShowCallForm(true) }, { label: "New task", icon: ListTodo, onClick: () => setShowNewTask(true) }] : []} />
       ) : <PageHeader
-        title="All Tasks"
-        subtitle={view === 'calls' ? 'Customer calls: when, how long, and what happened' : view === 'board' ? (viewOnly ? 'Where every task stands' : 'Drag a card to change its status') : <>{shownTotal} task{shownTotal !== 1 ? "s" : ""}{hasDrillFilters ? " (filtered)" : ""}</>}
+        title={view === 'calls' ? 'Calls' : 'All Tasks'}
+        icon={view === 'calls' ? <Phone className="w-5 h-5" /> : <ListTodo className="w-5 h-5" />}
+        subtitle={view === 'calls' ? 'Customer calls: when, how long, and what happened' : view === 'board' && viewOnly ? 'Where every task stands' : `${shownTotal} task${shownTotal !== 1 ? 's' : ''} · ${allMonths ? 'All months' : new Date(`${monthView.range.start}T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}${mine ? ' · yours' : ''}`}
         actions={
           <>
+            {view === 'tasks' && monthPicker}
+            {view !== 'tasks' && <span ref={setMonthSlot} className="contents" />}
             {canCreate && (
-              <button type="button" onClick={() => setShowCallForm(true)} className={`${view === 'calls' ? 'btn-primary' : 'btn-neu'} gap-1.5`}>
-                <Phone className="w-4 h-4" /> Add call
+              <button type="button" onClick={() => setShowCallForm(true)} className={`btn ${view === 'calls' ? 'primary' : ''}`}>
+                <Phone className="i w-4 h-4" /> Add call
               </button>
             )}
-            {canCreate && (
-              <button onClick={() => setShowNewTask((v) => !v)} className={view === 'calls' ? 'btn-neu' : 'btn-primary'}>
-                {showNewTask ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-                {showNewTask ? "Cancel" : "New Task"}
+            {canCreate && view !== 'calls' && (
+              <button onClick={() => setShowNewTask(true)} type="button" className="btn primary">
+                <Plus className="i w-4 h-4" />
+                New task
               </button>
             )}
           </>
@@ -478,54 +495,52 @@ export function TaskListPage() {
         </Portal>
       )}
 
-      {/* List | Board | Calls */}
-      <div className="seg m-views">
-        <button type="button" onClick={() => setView('tasks')} aria-pressed={view === 'tasks'} className="seg-btn inline-flex items-center gap-1.5"><ListTodo className="w-4 h-4" /> List</button>
-        <button type="button" onClick={() => setView('board')} aria-pressed={view === 'board'} className="seg-btn inline-flex items-center gap-1.5"><Columns3 className="w-4 h-4" /> Board</button>
-        <button type="button" onClick={() => setView('calls')} aria-pressed={view === 'calls'} className="seg-btn inline-flex items-center gap-1.5"><Phone className="w-4 h-4" /> Calls</button>
-      </div>
-
       {showCallForm && canCreate && <CallFormModal mode="create" onClose={() => setShowCallForm(false)} />}
 
-      {view === 'calls' ? (
-        <CallsPanel />
-      ) : view === 'board' ? (
-        <KanbanBoardPage embedded newTaskOpen={showNewTask && !isMobile} onNewTaskDone={() => setShowNewTask(false)} />
-      ) : (
-        <>
+      <div className="stack">
+      {(() => {
+        const tabs = (
+          <nav className="tabs" aria-label="Views">
+            {([['tasks', 'List', ListTodo], ['board', 'Board', Columns3], ['calls', 'Calls', Phone]] as const).map(([k, label, Icon]) => (
+              <a key={k} href={k === 'tasks' ? '/tasks' : `/tasks?view=${k}`} aria-current={view === k ? 'page' : undefined} onClick={(e) => { e.preventDefault(); setView(k); }}><Icon className="i w-4 h-4" />{label}</a>
+            ))}
+          </nav>
+        );
+        if (isMobile) return <div className="m-views">{tabs}</div>;
+        return (
+          <div className="card filterbox">
+            <div className="toolbar">
+              {tabs}
+              {view !== 'tasks' && <div className="filters" ref={setFilterSlot} />}
+              {view === 'tasks' && (
+                <div className="filters">
+                  <label className="find"><Search className="i w-4 h-4" /><input type="search" placeholder="Search tasks" aria-label="Search tasks" value={searchQuery} onChange={(e) => setParam('q', e.target.value)} /></label>
+                  {!viewOnly && <button type="button" className={`btn ${mine ? 'primary' : ''}`} aria-pressed={mine} onClick={toggleMine}>My tasks</button>}
+                  {filterMenu}
+                  {overdue && <button type="button" className="btn" onClick={() => handleStatusFilter('all')}>Overdue only <X className="i w-3.5 h-3.5" /></button>}
+                  {overBudget && <button type="button" className="btn" onClick={() => setParam('over_budget', '')}>Over budget only <X className="i w-3.5 h-3.5" /></button>}
+                  {dueThisWeek && <button type="button" className="btn" onClick={() => setParam('due_this_week', '')}>Due this week only <X className="i w-3.5 h-3.5" /></button>}
+                  {hasDrillFilters && <button type="button" className="btn" onClick={() => { setParams({}); setIdf({}); }}>Clear all</button>}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* New task form */}
       {showNewTask && canCreate && !isMobile && (
-        <div className="animate-pop-in">
+        <Popup title="New task" xl sticky onClose={() => setShowNewTask(false)}>
           <NewTaskForm onDone={() => setShowNewTask(false)} />
-        </div>
+        </Popup>
       )}
 
-
-      {/* Bulk status toast */}
-      {bulkStatus && (
-        <div className="flex items-center justify-between rounded-2xl px-4 py-3 text-sm font-semibold animate-fade-in" style={{ background: "var(--brand-soft)", color: "var(--text-primary)" }}>
-          <span>{bulkStatus}</span>
-          <button onClick={() => setBulkStatus(null)} className="ml-2 text-xs font-bold hover:underline" style={{ color: "var(--brand)" }}>Dismiss</button>
-        </div>
-      )}
-
-      {/* Active drill-down filters */}
-      {hasDrillFilters && (
-        <div className="flex flex-wrap items-center gap-2">
-          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--brand)" }} />
-          <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-faint)" }}>Active filters</span>
-          {departmentName && <Badge color="blue">{departmentName}</Badge>}
-          {assigneeLabel  && <Badge color="blue">{assigneeLabel}</Badge>}
-          {statusLabel    && <Badge color="blue">Status: {statusLabel}</Badge>}
-          {priorityLabel  && <Badge color="blue">Priority: {priorityLabel}</Badge>}
-          {statusParam !== "all" && statusParam !== "overdue" && <Badge color="blue">{{ todo: "To Do", in_progress: "In Progress", on_hold: "On Hold", done: "Completed", cancelled: "Cancelled", blocked: "Blocked" }[statusParam] ?? statusParam}</Badge>}
-          {overdue        && <Badge color="red">Overdue</Badge>}
-          {overBudget     && <Badge color="amber">Over Budget</Badge>}
-          {dueThisWeek    && <Badge color="purple">Due This Week</Badge>}
-          {dateChip       && <Badge color="blue">{dateChip}</Badge>}
-          <button onClick={() => { setParams({}); setIdf({}); }} className="btn-ghost !py-1 text-xs"><X className="w-3 h-3" /> Clear all</button>
-        </div>
-      )}
+      {view === 'calls' ? (
+        <CallsPanel filterSlot={filterSlot} monthSlot={isMobile ? null : monthSlot} />
+      ) : view === 'board' ? (
+        <KanbanBoardPage embedded sharedMonth={monthView} monthSlot={isMobile ? null : monthSlot} filterSlot={filterSlot} />
+      ) : (
+        <>
 
       {/* Search + selectors in one rounded bar */}
       {isMobile ? (
@@ -542,95 +557,57 @@ export function TaskListPage() {
           </div>
           <div className="m-month">{monthPicker}</div>
         </div>
-      ) : <FilterBar>
-        <SearchBox value={searchQuery} onChange={(v) => setParam("q", v)} placeholder="Search tasks…" />
-        {monthPicker}
-        <span className="flex-1" />
-        {!viewOnly && <button
-          type="button"
-          aria-pressed={assigneeIds === currentUser?.id}
-          onClick={() => setParam("assignee_id", assigneeIds === currentUser?.id ? "" : (currentUser?.id ?? ""))}
-          className={`${assigneeIds === currentUser?.id ? "btn-primary" : "btn-neu"} !py-2 !px-4 gap-2`}
-        >
-          <UserRound className="h-4 w-4" /> My tasks
-        </button>}
-        {filterMenu}
-      </FilterBar>}
+      ) : null}
 
-      {/* The list: one card, select and sort on top (status is chosen in Filters), a row per task with fixed columns */}
-      <section className={isMobile ? "m-list" : "neu-card !p-0 overflow-hidden"}>
-        {(!isMobile || selected.size > 0) && <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-3.5 pb-3" style={{ borderBottom: "1px solid var(--line)" }}>
-          <div className="flex items-center gap-3">
-            {!viewOnly && <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold" style={{ color: "var(--ink-2)" }}>
-              <input type="checkbox" checked={allSelected} disabled={selectableTasks.length === 0} onChange={toggleAll} aria-label="Select all" className="w-4 h-4 rounded disabled:opacity-30" />
-              Select all
-            </label>}
-            {tasks.length > 1 && (
-              <SortBar
-                className="phone-hide"
-                options={sortOptions.map((o) => ({ ...o, firstDir: ["time", "due", "created"].includes(o.key) ? ("desc" as const) : ("asc" as const) }))}
-                sortKey={sort.key}
-                sortDir={sort.dir}
-                onSort={(k) => sort.toggle(k)}
-              />
+      {/* The list: a row per task under column heads that sort */}
+      {isLoading && <ContentLoader />}
+      {isError && <div className="p-6 text-center text-sm" style={{ color: "var(--coral)" }}>Failed to load tasks. Check your connection and refresh.</div>}
+      {!isLoading && !isError && tasks.length === 0 && (
+        <section className="card">
+          <div className="empty greet">
+            <b>No tasks match</b>{hasDrillFilters ? 'Clear the filters to see more.' : 'Try another month with the arrows, or add a task.'}
+          </div>
+        </section>
+      )}
+      {!isLoading && tasks.length > 0 && (
+        <>
+          <div ref={flow.box} className={isMobile ? "m-list" : "rows tasks"}>
+            {!isMobile && (
+              <div className="item trow cols-head">
+                <span className="row">{!viewOnly && <input type="checkbox" data-selall checked={allSelected} disabled={pageIds.length === 0} onChange={toggleAll} aria-label="Select all" />}{th('title', 'Task')}</span>
+                <span>{th('status', 'Status')}</span>
+                <span className="wide">{th('assignee', 'Owner')}</span>
+                <span className="wide">{th('time', 'Time')}</span>
+                <span className="endcol">{th('due', 'End date')}</span>
+              </div>
             )}
+            {flow.shown.map((t: any) => {
+              const isSelf = isDoing(t, currentUser?.id);
+              return (
+                <TaskListRow
+                  key={t.id}
+                  t={t}
+                  selected={selected.has(t.id)}
+                  canSelect={isManagerOrAdmin || isSelf}
+                  canOpen={canViewAllTasks || isSelf}
+                  onToggle={() => toggleOne(t.id)}
+                  currentUserId={currentUser?.id}
+                  isManagerOrAdmin={isManagerOrAdmin}
+                  statuses={(statuses as any[]) ?? []}
+                  workflowId={defaultWorkflow?.id}
+                  prioritiesFor={prioritiesFor}
+                  members={(members as any[]) ?? []}
+                />
+              );
+            })}
           </div>
-        </div>}
-        {/* column heads (wide screens) */}
-        {tasks.length > 0 && (
-          <div className="task-row task-head hidden xl:grid text-[10px] font-extrabold uppercase tracking-wider" style={{ ['--task-cols' as any]: listTemplate(DEFAULT_COLUMNS), color: "var(--ink-3)", background: "var(--surface-2)", borderBottom: "1px solid var(--line)" }}>
-            <span /> <span>Task</span>
-            {DEFAULT_COLUMNS.map((k) => <span key={k} className={k === 'time' ? 'text-right' : ''}>{LIST_COLUMNS.find((c) => c.key === k)!.label}</span>)}
-          </div>
-        )}
-
-        <div>
-        {isLoading && <ContentLoader />}
-        {isError && (
-          <div className="p-6 text-center text-sm" style={{ color: "var(--coral)" }}>Failed to load tasks. Check your connection and refresh.</div>
-        )}
-        {!isLoading && !isError && tasks.length === 0 && (
-          <div className="p-4">
-            <EmptyState
-              icon={<ListTodo className="w-8 h-8" style={{ color: "var(--ink-3)" }} />}
-              title="No tasks found"
-              subtitle={hasDrillFilters ? "No tasks match these filters." : "Create your first task to get started."}
-              action={!hasDrillFilters ? { label: "Create Task", onClick: () => setShowNewTask(true) } : undefined}
-            />
-          </div>
-        )}
-        {sortedTasks.map((t: any) => {
-          const isSelf = isDoing(t, currentUser?.id);
-          return (
-            <TaskListRow
-              key={t.id}
-              t={t}
-              columns={DEFAULT_COLUMNS}
-              selected={selected.has(t.id)}
-              canSelect={isManagerOrAdmin || isSelf}
-              canOpen={canViewAllTasks || isSelf}
-              onToggle={() => toggleOne(t.id)}
-              currentUserId={currentUser?.id}
-              isManagerOrAdmin={isManagerOrAdmin}
-              statuses={(statuses as any[]) ?? []}
-              workflowId={defaultWorkflow?.id}
-              prioritiesFor={prioritiesFor}
-              members={(members as any[]) ?? []}
-            />
-          );
-        })}
-        </div>
-      </section>
+          {flow.bar}
+        </>
+      )}
 
       {/* Floating bulk action bar */}
       {selected.size > 0 && (
-        <div className="m-bulk fixed inset-x-0 bottom-6 z-50 flex justify-center pointer-events-none px-4">
-        <div
-          className="pointer-events-auto flex items-center gap-2.5 rounded-full pl-5 pr-3 py-2.5 animate-fade-in overflow-x-auto"
-          style={{ background: 'var(--pop-bg)', border: "1px solid var(--line)", boxShadow: "var(--shadow-pop)", maxWidth: "100%" }}
-        >
-          <span className="text-sm font-bold whitespace-nowrap rounded-full px-3 py-1" style={{ background: "var(--brand-soft)", color: "var(--brand)" }}>{selected.size} selected</span>
-          
+        <FloatBar count={selected.size} names={tasks.filter((t: any) => selected.has(t.id)).map((t: any) => t.title)} onClear={() => setSelected(new Set())}>
           {canAssign && isManagerOrAdmin && (
             <div className="flex items-center gap-1.5 shrink-0">
               <NeuSelect
@@ -661,9 +638,9 @@ export function TaskListPage() {
             <button
               disabled={bulkPending}
               onClick={async () => { if (await appConfirm({ title: `Archive ${selected.size} task(s)?`, message: 'They move to Archived Tasks in the admin panel and can be restored.', confirmLabel: 'Archive', variant: 'warning' })) runBulk("archive"); }}
-              className="btn-neu !py-1.5 !px-3 !text-xs gap-1.5 shrink-0 !text-red-600"
+              className="btn small danger"
             >
-              <Archive className="w-3.5 h-3.5" /> Archive
+              <Archive className="i w-3.5 h-3.5" /> Archive
             </button>
           )}
 
@@ -674,13 +651,13 @@ export function TaskListPage() {
                 if (!(await appConfirm({ title: `Convert ${selected.size} task(s) to customer calls?`, message: 'Each becomes a call for its owner.', confirmLabel: 'Convert to calls', variant: 'warning' }))) return;
                 try {
                   const res = await convertToCalls.mutateAsync([...selected]);
-                  setBulkStatus(res.failed > 0 ? `${res.succeeded} converted to calls, ${res.failed} could not be converted (${res.results.find((r) => !r.ok)?.error ?? 'see details'}).` : `${res.succeeded} task(s) converted to calls. Their owners can now add the details under Calls.`);
+                  if (res.failed > 0) toast.error(`${res.succeeded} converted to calls, ${res.failed} could not be converted (${res.results.find((r) => !r.ok)?.error ?? 'see details'}).`); else toast.success(`${res.succeeded} task(s) converted to calls. Their owners can now add the details under Calls.`);
                   setSelected(new Set());
-                } catch (err) { setBulkStatus(err instanceof Error ? err.message : "Conversion failed"); }
+                } catch (err) { toast.error(err instanceof Error ? err.message : "Conversion failed"); }
               }}
-              className="btn-neu !py-1.5 !px-3 !text-xs gap-1.5 shrink-0"
+              className="btn small"
             >
-              <Phone className="w-3.5 h-3.5" /> Convert to calls
+              <Phone className="i w-3.5 h-3.5" /> Convert to calls
             </button>
           )}
 
@@ -688,17 +665,17 @@ export function TaskListPage() {
             <button
               disabled={bulkPending}
               onClick={async () => { if (await appConfirm({ title: `Delete ${selected.size} task(s) permanently?`, message: 'This removes them for good and cannot be undone. Use Archive if you may need them again.', confirmLabel: 'Delete', variant: 'danger' })) runBulk("delete"); }}
-              className="btn-neu !py-1.5 !px-3 !text-xs gap-1.5 shrink-0 !text-red-600"
+              className="btn small danger"
             >
-              <Trash2 className="w-3.5 h-3.5" /> Delete
+              <Trash2 className="i w-3.5 h-3.5" /> Delete
             </button>
           ) : (
             <button
               disabled={bulkPending}
               onClick={async () => { if (await appConfirm({ title: `Request deletion of ${selected.size} task(s)?`, message: 'Your manager will review the request. Nothing is deleted until they approve.', confirmLabel: 'Send request', variant: 'danger' })) requestBulk('delete'); }}
-              className="btn-neu !py-1.5 !px-3 !text-xs gap-1.5 shrink-0 !text-red-600"
+              className="btn small danger"
             >
-              <Trash2 className="w-3.5 h-3.5" /> Request delete
+              <Trash2 className="i w-3.5 h-3.5" /> Request delete
             </button>
           )}
 
@@ -706,20 +683,17 @@ export function TaskListPage() {
             <button
               disabled={bulkPending}
               onClick={async () => { if (await appConfirm({ title: `Ask to convert ${selected.size} task(s) to calls?`, message: 'Nothing changes until your manager approves.', confirmLabel: 'Send request', variant: 'warning' })) requestBulk('convert_to_call'); }}
-              className="btn-neu !py-1.5 !px-3 !text-xs gap-1.5 shrink-0"
+              className="btn small"
             >
-              <Phone className="w-3.5 h-3.5" /> Request call conversion
+              <Phone className="i w-3.5 h-3.5" /> Request call conversion
             </button>
           )}
 
-          <button onClick={() => setSelected(new Set())} className="nav-icon-btn w-8 h-8 shrink-0" aria-label="Clear selection">
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-        </div>
+        </FloatBar>
       )}
         </>
       )}
+      </div>
     </div>
   );
 }

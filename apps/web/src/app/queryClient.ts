@@ -18,7 +18,7 @@ export const queryClient = new QueryClient({
       refetchOnReconnect: true,
     },
   },
-  // Global error surfacing (docs/10-OPEN-DECISIONS.md §M9) — every useMutation call in the app
+  // Global error surfacing — every useMutation call in the app
   // gets a toast on failure without each hook needing its own onError. UNAUTHENTICATED is
   // excluded: apiClient's onAuthFailure already redirects to /login for that case, so a toast
   // would just flash pointlessly mid-navigation. A mutation can still add its own onError for

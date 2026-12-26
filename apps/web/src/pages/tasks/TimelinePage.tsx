@@ -3,13 +3,15 @@ import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../lib/api-client/client';
 import { StatTile } from '../../components/ui/StatTile';
 import { Avatar } from '../../components/ui/Avatar';
-import { useMemo, useCallback } from 'react';
+import { useMemo, useCallback, useState, useEffect } from 'react';
+import { Pager } from '../../components/ui/Pager';
+import { useFilledHours } from '../../features/tasks/useFilledHours';
 import { taskPath, taskState } from '../../lib/utils/taskPath';
 import { FilterBar, QuickChips } from '../../components/ui/FilterBar';
 import { usePersistedState } from '../../lib/utils/usePersisted';
 import { isTaskOverdue } from '../../lib/utils/overdue';
 import { Link } from 'react-router-dom';
-import { Calendar, Phone, AlertCircle, CheckCircle2, CircleDot, RotateCcw, Clock, Table2, ChevronUp, ChevronDown, ChevronsUpDown, Building2, Lock } from 'lucide-react';
+import { AlertTriangle, Calendar, Check, Play, Phone, AlertCircle, CheckCircle2, CircleDot, RotateCcw, Clock, Table2, ChevronUp, ChevronDown, ChevronsUpDown, Building2, Lock } from 'lucide-react';
 import { useDepartments, useTimesheetRows, useUsers } from '../../features/tasks/hooks';
 import { useCallsSummary } from '../../features/calls/hooks';
 import { EmptyState } from '../../components/EmptyState';
@@ -19,6 +21,11 @@ import { useRoleScope } from '../../lib/permissions/useRoleScope';
 import { DATE_PRESETS, DATE_PRESET_LABEL, presetRange, type DatePreset } from '../../lib/utils/datePresets';
 import { ContentLoader } from '../../components/ui/ContentLoader';
 import { FirstName } from '../../components/ui/FirstName';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { Tiles, type Figure } from '../../components/ui/Tiles';
+import { useFlow } from '../../components/ui/useFlow';
+import { useIsMobile } from '../../lib/useIsMobile';
+import { stageOf } from '../../lib/utils/stage';
 
 /* ─── Types ────────────────────────────────────────────────────────────── */
 
@@ -69,24 +76,29 @@ export function TimelinePage() {
     hasOrgWideAccess,
     canSwitchDepartment,
     effectiveDeptId,
+    ownDeptIds,
   } = useRoleScope();
 
   // For employees/managers the department is always locked to their own dept.
-  const departmentId = effectiveDeptId(selectedDeptId || undefined);
+  // (an employee's team is their primary department, the same as the server's team view)
+  const departmentId = isHigherRole ? effectiveDeptId(selectedDeptId || undefined) : currentUser?.primary_department_id ?? undefined;
   const lockedDeptName = !hasOrgWideAccess
     ? departments?.find((d) => d.id === departmentId)?.name
     : undefined;
 
   // Timesheet data
   const tsRange = presetRange(datePreset);
-  const { data: timesheetData, isLoading: tsLoading, refetch } = useTimesheetRows({
-    department_id: departmentId || undefined,
+  const hoursLabel = datePreset === 'month' ? 'Hours this month' : 'Hours in period';
+  const { data: tsRows, isLoading: tsLoading, refetch } = useTimesheetRows({
+    // an employee sends none: the server's scope already holds the team, and naming one would hide their own work elsewhere
+    department_id: (isHigherRole && departmentId) || undefined,
     from: tsRange?.from,
     to: tsRange?.to,
-    user_id: assigneeFilter || undefined,
+    user_id: (isHigherRole && assigneeFilter) || undefined,
+    team: '1',
   });
 
-  const { data: callsTs } = useCallsSummary({ department_id: departmentId || undefined, owner_id: assigneeFilter || undefined, from: tsRange?.from, to: tsRange?.to }, true);
+  const { data: callsTs } = useCallsSummary({ department_id: (isHigherRole && departmentId) || undefined, owner_id: assigneeFilter || undefined, from: tsRange?.from, to: tsRange?.to, team: '1' }, true);
 
   // an employee's hours a day on a task: the same figure as the Hours a day column of the Timesheet
   const { data: myAverages } = useQuery({
@@ -96,8 +108,13 @@ export function TimelinePage() {
   });
   const mine = myAverages?.[0];
 
+  const filled = useFilledHours(tsRows, tsRange);
+  // an employee picks a teammate from the rows themselves, so the list of names stays whole
+  const timesheetData = useMemo(() => (!isHigherRole && assigneeFilter ? filled?.filter((r) => r.assignee_id === assigneeFilter) : filled), [filled, isHigherRole, assigneeFilter]);
+
   // Members for assignee filter (manager/head/admin only)
-  const { data: members } = useUsers(isHigherRole ? departmentId || undefined : undefined);
+  const { data: users } = useUsers(isHigherRole ? departmentId || undefined : undefined, isHigherRole);
+  const members = isHigherRole ? users : [...new Map((tsRows ?? []).filter((r) => r.assignee_id && !r.assignee_name?.includes(', ')).map((r) => [r.assignee_id!, { id: r.assignee_id!, full_name: r.assignee_name }])).values()];
 
   // Timesheet sort
   const handleSort = useCallback(
@@ -124,6 +141,10 @@ export function TimelinePage() {
     });
   }, [timesheetData, sortKey, sortDir]);
 
+  const [page, setPage] = useState(0);
+  const [callPage, setCallPage] = useState(0);
+  useEffect(() => { setPage(0); setCallPage(0); }, [datePreset, departmentId, assigneeFilter, sortKey, sortDir]);
+
   // for managers and above: what was finished in the period, and what is running or waiting now
   const work = useMemo(() => {
     const rows = timesheetData ?? [];
@@ -142,6 +163,129 @@ export function TimelinePage() {
     [timesheetData],
   );
 
+  const isMobile = useIsMobile();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const flow = useFlow(sortedTimesheet, 10, [datePreset, departmentId, assigneeFilter, sortKey, sortDir].join());
+  const calls = useFlow(callsTs?.by_person ?? [], 8, [datePreset, departmentId, assigneeFilter].join());
+  const spent = (m: number) => `${Math.floor(m / 60)}h ${m % 60}m`;
+  const several = canSwitchDepartment;
+  const shownDepts = hasOrgWideAccess ? departments : departments?.filter((d) => ownDeptIds.includes(d.id));
+  const wait = (n: number) => (tsLoading ? '…' : n);
+  const overdueTile: Figure = { label: 'Overdue', value: wait(overdueCount), note: 'past the end date', color: 'coral', icon: AlertTriangle };
+  const finishedTile: Figure = { label: 'Finished', value: wait(work.finished), note: 'tasks and subtasks, this period', color: 'green', icon: Check };
+  const runningTile: Figure = { label: 'In progress', value: wait(work.running), note: 'being worked on now', color: 'brand', icon: Play };
+  const figures: Figure[] = isHigherRole
+    ? [finishedTile, runningTile, { label: 'Waiting', value: wait(work.review + work.hold), note: `${work.review} to review · ${work.hold} on hold`, color: 'violet', icon: Clock }, overdueTile]
+    : [{ label: 'Your hours a day on a task', value: tsLoading ? '…' : fmt(mine?.per_task_day_minutes ?? 0), note: mine?.days_worked ? `${fmt(mine.per_day_minutes)} a day in all, over ${mine.days_worked} day${mine.days_worked === 1 ? '' : 's'}` : 'no days worked in this period', color: 'violet', icon: Clock }, finishedTile, runningTile, overdueTile];
+  const head = (key: SortKey, label: string) => (
+    <span key={key}><button type="button" aria-pressed={sortKey === key} title={`Sort by ${label}`} onClick={() => handleSort(key)}>{label}<i>{sortKey !== key ? '↕' : sortDir === 'asc' ? '↑' : '↓'}</i></button></span>
+  );
+  const memberOptions = (members as any[]) ?? [];
+
+  if (!isMobile) return (
+    <div className="stack">
+      <PageHeader
+        title="Timeline"
+        icon={<Calendar className="w-5 h-5" />}
+        subtitle={hasOrgWideAccess ? "Your teams' tasks and the hours behind them" : "Your team's tasks and the hours behind them"}
+        actions={<>
+          <button type="button" className="btn small" onClick={() => void refetch()}><RotateCcw className="i" />Refresh</button>
+          {canSwitchDepartment && isHigherRole ? (
+            <select className="field" aria-label="Department" value={selectedDeptId} onChange={(e) => setSelectedDeptId(e.target.value)}>
+              <option value="">All departments</option>
+              {(shownDepts ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          ) : <span className="teamname">{lockedDeptName}</span>}
+        </>}
+      />
+      <Tiles figures={figures} />
+      <div className="card filterbox">
+        <div className="row between">
+          <div className="seg" role="group" aria-label="Date range">
+            {DATE_PRESETS.map((p) => <button key={p} type="button" aria-pressed={datePreset === p} onClick={() => setDatePreset(p)}>{DATE_PRESET_LABEL[p]}</button>)}
+          </div>
+          <span className="row">
+            <span className="small muted">{sortedTimesheet.length} task{sortedTimesheet.length === 1 ? '' : 's'}</span>
+            <button type="button" className={`btn small ${filtersOpen ? 'primary' : ''}`} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>Filters{assigneeFilter ? ' (1)' : ''}</button>
+          </span>
+        </div>
+        {filtersOpen && (
+          <div className="filterline">
+            <select className="field" aria-label="Member" value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)}>
+              <option value="">Everyone</option>
+              {memberOptions.map((m: any) => <option key={m.id} value={m.id}>{m.full_name ?? m.email}</option>)}
+            </select>
+            {(assigneeFilter || datePreset !== 'month') && <button type="button" className="btn" onClick={() => { setDatePreset('month'); setAssigneeFilter(''); }}>Clear all</button>}
+          </div>
+        )}
+      </div>
+
+      {callsTs && callsTs.total_calls > 0 && (
+        <section className="card">
+          <header>
+            <h2 className="row"><span className="hicon hi-phone"><Phone className="h-4 w-4" /></span>Customer calls</h2>
+            <span className="teamname">{callsTs.total_calls} call{callsTs.total_calls === 1 ? '' : 's'} · {spent(callsTs.total_minutes)}</span>
+          </header>
+          <div className="callgrid" ref={calls.box}>
+            {calls.shown.map((p) => (
+              <div key={p.owner_id} className="callrow">
+                <Avatar name={p.owner_name} userId={p.owner_id} size={24} />
+                <b><FirstName name={p.owner_name} /></b>
+                <span className="num">{p.calls} · {spent(p.minutes)}{p.pending_details > 0 ? ` · ${p.pending_details} to fill in` : ''}</span>
+              </div>
+            ))}
+          </div>
+          {calls.bar}
+        </section>
+      )}
+
+      {tsLoading ? <ContentLoader /> : sortedTimesheet.length === 0 ? (
+        <section className="card"><div className="empty greet"><b>Nothing to show</b>No tasks in this period. Try a longer period.</div></section>
+      ) : (
+        <>
+          <div className="tbl" style={{ ['--n' as string]: several ? 6 : 5 }} ref={flow.box}>
+            <div className="tr th cols-head">
+              {head('title', 'Task')}{head('assignee', 'Assignee')}{several && head('department', 'Department')}{head('status', 'Status')}{head('start_date', 'Start')}{head('due_date', 'Due date')}{head('hours', hoursLabel)}
+            </div>
+            {flow.shown.map((row) => {
+              const due = (row as { effective_due_date?: string | null }).effective_due_date ?? row.due_date;
+              const late = row.status?.category !== 'done' && row.status?.category !== 'cancelled' && !!row.due_date && isTaskOverdue(row);
+              const canOpen = isHigherRole || row.assignee_id === currentUser?.id || row.is_mine;
+              const stage = row.status ? stageOf(row.status as never) : 'todo';
+              return (
+                <div key={row.id} className="tr">
+                  <div>
+                    <span className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
+                      {row.priority?.color && <i className="prio" style={{ background: row.priority.color }} title={row.priority.label ?? ''} />}
+                      <span>
+                        {canOpen ? <Link className="name" to={taskPath(row)} state={taskState(row)}>{row.title}</Link> : <span className="name">{row.title}</span>}
+                        {row.parent_title && <span className="subof"> (subtask of {row.parent_title})</span>}
+                      </span>
+                    </span>
+                  </div>
+                  <div>{row.assignee_name ? <span className="row small" style={{ flexWrap: 'nowrap' }}><Avatar name={row.assignee_name} userId={row.assignee_id} size={24} /><FirstName name={row.assignee_name} /></span> : 'Unassigned'}</div>
+                  {several && <div>{row.department_name ?? '–'}</div>}
+                  <div>{row.status ? <span className={`pill s-${stage}`}>{row.status.label}</span> : '–'}</div>
+                  <div>{fmtDate(row.start_date)}</div>
+                  <div>
+                    <span className={late ? 'late' : ''}>{fmtDate(due)}</span>
+                    {row.status?.category === 'done' && row.completed_at && <div className="small fin">Finished {fmtDate(row.completed_at)}</div>}
+                    {late && <div className="small late">Overdue</div>}
+                  </div>
+                  <div>
+                    <b className="num">{row.total_logged_minutes ? fmt(row.total_logged_minutes) : (row as any).estimate_unit === 'hours' ? 'No time logged' : '0 h'}</b>
+                    {row.from_subtasks && <div className="small muted">in subtasks</div>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {flow.bar}
+        </>
+      )}
+    </div>
+  );
+
   /* ── Timesheet rendering ── */
 
   const tsContent = (
@@ -156,7 +300,7 @@ export function TimelinePage() {
           </>
         ) : (
           <>
-            <KpiCard icon={<Clock className="w-4 h-4" />} label="Hours a day on a task" value={tsLoading ? '…' : fmt(mine?.per_task_day_minutes ?? 0)} sub={mine?.days_worked ? `${fmt(mine.per_day_minutes)} a day in all, over ${mine.days_worked} day${mine.days_worked === 1 ? '' : 's'}` : 'no days worked in this period'} color="blue" />
+            <KpiCard icon={<Clock className="w-4 h-4" />} label="Your hours a day on a task" value={tsLoading ? '…' : fmt(mine?.per_task_day_minutes ?? 0)} sub={mine?.days_worked ? `${fmt(mine.per_day_minutes)} a day in all, over ${mine.days_worked} day${mine.days_worked === 1 ? '' : 's'}` : 'no days worked in this period'} color="blue" />
             <KpiCard icon={<CheckCircle2 className="w-4 h-4" />} label="Finished" value={tsLoading ? '…' : String(work.finished)} sub="tasks and subtasks, this period" color="emerald" />
             <KpiCard icon={<CircleDot className="w-4 h-4" />} label="In progress" value={tsLoading ? '…' : String(work.running)} sub="being worked on now" color="violet" />
           </>
@@ -179,7 +323,7 @@ export function TimelinePage() {
           activeCount={(datePreset !== 'month' ? 1 : 0) + (assigneeFilter ? 1 : 0)}
           onReset={() => { setDatePreset('month'); setAssigneeFilter(''); }}
           sort={{ key: sortKey, dir: sortDir, toggle: (k: string) => handleSort(k as any) }}
-          sortOptions={[{ key: 'title', label: 'Task' }, ...(isHigherRole ? [{ key: 'assignee', label: 'Assignee' }] : []), ...(canSwitchDepartment ? [{ key: 'department', label: 'Department' }] : []), { key: 'status', label: 'Status' }, { key: 'start_date', label: 'Start' }, { key: 'due_date', label: 'Due date' }, { key: 'hours', label: 'Hours logged' }]}
+          sortOptions={[{ key: 'title', label: 'Task' }, { key: 'assignee', label: 'Assignee' }, ...(canSwitchDepartment ? [{ key: 'department', label: 'Department' }] : []), { key: 'status', label: 'Status' }, { key: 'start_date', label: 'Start' }, { key: 'due_date', label: 'Due date' }, { key: 'hours', label: hoursLabel }]}
           align="right"
         >
           <FilterField label="Date range">
@@ -191,7 +335,7 @@ export function TimelinePage() {
               ))}
             </div>
           </FilterField>
-          {isHigherRole && (members as any[])?.length > 0 && (
+          {(members as any[])?.length > 0 && (
             <FilterField label="Member">
               <NeuSelect
                 value={assigneeFilter}
@@ -212,14 +356,15 @@ export function TimelinePage() {
             <p className="flex items-center gap-2 text-sm font-extrabold" style={{ color: 'var(--ink)' }}><Phone className="w-4 h-4" style={{ color: 'var(--t-blue)' }} /> Customer calls</p>
             <span className="chip chip-blue">{callsTs.total_calls} call{callsTs.total_calls === 1 ? '' : 's'} · {Math.floor(callsTs.total_minutes / 60)}h {callsTs.total_minutes % 60}m</span>
           </div>
-          <ul className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
-            {callsTs.by_person.map((p) => (
+          <ul key={callPage} className="grid gap-2 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 h-slide">
+            {callsTs.by_person.slice(callPage * 8, callPage * 8 + 8).map((p) => (
               <li key={p.owner_id} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2" style={{ background: 'var(--surface-2)' }}>
-                <span className="min-w-0 break-words text-sm font-semibold" style={{ color: 'var(--ink)' }}><FirstName name={p.owner_name} /></span>
+                <span className="flex min-w-0 items-center gap-2 break-words text-sm font-semibold" style={{ color: 'var(--ink)' }}><Avatar name={p.owner_name} userId={p.owner_id} size={24} /><FirstName name={p.owner_name} /></span>
                 <span className="shrink-0 text-xs font-bold tabular-nums" style={{ color: 'var(--ink-2)' }}>{p.calls} · {Math.floor(p.minutes / 60)}h {p.minutes % 60}m{p.pending_details > 0 ? ` · ${p.pending_details} to fill in` : ''}</span>
               </li>
             ))}
           </ul>
+          <Pager page={callPage} size={8} total={callsTs.by_person.length} onPage={setCallPage} />
         </div>
       )}
 
@@ -241,23 +386,21 @@ export function TimelinePage() {
             <table className="m-brief m-timeline neu-table w-full table-fixed">
               <thead>
                 <tr className="border-b border-[color:var(--line)] bg-[var(--surface-2)]">
-                  <SortTh label="Task" sortKey="title" current={sortKey} dir={sortDir} onSort={handleSort} className="w-[31%] pl-5" />
-                  {isHigherRole && (
-                    <SortTh label="Assignee" sortKey="assignee" current={sortKey} dir={sortDir} onSort={handleSort} className="w-[16%]" />
-                  )}
+                  <SortTh label="Task" sortKey="title" current={sortKey} dir={sortDir} onSort={handleSort} className="w-[28%] pl-5" />
+                  <SortTh label="Assignee" sortKey="assignee" current={sortKey} dir={sortDir} onSort={handleSort} className="w-[16%]" />
                   {canSwitchDepartment && <SortTh label="Department" sortKey="department" current={sortKey} dir={sortDir} onSort={handleSort} className="w-[14%]" />}
                   <SortTh label="Status" sortKey="status" current={sortKey} dir={sortDir} onSort={handleSort} className="w-[11%]" />
                   <SortTh label="Start" sortKey="start_date" current={sortKey} dir={sortDir} onSort={handleSort} className="w-[9%]" />
                   <SortTh label="Due Date" sortKey="due_date" current={sortKey} dir={sortDir} onSort={handleSort} className="w-[10%]" />
-                  <SortTh label="Hours Logged" sortKey="hours" current={sortKey} dir={sortDir} onSort={handleSort} className="w-[9%] pr-5 text-right" />
+                  <SortTh label={hoursLabel} sortKey="hours" current={sortKey} dir={sortDir} onSort={handleSort} className="w-[12%] pr-5 text-right" />
                 </tr>
               </thead>
               <tbody>
-                {sortedTimesheet.map((row) => {
+                {sortedTimesheet.slice(page * 10, page * 10 + 10).map((row) => {
                   const isOverdue = row.status?.category !== 'done' && row.due_date && isTaskOverdue(row);
                   const hours = row.total_logged_minutes / 60;
                   const isSelf = row.assignee_id === currentUser?.id;
-                  const canOpen = isHigherRole || isSelf;
+                  const canOpen = isHigherRole || isSelf || row.is_mine;
 
                   return (
                     <tr key={row.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors group">
@@ -274,22 +417,20 @@ export function TimelinePage() {
                           ) : (
                             <span className="font-medium text-[color:var(--ink)] break-words leading-snug">{row.title}</span>
                           )}
-                          {row.parent_title && <p className="text-[11px]" style={{ color: 'var(--text-faint)' }}>Part of {row.parent_title}</p>}
+                          {row.parent_title && <small style={{ color: 'var(--text-faint)' }}> (subtask of {row.parent_title})</small>}
                           </div>
                         </div>
                       </td>
-                      {isHigherRole && (
-                        <td className="px-3">
-                          {row.assignee_name ? (
-                            <div className="flex items-center gap-2">
-                              <Avatar name={row.assignee_name} userId={row.assignee_id} size={24} />
-                              <span className="text-[color:var(--ink-2)] text-xs break-words leading-snug"><FirstName name={row.assignee_name} /></span>
-                            </div>
-                          ) : (
-                            <span className="text-[color:var(--ink-3)] text-xs">Unassigned</span>
-                          )}
-                        </td>
-                      )}
+                      <td className="px-3">
+                        {row.assignee_name ? (
+                          <div className="flex items-center gap-2">
+                            <Avatar name={row.assignee_name} userId={row.assignee_id} size={24} />
+                            <span className="text-[color:var(--ink-2)] text-xs break-words leading-snug"><FirstName name={row.assignee_name} /></span>
+                          </div>
+                        ) : (
+                          <span className="text-[color:var(--ink-3)] text-xs">Unassigned</span>
+                        )}
+                      </td>
                       {canSwitchDepartment && <td className="px-3 text-xs break-words leading-snug">
                         {row.department_name ?? '—'}
                       </td>}
@@ -330,6 +471,7 @@ export function TimelinePage() {
                             </>
                           )}
                         </span>
+                        {row.from_subtasks && <span className="block text-[10.5px]" style={{ color: 'var(--ink-3)' }}>in subtasks</span>}
                       </td>
                     </tr>
                   );
@@ -339,17 +481,18 @@ export function TimelinePage() {
           </div>
         </div>
       )}
+      {!tsLoading && <Pager page={page} size={10} total={sortedTimesheet.length} onPage={setPage} />}
     </div>
   );
 
   return (
     <div className="space-y-4">
       <TimelineHeader
-        departments={departments}
+        departments={hasOrgWideAccess ? departments : departments?.filter((d) => ownDeptIds.includes(d.id))}
         departmentId={selectedDeptId}
         onChange={setSelectedDeptId}
         lockedDeptName={lockedDeptName}
-        canSwitchDepartment={canSwitchDepartment}
+        canSwitchDepartment={canSwitchDepartment && isHigherRole}
         onRefresh={() => refetch()}
       />
       {tsContent}
@@ -381,7 +524,7 @@ function TimelineHeader({
           <span className="page-banner-ico"><Calendar className="w-5 h-5" /></span>
           <div>
             <h1>Timeline</h1>
-            <p className="text-sm mt-0.5" style={{ color: 'var(--ink-2)' }}>Your tasks and the hours behind them.</p>
+            <p className="text-sm mt-0.5" style={{ color: 'var(--ink-2)' }}>Your team’s tasks and the hours behind them.</p>
           </div>
         </div>
         <div className="relative z-10 flex items-center gap-2">

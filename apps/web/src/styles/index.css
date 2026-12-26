@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap");
 
 @tailwind base;
 @tailwind components;
@@ -47,7 +47,7 @@
   --radius-inner: 12px;
   --radius-ctl: 10px;
   --ctl-h: 2.3rem;
-  --font-sans: "Manrope", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "Figtree", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 
   /* names older components read */
   --page-bg: var(--bg); --panel: var(--bg); --neu-bg: var(--surface); --neu-card: var(--surface-2);
@@ -1627,7 +1627,7 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 }
 .dark .pk-pop { background: var(--pop-bg) !important; border-color: rgba(150, 172, 222, .24) !important; box-shadow: 0 24px 54px -12px rgba(0, 0, 0, .75), 0 0 0 1px rgba(0, 0, 0, .25); }
 .pk-pop .dd-search { margin: 0 0 .35rem; flex-shrink: 0; }
-.pk-list { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; scrollbar-width: thin; padding: 1px; }
+.pk-list { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; overflow-x: hidden; padding: 1px; }
 .pk-opt {
   display: flex; align-items: center; gap: .6rem; width: 100%; min-height: 2.25rem; padding: .45rem .75rem; border-radius: .8rem;
   background: transparent !important; border: 0 !important; color: var(--ink) !important; font: 500 .85rem/1.25 var(--font-sans, inherit); text-align: left; cursor: pointer;
@@ -1888,7 +1888,6 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 999px; }
 .ai-chart-data .ai-table { margin-top: .35rem; }
 
 /* assistant: slim scrollbars that never sit on top of the typing box */
-.ai-body, .ai-input, .ai-table-wrap { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .ai-body::-webkit-scrollbar, .ai-input::-webkit-scrollbar, .ai-table-wrap::-webkit-scrollbar { width: 6px; height: 6px; }
 .ai-body::-webkit-scrollbar-thumb, .ai-input::-webkit-scrollbar-thumb, .ai-table-wrap::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 6px; }
 .ai-body::-webkit-scrollbar-track, .ai-input::-webkit-scrollbar-track, .ai-table-wrap::-webkit-scrollbar-track { background: transparent; }

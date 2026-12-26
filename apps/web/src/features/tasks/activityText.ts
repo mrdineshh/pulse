@@ -1,3 +1,4 @@
+import { fmtMinutes } from '../../lib/utils/duration';
 import { requestReasonText } from './actionRequest';
 import { getOrgHolidays, hoursText, momentLabel, workingMinutesBetween } from '@taskapp/shared-types';
 
@@ -24,13 +25,6 @@ const FIELD_LABELS: Record<string, string> = {
   start_date: 'start date',
   sla_policy_id: 'SLA policy',
 };
-
-function fmtMinutes(minutes: number): string {
-  if (!Number.isFinite(minutes)) return '';
-  const h = Math.floor(minutes / 60);
-  const m = Math.round(minutes % 60);
-  return h > 0 ? `${h}h${m ? ` ${m}m` : ''}` : `${m}m`;
-}
 
 function dateOnly(value: unknown): string {
   if (typeof value !== 'string') return '—';

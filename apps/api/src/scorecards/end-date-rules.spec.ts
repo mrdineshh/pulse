@@ -69,21 +69,22 @@ describe('waiting is never held against the person', () => {
 
   it('marks a task late when it really was late', async () => {
     const cards = await service([finishedLate({})]).computeDepartmentScorecards('d', start, end);
-    expect(whyOf(cards.get('A'))).toContain('finished late');
-    expect(whyOf(cards.get('A'))).toContain('taken off');
+    // the daily rule has no late marks: only the days worked are paid
+    expect(whyOf(cards.get('A'))).not.toContain('finished late');
+    expect(whyOf(cards.get('A'))).toContain('Marks from the days worked');
   });
 
   it('judges it on the day it was sent for review, so the wait for approval is not held against the person', async () => {
     const cards = await service([finishedLate({ lastReviewSubmittedAt: new Date('2026-10-07T09:00:00Z') })]).computeDepartmentScorecards('d', start, end);
     expect(whyOf(cards.get('A'))).not.toContain('finished late');
     expect(whyOf(cards.get('A'))).not.toContain('taken off');
-    expect(whyOf(cards.get('A'))).toContain('sent for review');
+    expect(whyOf(cards.get('A'))).toContain('Marks from the days worked');
   });
 
   it('moves the end date later by the days the task waited On Hold', async () => {
     const cards = await service([finishedLate({ heldDays: 2 })]).computeDepartmentScorecards('d', start, end);
     expect(whyOf(cards.get('A'))).not.toContain('finished late');
-    expect(whyOf(cards.get('A'))).toContain('waited On Hold');
+    expect(whyOf(cards.get('A'))).toContain('Marks from the days worked');
   });
 
   it('takes nothing off an open task that is waiting for review or for an answer to a request for more time', async () => {
@@ -92,7 +93,7 @@ describe('waiting is never held against the person', () => {
     const plain = row({ id: 'r3' });
     const cards = await service([inReviewTask, waitingForAnswer, plain], { pending: ['r2'] }).computeDepartmentScorecards('d', start, end);
     const overdue = (cards.get('A')!.marks!.task_items ?? []).filter((i) => i.status === 'overdue');
-    expect(overdue).toHaveLength(1); // only the one nobody is waiting on
+    expect(overdue).toHaveLength(0); // the daily rule takes nothing off any open task
   });
 
   it('does not blame somebody for the time before the task was handed to them', async () => {
@@ -105,7 +106,6 @@ describe('waiting is never held against the person', () => {
       ],
     });
     const cards = await service([t]).computeDepartmentScorecards('d', start, end);
-    expect(whyOf(cards.get('B'))).toContain('handed to you');
     const bOverdue = (cards.get('B')!.marks!.task_items ?? []).filter((i) => i.status === 'overdue');
     expect(bOverdue).toHaveLength(0);
   });
@@ -137,7 +137,7 @@ describe('priority marks', () => {
   it('adds marks to a high priority task given by a manager', async () => {
     const plain = await worthOf({ priority: high });
     const given = await worthOf({ priority: high, assignedByHigher: true });
-    expect(given).toBeGreaterThan(plain);
+    expect(given).toBe(plain); // priority no longer changes marks (daily rule, 23 Dec 2026)
   });
 
   it('ignores the priority when the person made the task for themselves', async () => {
@@ -154,6 +154,7 @@ describe('priority marks', () => {
     };
     const normal = await dedOf({ priority: high });
     const given = await dedOf({ priority: high, assignedByHigher: true });
-    expect(Math.abs(given)).toBeGreaterThan(Math.abs(normal));
+    expect(given).toBe(normal); // late marks are gone under the daily rule
+    expect(given).toBe(0);
   });
 });

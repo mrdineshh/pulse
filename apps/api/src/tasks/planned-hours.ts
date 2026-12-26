@@ -1,8 +1,8 @@
 /**
- * An hours-per-day task is counted from the clock, with two exceptions where the plan counts without it (the owner's rules of 2026-11-27):
+ * An hours-per-day task is counted from the clock, with one exception where the plan counts without it (the owner's rules of 2026-11-27):
  *  - work entered for dates that had already started: the working days before the day it was typed in count the planned hours each (all the
  *    planned days when both its dates were already over; time already typed in for it counts as part of that plan, never on top);
- *  - the day it is finished counts the planned hours (or what was clocked, if more).
+ *  (the day it is finished counts only what was clocked: changed 2026-12-24, the clock is used exactly)
  * This returns only the minutes to ADD to what was clocked, day by day, so every screen can add the same thing.
  */
 export function plannedHourMinutes(i: {
@@ -68,6 +68,5 @@ export function plannedHourMinutes(i: {
     const last = dayBefore(i.createdKey);
     range(i.startKey, i.finishKey && i.finishKey < last ? i.finishKey : last);
   }
-  if (i.finishKey) add(i.finishKey);
   return out;
 }

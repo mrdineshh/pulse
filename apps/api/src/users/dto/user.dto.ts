@@ -12,7 +12,7 @@ export class InviteUserDto {
   @IsUUID()
   primary_department_id!: string;
 
-  // Work location (docs/10-OPEN-DECISIONS.md §G2) — required at creation, drives which
+  // Work location — required at creation, drives which
   // HolidayCalendar governs this user's business-day/overdue math.
   @IsString()
   @MinLength(1)
@@ -24,7 +24,7 @@ export class InviteUserDto {
   @MaxLength(100)
   work_state!: string;
 
-  // "Reports to" (docs/10-OPEN-DECISIONS.md §G1) — optional since Heads and Management don't
+  // "Reports to" — optional since Heads and Management don't
   // report to a Manager within the department hierarchy.
   @IsOptional()
   @IsUUID()

@@ -21,6 +21,14 @@ import {
   ArrayMaxSize,
 } from 'class-validator';
 
+export class PastHoursDto {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  date!: string;
+
+  @IsNumber()
+  hours!: number;
+}
+
 export class CreateTaskDto {
   @IsString()
   @MinLength(1)
@@ -80,6 +88,14 @@ export class CreateTaskDto {
   @IsOptional()
   @IsBoolean()
   already_completed?: boolean;
+
+  /** An hours-a-day task that starts on a past day: the hours worked on each past working day, so those days count at once. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(31)
+  @ValidateNested({ each: true })
+  @Type(() => PastHoursDto)
+  past_hours?: PastHoursDto[];
 
   @IsOptional()
   @IsDateString()
@@ -214,7 +230,7 @@ export class TransitionTaskDto {
   is_rework?: boolean;
 
   // Required only when the target WorkflowStatus has requires_hold_reason=true
-  // (docs/10-OPEN-DECISIONS.md §H1) — validated in the service, not here, since that's
+  // — validated in the service, not here, since that's
   // conditional on the target status rather than a fixed rule.
   @IsOptional()
   @IsUUID()
@@ -230,6 +246,16 @@ export class TransitionTaskDto {
   @IsOptional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'finished_on must be YYYY-MM-DD' })
   finished_on?: string;
+
+  /** With finished_on: the time it was finished, HH:MM (24 hour, the organization's time). */
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'finished_time must be HH:MM' })
+  finished_time?: string;
+
+  /** Completed outside working hours: the person says it was finished just now. */
+  @IsOptional()
+  @IsBoolean()
+  finished_now?: boolean;
 
   @IsOptional()
   @IsString()
@@ -286,7 +312,7 @@ export class TaskListQueryDto {
   status_id?: string[];
 
   // A single UUID (the common case) or a comma-separated list — the latter powers the "whole
-  // team" drill-down links (docs/10-OPEN-DECISIONS.md §M5: a manager's aggregate Overdue/Over
+  // team" drill-down links (an earlier owner decision: a manager's aggregate Overdue/Over
   // budget count links to every direct report at once, not one person). Always normalized to
   // an array so TasksService only has one shape to handle.
   @IsOptional()
@@ -313,7 +339,7 @@ export class TaskListQueryDto {
   @IsIn(['todo', 'in_progress', 'in_review', 'blocked', 'on_hold', 'done', 'cancelled'])
   stage?: 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'on_hold' | 'done' | 'cancelled';
 
-  // Drill-down filters (docs/10-OPEN-DECISIONS.md §M5) — same business-day-overdue / logged-vs-
+  // Drill-down filters — same business-day-overdue / logged-vs-
   // estimated-budget definitions the team dashboard's stat counts already use, so clicking a
   // dashboard's "Overdue: N" number and landing here shows exactly N tasks, not an
   // approximation. Both computed in-memory (not a DB predicate — the accessor's holiday
@@ -405,6 +431,19 @@ export class BulkTaskActionDto {
   @IsOptional()
   @IsUUID()
   status_id?: string;
+
+  /** Outside working hours, marking several tasks Completed asks when they were finished (see TransitionTaskDto). */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'finished_on must be YYYY-MM-DD' })
+  finished_on?: string;
+
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'finished_time must be HH:MM' })
+  finished_time?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  finished_now?: boolean;
 }
 
 export class ReviewAttachmentItemDto {
@@ -649,4 +688,29 @@ export class UpdateCollaboratorPartDto {
   @IsOptional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'planned_end must be YYYY-MM-DD' })
   planned_end?: string | null;
+}
+
+export class FinishPartDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  part_description?: string;
+
+  /** Outside working hours the last part asks when the task was finished (see TransitionTaskDto). */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'finished_on must be YYYY-MM-DD' })
+  finished_on?: string;
+
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'finished_time must be HH:MM' })
+  finished_time?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  finished_now?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  finish_note?: string;
 }

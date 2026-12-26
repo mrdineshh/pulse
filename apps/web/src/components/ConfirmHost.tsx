@@ -84,7 +84,7 @@ export function ConfirmHost() {
           <p className="mt-1.5 text-sm leading-relaxed text-center" style={{ color: 'var(--text-muted)' }}>{choice.options.message}</p>
           <div className="mt-5 flex flex-col gap-2.5">
             {choice.options.choices.map((c) => (
-              <button key={c.value} type="button" onClick={() => done(c.value)} className={`${c.tone === 'danger' ? 'btn-danger' : c.tone === 'neutral' ? 'btn-neu' : 'btn-primary'} justify-center w-full`}>{c.label}</button>
+              <button key={c.value} type="button" onClick={() => done(c.value)} className={`${c.tone === 'danger' ? 'btn-danger holds' : c.tone === 'neutral' ? 'btn-neu' : 'btn-primary'} justify-center w-full`}>{c.label}</button>
             ))}
             <button type="button" onClick={() => done(null)} className="btn-neu justify-center">{choice.options.cancelLabel ?? 'Cancel'}</button>
           </div>

@@ -20,7 +20,7 @@ export function useReviewQueue(): ReviewItem[] {
   const { data } = useQuery({
     queryKey: ['dashboards', 'review-queue'],
     queryFn: () => apiClient.dashboards.reviewQueue(),
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
     retry: false,
   });
   return data ?? [];
@@ -30,7 +30,7 @@ export function useReviewQueue(): ReviewItem[] {
 export function ReviewQueueList({ items, onPick }: { items: ReviewItem[]; onPick?: () => void }) {
   const navigate = useNavigate();
   return (
-    <ul className="max-h-80 overflow-y-auto">
+    <ul className="max-h-[min(20rem,calc(100dvh-10rem))] overflow-y-auto">
       {items.map((t) => (
         <li key={t.id} style={{ borderBottom: '1px solid var(--neu-dark)' }}>
           <button
@@ -71,11 +71,9 @@ export function ReviewQueueButton() {
 
   return (
     <div ref={ref} className="relative">
-      <button onClick={() => setOpen((v) => !v)} className="nav-icon-btn relative" aria-label={`${items.length} tasks waiting for your review`} title="Waiting for your review">
+      <button onClick={() => setOpen((v) => !v)} className="icon-btn" aria-label={`${items.length} tasks waiting for your review`} title="Waiting for your review">
         <ClipboardCheck className="h-4 w-4" />
-        <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full border-2 border-amber-500 bg-[var(--surface)] px-1 text-[10px] font-bold text-[color:var(--ink)] ">
-          {items.length}
-        </span>
+        <span className="badge">{items.length}</span>
       </button>
       {open && (
         <div

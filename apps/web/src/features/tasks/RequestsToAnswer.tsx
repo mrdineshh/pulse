@@ -1,3 +1,4 @@
+import { fmtMinutes } from '../../lib/utils/duration';
 import { useCanAnswerRequests } from '../../lib/permissions/useCanAnswerRequests';
 import { taskPath, taskState } from '../../lib/utils/taskPath';
 import { useEffect, type ReactNode } from 'react';
@@ -25,7 +26,7 @@ const ACTION_ASK = {
 } as const;
 const CALL_FIELD: Record<string, string> = { customer_name: 'Customer name', call_date: 'Call date', duration_minutes: 'Length', description: 'What was discussed' };
 
-const hm = (m: number) => `${Math.floor(m / 60) ? `${Math.floor(m / 60)}h ` : ''}${m % 60 ? `${m % 60}m` : ''}`.trim() || '0m';
+const hm = fmtMinutes;
 
 function useInbox<T>(key: string, fn: () => Promise<T[]>, enabled: boolean) {
   return useQuery({ queryKey: ['requests-inbox', key], queryFn: () => fn().catch(() => [] as T[]), refetchInterval: 60_000, enabled });
@@ -59,19 +60,16 @@ export function RequestsBadge() {
 function RequestsBadgeBody() {
   const { count } = useRequestsInbox();
   const navigate = useNavigate();
-  if (count === 0) return null;
   return (
     <button
       type="button"
-      onClick={() => navigate('/settings#requests')}
-      className="chip chip-coral relative inline-flex items-center gap-1.5 !px-3 !py-1.5 text-xs font-bold animate-pop-in hover:-translate-y-px"
-      style={{ transition: 'transform 0.2s var(--ease), background-color 0.2s var(--ease)' }}
-      title={`${count} request${count === 1 ? '' : 's'} waiting for your answer: open and approve`}
-      aria-label={`${count} requests waiting for your answer`}
+      onClick={() => navigate('/requests')}
+      className="icon-btn"
+      title={count > 0 ? `${count} request${count === 1 ? '' : 's'} waiting for your answer: open and approve` : 'Requests'}
+      aria-label={count > 0 ? `${count} requests waiting for your answer` : 'Requests'}
     >
-      <Inbox className="h-3.5 w-3.5" />
-      <span className="hidden md:inline">To answer</span>
-      <span className="flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-extrabold" style={{ background: 'var(--solid-coral)', color: 'var(--on-solid)' }}>{count > 99 ? '99+' : count}</span>
+      <Inbox className="i h-4 w-4" />
+      {count > 0 && <span className="badge">{count > 99 ? '99+' : count}</span>}
     </button>
   );
 }

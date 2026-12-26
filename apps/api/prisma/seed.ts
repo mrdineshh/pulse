@@ -51,8 +51,8 @@ const MANAGER_PERMISSIONS = [
   'on_hold_reason.view',
 ] as const;
 
-// Permission bundles for the seeded system roles (docs/03-RBAC-AUTH.md §2.2,
-// docs/10-OPEN-DECISIONS.md §G1/§G3). Head reuses Manager's bundle — the department-wide vs.
+// Permission bundles for the seeded system roles (docs/03-RBAC-AUTH.md §2.2).
+// Head reuses Manager's bundle — the department-wide vs.
 // direct-reports-only difference is scope, computed in application logic, not permission keys.
 const ROLE_PERMISSIONS: Record<(typeof SYSTEM_ROLE_NAMES)[number], readonly string[]> = {
   Admin: permissionKeys,
@@ -177,7 +177,7 @@ async function main() {
   }
   // Allow forward progress through the happy path, plus escape hatches to Blocked/On
   // Hold/Cancelled from anywhere active. Resuming from On Hold is transition-free (no reason
-  // required to leave it) per docs/10-OPEN-DECISIONS.md §H1.
+  // required to leave it).
   const happyPath: [string, string][] = [
     ['todo', 'in_progress'],
     ['todo', 'in_review'],
@@ -241,7 +241,7 @@ async function main() {
   }
 
   console.log('Seeding on-hold reasons...');
-  // Admin-configurable starter list (docs/10-OPEN-DECISIONS.md §H1) — Admins add/edit/remove
+  // Admin-configurable starter list — Admins add/edit/remove
   // from here, this is just a sensible default so the On Hold transition isn't empty on day one.
   for (const label of ['Waiting for Customer', 'Waiting for Third-Party', 'Other']) {
     const existing = await prisma.onHoldReason.findFirst({ where: { label } });
@@ -250,7 +250,7 @@ async function main() {
 
   console.log('Seeding holiday calendar...');
   // Single demo region for now — matches OrganizationSettings' Asia/Kolkata timezone above.
-  // Admin-configurable per docs/10-OPEN-DECISIONS.md §G2; this is just a starting calendar.
+  // Admin-configurable; this is just a starting calendar.
   const calendar = await prisma.holidayCalendar.upsert({
     where: { country_state: { country: 'India', state: 'Karnataka' } },
     update: {},

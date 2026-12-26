@@ -153,7 +153,7 @@ export function GlobalSearch({ autoFocus = false, onDone }: { autoFocus?: boolea
       {open && (
         <div
           className="absolute top-full right-0 z-50 mt-2 overflow-hidden rounded-2xl animate-pop-in"
-          style={{ width: '24rem', maxWidth: 'calc(100vw - 2rem)', background: 'var(--pop-bg)', border: '1px solid var(--line)', boxShadow: 'var(--shadow-pop)' }}
+          style={{ width: '24rem', maxWidth: 'calc(100vw - 2rem)', maxHeight: 'calc(100dvh - 6rem)', overflowY: 'auto', background: 'var(--pop-bg)', border: '1px solid var(--line)', boxShadow: 'var(--shadow-pop)' }}
         >
           {loading && (
             <p className="px-4 py-3 text-sm" style={{ color: 'var(--text-faint)' }}>Searching…</p>

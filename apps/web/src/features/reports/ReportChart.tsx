@@ -212,7 +212,7 @@ interface Props {
   result: ReportRunResult;
   chartType: ReportChartType;
   /** Returns a /tasks?... href for a row, or null if that row has no honest task-list equivalent
-   *  (docs/10-OPEN-DECISIONS.md §M6 — see features/reports/drill.ts for which metrics qualify). */
+   * . */
   drillHref?: (dimensionValue: string | null) => string | null;
   onDrill?: (href: string) => void;
 }

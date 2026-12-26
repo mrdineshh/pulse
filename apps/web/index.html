@@ -16,9 +16,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <!-- the font's style sheet must not hold back the first picture (the loader): it is fetched alongside and switched on when it arrives -->
-    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" />
-    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-    <noscript><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" /></noscript>
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" />
+    <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet" /></noscript>
     <script>
       // The theme is set before anything draws, so there is no flash of the wrong one.
       (function () {
@@ -33,42 +33,19 @@
     </script>
     <style>
       /* shown the instant the page opens, before any script has arrived: the same mark the app uses while it loads, in the same spot */
-      #boot-splash { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; background: #f3f5fa; transition: opacity 0.35s ease; }
+      #boot-splash { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; background: #eef2fb; transition: opacity 0.35s ease; }
       html.dark #boot-splash { background: #0e1932; }
       #boot-splash.boot-splash-leave { opacity: 0; pointer-events: none; }
-      #boot-splash .pm { position: relative; width: 104px; height: 104px; display: flex; align-items: center; justify-content: center; }
-      #boot-splash .ring { position: absolute; inset: 0; border-radius: 50%;
-        -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3.3px), #000 calc(100% - 2.8px));
-        mask: radial-gradient(farthest-side, transparent calc(100% - 3.3px), #000 calc(100% - 2.8px)); }
-      #boot-splash .track { background: rgba(61, 91, 255, 0.12); }
-      #boot-splash .arc { background: conic-gradient(from 0deg, transparent 0deg, transparent 80deg, rgba(61, 91, 255, 0.35) 210deg, #3d5bff 360deg); animation: bootTurn 1.6s linear infinite; }
-      #boot-splash .head { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 50% 1.65px, #3d5bff 1.65px, transparent 2.25px); animation: bootTurn 1.6s linear infinite; }
-      #boot-splash svg { position: relative; overflow: visible; }
-      #boot-splash path { fill: none; stroke: #3d5bff; stroke-linecap: round; stroke-linejoin: round; }
-      #boot-splash .beat { position: relative; width: 64px; height: 46px; }
-      #boot-splash .beat svg { display: block; position: static; }
-      #boot-splash .rest { opacity: 0.16; }
-      #boot-splash .rest path { stroke-width: 2; }
-      #boot-splash .draw path { stroke-width: 2.4; }
-      #boot-splash .on { position: absolute; inset: -4px; overflow: hidden; animation: bootSlide 1.6s linear infinite; }
-      #boot-splash .still { position: absolute; inset: 0; padding: 4px; animation: bootCounter 1.6s linear infinite; }
-      @keyframes bootTurn { to { transform: rotate(360deg); } }
-      @keyframes bootSlide { 0% { transform: translateX(-100%); } 55%, 75% { transform: translateX(0); } 100% { transform: translateX(100%); } }
-      @keyframes bootCounter { 0% { transform: translateX(100%); } 55%, 75% { transform: translateX(0); } 100% { transform: translateX(-100%); } }
-      @media (prefers-reduced-motion: reduce) { #boot-splash .arc, #boot-splash .head, #boot-splash .on, #boot-splash .still { animation: none; } }
+      #boot-splash svg { width: 184px; overflow: visible; fill: none; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+      #boot-splash .base { stroke: rgba(29, 91, 216, 0.14); }
+      #boot-splash .run { stroke: #1d5bd8; stroke-dasharray: 45 55; animation: bootTrace 1.3s linear infinite; }
+      @keyframes bootTrace { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+      @media (prefers-reduced-motion: reduce) { #boot-splash .run { animation: none; } }
     </style>
   </head>
   <body>
     <div id="boot-splash" role="status" aria-label="Loading">
-      <div class="pm">
-        <span class="ring track"></span>
-        <span class="ring arc"></span>
-        <span class="head"></span>
-        <div class="beat" aria-hidden="true">
-          <svg class="rest" width="64" height="46" viewBox="1 5 30 22"><path d="M3 16h6.5l3.2-8 6.4 16 3.2-8H29" /></svg>
-          <div class="on"><div class="still"><svg class="draw" width="64" height="46" viewBox="1 5 30 22"><path d="M3 16h6.5l3.2-8 6.4 16 3.2-8H29" /></svg></div></div>
-        </div>
-      </div>
+      <svg viewBox="0 0 260 120" aria-hidden="true"><path class="base" d="M4 60h62l13-15 11 15h18l13-48 22 92 20-70 13 26h20l14-14 12 14h34" /><path class="run" pathLength="100" d="M4 60h62l13-15 11 15h18l13-48 22 92 20-70 13 26h20l14-14 12 14h34" /></svg>
     </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>

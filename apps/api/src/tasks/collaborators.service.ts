@@ -465,7 +465,7 @@ export class CollaboratorsService {
 
   // ── finishing a part ─────────────────────────────────────────────────────
 
-  async finishPart(user: AccessTokenPayload, taskId: string, body: { part_description?: string } = {}) {
+  async finishPart(user: AccessTokenPayload, taskId: string, body: { part_description?: string; finished_on?: string; finished_time?: string; finished_now?: boolean; finish_note?: string } = {}) {
     const task = await this.task(taskId);
     await this.tasks.get(user, taskId);
     if (isGroupProject(task)) throw new BadRequestException('A group project has no separate parts: complete the task itself when the work is done.');
@@ -490,12 +490,16 @@ export class CollaboratorsService {
     const pending = all.some((r) => r.status === 'invited');
 
     // Stop their clock and record what they logged during their turn.
-    await this.tasks.bankTimerForHandoff(taskId, row.userId, 'Auto-logged: part finished');
+    // The last part completes the task: when it was finished is settled (or asked) before anything is changed.
+    const { claimedDay, finishedAt } = !next && !pending
+      ? await this.tasks.resolveFinish(user, await this.tasks.get(user, taskId) as never, { finishedOn: body.finished_on, finishedTime: body.finished_time, finishedNow: body.finished_now, ask: true })
+      : { claimedDay: null, finishedAt: null };
+    await this.tasks.bankTimerForHandoff(taskId, row.userId, 'Auto-logged: part finished', finishedAt ?? undefined);
     const logged = await this.prisma.timeLog.aggregate({ where: { taskId, userId: row.userId, loggedAt: { gte: row.startedAt ?? new Date(0) } }, _sum: { minutes: true } });
     const markDone = () =>
       this.prisma.taskCollaborator.update({
         where: { id: row!.id },
-        data: { part: 'done', finishedAt: new Date(), minutesLogged: logged._sum.minutes ?? 0, estimateUnit: task.estimateUnit, estimateValue: task.estimateValue },
+        data: { part: 'done', finishedAt: finishedAt ?? (claimedDay ? new Date(`${claimedDay}T12:00:00.000Z`) : new Date()), minutesLogged: logged._sum.minutes ?? 0, estimateUnit: task.estimateUnit, estimateValue: task.estimateValue },
       });
 
     const finisher = await this.prisma.user.findUnique({ where: { id: row.userId }, select: { fullName: true } });
@@ -532,7 +536,7 @@ export class CollaboratorsService {
       if (!done) throw new BadRequestException("This task's workflow has no Completed status.");
       await markDone(); // so the completion check below sees nobody left waiting
       try {
-        await this.tasks.transition(user, taskId, done.id);
+        await this.tasks.transition(user, taskId, done.id, undefined, undefined, { finishedOn: body.finished_on, finishedTime: body.finished_time, finishedNow: body.finished_now, finishNote: body.finish_note, ask: true });
       } catch (err) {
         await this.prisma.taskCollaborator.update({ where: { id: row.id }, data: { part: 'active', finishedAt: null } });
         throw err;

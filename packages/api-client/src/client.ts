@@ -112,6 +112,9 @@ export interface CallOvertimeRequest {
   decided_at: string | null;
 }
 
+/** When a task was really finished: just now, or an earlier day (and, outside working hours, the time). */
+export interface FinishAnswer { finished_on?: string; finished_time?: string; finished_now?: boolean; finish_note?: string }
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -417,12 +420,13 @@ export function createApiClient(config: ApiClientConfig) {
       google: (token: string) => request<{ access_token: string; refresh_token: string }>('POST', '/auth/google', { token }),
       dev: (token: string) => request<{ access_token: string; refresh_token: string }>('POST', '/auth/dev', { token }),
       logout: () => request<{ success: boolean }>('POST', '/auth/logout'),
+      /** A fresh session from an existing one (the phone app signing in with the session of the phone's browser). */
+      refresh: (refresh_token: string) => request<{ access_token: string; refresh_token: string }>('POST', '/auth/refresh', { refresh_token }, { skipAuthRetry: true }),
     },
     me: {
       get: () => request<CurrentUser & { roles: { id: string; name: string }[] }>('GET', '/me'),
       update: (data: { full_name?: string; avatar_url?: string | null }) => request('PATCH', '/me', data),
       avatars: () => request<{ id: string; full_name: string; avatar_url: string }[]>('GET', '/users/avatars'),
-      registerPushToken: (pushToken: string) => request<{ success: boolean }>('POST', '/me/push-token', { push_token: pushToken }),
       markOnboarded: () => request<{ success: boolean }>('POST', '/me/onboarded'),
       notificationPreferences: () => request<NotificationPreference[]>('GET', '/me/notification-preferences'),
       updateNotificationPreferences: (preferences: NotificationPreference[]) =>
@@ -523,7 +527,7 @@ export function createApiClient(config: ApiClientConfig) {
         request<TaskCollaboration | { accepted: false }>('POST', `/tasks/${taskId}/collaborators/respond`, { accept, part_description: partDescription }),
       updatePart: (taskId: string, userId: string, input: { part_description?: string; planned_start?: string | null; planned_end?: string | null }) =>
         request<TaskCollaboration>('PATCH', `/tasks/${taskId}/collaborators/${userId}`, input),
-      finishPart: (taskId: string, partDescription?: string) => request<TaskCollaboration & { outcome: 'handed_over' | 'completed' | 'waiting_for_invites'; on_hold?: boolean }>('POST', `/tasks/${taskId}/collaborators/finish-part`, partDescription ? { part_description: partDescription } : {}),
+      finishPart: (taskId: string, partDescription?: string, finish?: FinishAnswer) => request<TaskCollaboration & { outcome: 'handed_over' | 'completed' | 'waiting_for_invites'; on_hold?: boolean }>('POST', `/tasks/${taskId}/collaborators/finish-part`, { ...(partDescription ? { part_description: partDescription } : {}), ...finish }),
       remove: (taskId: string, userId: string) => request<TaskCollaboration>('DELETE', `/tasks/${taskId}/collaborators/${userId}`),
     },
     calls: {
@@ -533,7 +537,7 @@ export function createApiClient(config: ApiClientConfig) {
         const query = qs.toString();
         return request<CustomerCall[]>('GET', `/calls${query ? `?${query}` : ''}`);
       },
-      summary: (params: { department_id?: string; owner_id?: string; from?: string; to?: string } = {}) => {
+      summary: (params: { department_id?: string; owner_id?: string; from?: string; to?: string; team?: '1' } = {}) => {
         const qs = new URLSearchParams();
         for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
         const query = qs.toString();
@@ -608,11 +612,11 @@ export function createApiClient(config: ApiClientConfig) {
       update: (id: string, data: Record<string, unknown>) => request<TaskWithDetails>('PATCH', `/tasks/${id}`, data),
       remove: (id: string) => request<{ success: boolean }>('DELETE', `/tasks/${id}`),
       assign: (id: string, assigneeId: string | null, endDate?: { new_due_date: string; date_reason: string }) => request<Task>('POST', `/tasks/${id}/assign`, { assignee_id: assigneeId, ...endDate }),
-      transition: (id: string, toStatusId: string, onHoldReasonId?: string, onHoldNote?: string, finish?: { finished_on?: string; finish_note?: string }, endDate?: { new_due_date: string; date_reason: string; is_rework?: boolean }) =>
+      transition: (id: string, toStatusId: string, onHoldReasonId?: string, onHoldNote?: string, finish?: FinishAnswer, endDate?: { new_due_date: string; date_reason: string; is_rework?: boolean }) =>
         request<Task | { pending_approval: true; approval_step: ApprovalStep }>(
           'POST',
           `/tasks/${id}/transition`,
-          { to_status_id: toStatusId, on_hold_reason_id: onHoldReasonId, on_hold_note: onHoldNote || undefined, finished_on: finish?.finished_on, finish_note: finish?.finish_note, ...endDate },
+          { to_status_id: toStatusId, on_hold_reason_id: onHoldReasonId, on_hold_note: onHoldNote || undefined, ...finish, ...endDate },
         ),
       activity: (id: string) => request<ActivityLogEntry[]>('GET', `/tasks/${id}/activity`),
       comments: (id: string) => request<TaskComment[]>('GET', `/tasks/${id}/comments`),
@@ -671,7 +675,7 @@ export function createApiClient(config: ApiClientConfig) {
         action: 'reassign' | 'transition' | 'archive' | 'delete';
         assignee_id?: string | null;
         status_id?: string;
-      }) => request<{ succeeded: number; failed: number; results: { id: string; ok: boolean; error?: string }[] }>('POST', '/tasks/bulk', payload),
+      } & FinishAnswer) => request<{ succeeded: number; failed: number; results: { id: string; ok: boolean; error?: string }[] }>('POST', '/tasks/bulk', payload),
       /** Manager review decision — approve (→ done) or request_changes (→ to-do), with optional reference attachments. */
       reviewAction: (
         id: string,
@@ -702,7 +706,7 @@ export function createApiClient(config: ApiClientConfig) {
       decideActionRequest: (id: string, decision: 'approved' | 'rejected', reviewerNote?: string, keepMarks?: boolean) =>
         request<{ success: boolean; decision: string }>('POST', `/tasks/action-requests/${id}/decide`, { decision, reviewer_note: reviewerNote, keep_marks: keepMarks }),
       /** Timesheet — aggregated time-log summary per task (one row per task). Role-scoped automatically. */
-      timesheetRows: (params?: { department_id?: string; from?: string; to?: string; user_id?: string }) =>
+      timesheetRows: (params?: { department_id?: string; from?: string; to?: string; user_id?: string; team?: '1' }) =>
         request<{
           id: string;
           title: string;
@@ -719,6 +723,11 @@ export function createApiClient(config: ApiClientConfig) {
           completed_at?: string | null;
           estimate_unit: string | null;
           parent_title?: string | null;
+          is_mine?: boolean;
+          is_group?: boolean;
+          is_overdue?: boolean;
+          effective_due_date?: string | null;
+          parent_task_id?: string | null;
           total_logged_minutes: number;
         }[]>('GET', `/tasks/timesheet${qs(params)}`),
       /** Per-employee drilldown — all tasks + expanded time-log entries for one user. */
@@ -869,6 +878,7 @@ export function createApiClient(config: ApiClientConfig) {
         }),
       /** List all bug reports — admin only (user.manage permission required). */
       list: () => request<unknown[]>('GET', '/bug-reports'),
+      screenshot: (id: string) => request<{ screenshot_base64: string | null }>('GET', `/bug-reports/${id}/screenshot`),
       /** Mark a report fixed (or reopen it) — admin only. */
       resolve: (id: string, resolved: boolean) => request<{ success: boolean }>('PATCH', `/bug-reports/${id}/resolve`, { resolved }),
     },

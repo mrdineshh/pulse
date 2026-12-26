@@ -118,7 +118,7 @@ interface Props {
 }
 
 /**
- * Shared date-range filter (docs/10-OPEN-DECISIONS.md §M9) — replaces every ad-hoc pair of raw
+ * Shared date-range filter — replaces every ad-hoc pair of raw
  * `<input type="date">` fields with one preset dropdown + a "Custom range" fallback. Always
  * returns a resolved concrete [start, end] alongside the chosen preset key (or null for
  * custom), so callers needing a live-recomputing preset (e.g. a saved/scheduled report's "this

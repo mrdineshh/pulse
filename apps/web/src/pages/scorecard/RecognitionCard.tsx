@@ -13,7 +13,7 @@ const TIER_COLOR: Record<string, string> = { bronze: '#0e4eb4', silver: '#64748b
  * Recognition on top of marks: the medals (Gold, Silver and Bronze go to the top three of a department each month), badges and streaks worked out from what was
  * really done, and thanks from the team. None of it changes the marks.
  */
-export function RecognitionCard({ userId, data, viewingOther, range }: { userId: string; data: Scorecard; viewingOther: boolean; range?: { start: string; end: string } }) {
+export function RecognitionCard({ userId, data, viewingOther, range, desk = false }: { userId: string; data: Scorecard; viewingOther: boolean; range?: { start: string; end: string }; /** the wide layout's card */ desk?: boolean }) {
   const qc = useQueryClient();
   const { data: rec } = useQuery({ queryKey: ['recognition', userId, range?.start, range?.end], queryFn: () => apiClient.recognition.forUser(userId, range), staleTime: 60_000 });
   const [open, setOpen] = useState(false);
@@ -29,7 +29,16 @@ export function RecognitionCard({ userId, data, viewingOther, range }: { userId:
   const next = reward?.next ?? null;
   const color = tier ? TIER_COLOR[tier.key] ?? '#3d5bff' : 'var(--ink-3)';
   return (
-    <section className="neu-card space-y-4">
+    <section className={desk ? 'card space-y-3' : 'neu-card space-y-4'}>
+      {desk ? (
+        <>
+          <header>
+            <h2 className="row"><span className="hicon hi-trophy"><Trophy className="i" /></span>{tier ? `${tier.label} level` : 'Recognition'}</h2>
+            {viewingOther && rec?.can_give && <button type="button" className="btn small" onClick={() => setOpen((v) => !v)}><Heart className="i" />{rec.giver_is_leader ? 'Appreciate' : 'Say thanks'}</button>}
+          </header>
+          <p className="small">{next ? `${next.points_needed} more score point${next.points_needed === 1 ? '' : 's'} to reach ${next.label} (a score of ${next.min_score}).` : tier ? 'The highest level. Well done.' : 'Your medal, badges and thanks for this period.'}{reward?.provisional ? <span className="muted"> So far this period.</span> : null}</p>
+        </>
+      ) : (
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className={`tile ${tier ? (tier.key === 'gold' ? 'tile-amber' : tier.key === 'silver' ? 'tile-sky' : 'tile-rose') : 'tile-violet'} !w-11 !h-11 !rounded-2xl`}><Trophy className="h-5 w-5" /></span>
@@ -44,6 +53,7 @@ export function RecognitionCard({ userId, data, viewingOther, range }: { userId:
           <button type="button" onClick={() => setOpen((v) => !v)} className="btn-neu !py-1.5 !text-xs gap-1.5"><Heart className="h-3.5 w-3.5" /> {rec.giver_is_leader ? 'Appreciate' : 'Say thanks'}</button>
         )}
       </div>
+      )}
 
       {open && (
         <div className="space-y-2 rounded-2xl p-3" style={{ background: 'var(--surface-2)' }}>

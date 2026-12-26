@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { JobLockService } from '../common/job-lock.service';
@@ -17,9 +17,8 @@ import { getOrgHolidays } from '@taskapp/shared-types';
  * only for local development (RUN_INLINE_JOBS=false disables it).
  */
 @Injectable()
-export class TimerSweeperService implements OnModuleInit, OnModuleDestroy {
+export class TimerSweeperService {
   private readonly logger = new Logger(TimerSweeperService.name);
-  private timer?: ReturnType<typeof setInterval>;
   private readonly LOCK_KEY = 1_795_403_127;
 
   constructor(
@@ -30,23 +29,7 @@ export class TimerSweeperService implements OnModuleInit, OnModuleDestroy {
     private readonly tasks: TasksService,
   ) {}
 
-  onModuleInit() {
-    if (this.config.get<string>('RUN_INLINE_JOBS') === 'false') {
-      this.logger.log('Inline jobs disabled. Timer sweeper runs via /internal/jobs/tick.');
-      return;
-    }
-    const intervalMs = Number(this.config.get<string>('TIMER_SWEEPER_INTERVAL_MS') ?? 60 * 1_000);
-    this.timer = setInterval(() => {
-      this.runSweep().catch((err) =>
-        this.logger.error('Timer sweep failed: ' + (err instanceof Error ? err.message : err), err?.stack),
-      );
-    }, intervalMs);
-    this.logger.log(`Timer sweeper started (interval=${intervalMs}ms, max=${this.maxSessionMinutes}min)`);
-  }
 
-  onModuleDestroy() {
-    if (this.timer) clearInterval(this.timer);
-  }
 
   private get maxSessionMinutes(): number {
     return Number(this.config.get<string>('MAX_TIMER_SESSION_MINUTES') ?? 1440);

@@ -37,7 +37,7 @@ export class UpdateDepartmentDto {
   @IsBoolean()
   is_active?: boolean;
 
-  /// Department Head (docs/10-OPEN-DECISIONS.md §G1) — must be a user who exists; the DB's
+  /// Department Head — must be a user who exists; the DB's
   /// unique constraint on Department.headUserId rejects assigning someone already Head
   /// elsewhere.
   @IsOptional()

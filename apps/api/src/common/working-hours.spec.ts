@@ -48,7 +48,7 @@ describe('email template', () => {
       tag: { text: 'Review needed', tone: 'amber' },
     });
     expect(html).toContain('Pulse');
-    expect(html).toContain('#3d5bff'); // the app's blue
+    expect(html).toContain('#1d5bd8'); // the app's blue
     expect(html).toContain('Review &lt;now&gt;'); // never raw user text
     expect(html).toContain('First &amp; foremost');
     expect(html).toContain('Quote &quot;Q4&quot;');
@@ -92,7 +92,7 @@ describe('email template', () => {
     expect(html).toContain('▲ +3'); // the change since the last bar
     expect(html).toContain('Against your best');
     expect(html).not.toContain('How it adds up'); // the tiles and headings already give the counts
-    expect(html).toContain('#e2566c'); // the overdue list is red (coral)
+    expect(html).toContain('#d9485f'); // the overdue list is red (coral)
     expect(html).not.toMatch(/<script|<canvas|<svg/i);
   });
 

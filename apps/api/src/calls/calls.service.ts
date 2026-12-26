@@ -1,3 +1,4 @@
+import { indianDate } from '../notifications/messages';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -116,7 +117,7 @@ export class CallsService {
     const others = await this.prisma.customerCall.findMany({ where: { ownerId, callDate: toDate(ymd), deletedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { durationMinutes: true } });
     const already = others.reduce((sum, c) => sum + c.durationMinutes, 0);
     if (already + minutes > CALL_DAY_MAX_MINUTES) {
-      throw new BadRequestException(`Calls on one day cannot be more than 8 hours in all. ${ymd.split('-').reverse().join('-')} already has ${hoursText(already)}.`);
+      throw new BadRequestException(`Calls on one day cannot be more than 8 hours in all. ${indianDate(ymd)} already has ${hoursText(already)}.`);
     }
   }
 
@@ -150,12 +151,15 @@ export class CallsService {
    * Calls counted for the timesheet and timeline: per person (count, minutes, how many still wait for details) and per day, for the same people the
    * person may see in the calls list. Call time is shown beside task hours and is never added into them.
    */
-  async summary(user: AccessTokenPayload, q: { department_id?: string; owner_id?: string; from?: string; to?: string }) {
+  async summary(user: AccessTokenPayload, q: { department_id?: string; owner_id?: string; from?: string; to?: string; team?: boolean }) {
+    // the Timeline's team view: also the primary department's totals, without which customers were called
+    const me = q.team && !user.hasOrgWideRole ? await this.prisma.user.findUnique({ where: { id: user.sub }, select: { primaryDepartmentId: true } }) : null;
+    const scope: Prisma.CustomerCallWhereInput = me?.primaryDepartmentId ? { OR: [this.scopeWhere(user), { departmentId: me.primaryDepartmentId }] } : this.scopeWhere(user);
     const rows = await this.prisma.customerCall.findMany({
       where: {
         deletedAt: null,
         AND: [
-          this.scopeWhere(user),
+          scope,
           q.department_id ? { departmentId: q.department_id } : {},
           q.owner_id ? { ownerId: q.owner_id } : {},
           q.from || q.to ? { callDate: { ...(q.from ? { gte: toDate(q.from) } : {}), ...(q.to ? { lte: toDate(q.to) } : {}) } } : {},
@@ -172,7 +176,7 @@ export class CallsService {
       people.set(r.ownerId, p);
       const key = r.callDate.toISOString().slice(0, 10);
       const d = days.get(key) ?? { date: key, calls: 0, minutes: 0, customers: [] };
-      d.calls++; d.minutes += r.durationMinutes; if (d.customers.length < 6) d.customers.push(r.customerName);
+      d.calls++; d.minutes += r.durationMinutes; if (d.customers.length < 6 && !me) d.customers.push(r.customerName);
       days.set(key, d);
     }
     return {
@@ -454,7 +458,8 @@ export class CallsService {
     if (!this.isAdmin(user) && !this.isManagerIn(user, req.call.departmentId)) throw new ForbiddenException('Only a manager of this department or an admin can decide this.');
     const reason = note?.trim() || null;
     if (decision === 'rejected' && !reason) throw new BadRequestException('Add a short reason so the person knows why it was declined.');
-    await this.prisma.callOvertimeRequest.update({ where: { id: requestId }, data: { status: decision, reviewerId: user.sub, reviewerNote: reason, decidedAt: new Date() } });
+    const claimed = await this.prisma.callOvertimeRequest.updateMany({ where: { id: requestId, status: 'pending' }, data: { status: decision, reviewerId: user.sub, reviewerNote: reason, decidedAt: new Date() } });
+    if (claimed.count === 0) throw new BadRequestException('This request has already been decided.');
     await this.notifications.tellManagerOfHeadDecision({ requesterId: req.userId, deciderId: user.sub, what: `${req.call.customerName} (call overtime)`, decision });
     if (req.userId !== user.sub) await this.notifications.notify(req.userId, 'overtime_decided', { callId: req.callId, taskTitle: req.call.customerName, decision, day: toYmd(req.call.callDate), comment: reason }, ['in_app']);
     return { success: true, decision };

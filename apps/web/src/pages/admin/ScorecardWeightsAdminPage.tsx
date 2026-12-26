@@ -1,4 +1,5 @@
-﻿import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Check } from 'lucide-react';
 import {
   DEFAULT_SCORECARD_SETTINGS,
   DEFAULT_SCORECARD_STYLES,
@@ -10,7 +11,6 @@ import {
   type ScorecardStyle,
   type ScorecardStyleKey,
 } from '@taskapp/shared-types';
-import { NeuSelect } from '../../components/NeuSelect';
 import { useDepartments, useScorecardConfig, useUpdateScorecardConfig } from '../../features/tasks/hooks';
 import { ContentLoader } from '../../components/ui/ContentLoader';
 
@@ -93,171 +93,74 @@ export function ScorecardWeightsAdminPage() {
     });
   }
 
+  const row = (label: string, hint: string, control: ReactNode, unit = '') => (
+    <label key={label} className="rule">
+      <span><b>{label}</b><span className="small muted">{hint}</span></span>
+      <span className="rule-v">{control}<small className="muted">{unit}</small></span>
+    </label>
+  );
+  const box = (value: number, onChange: (v: number) => void, min = 0, max?: number, step = 1) => (
+    <input type="number" className="field" value={value} min={min} max={max} step={step} onChange={(e) => onChange(Math.max(min, max === undefined ? num(e.target.value) : Math.min(max, num(e.target.value))))} />
+  );
+  const card = (title: string, hint: string, children?: ReactNode) => (
+    <section className="card">
+      <header><h2 className="row">{title}</h2></header>
+      {hint && <p className="small muted">{hint}</p>}
+      {children}
+    </section>
+  );
+  const vs = extra.variable_scoring ?? DEFAULT_VARIABLE_SCORING;
+  const setVs = (p: Partial<typeof vs>) => setExtra({ ...extra, variable_scoring: { ...DEFAULT_VARIABLE_SCORING, ...vs, ...p } });
+  const days = style.task_basis === 'days';
+
   return (
-    <div className="space-y-4">
-      <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-        How scores are worked out for each kind of team.
-      </p>
-
-      <NeuSelect className="w-full md:hidden" value={active} onChange={(v) => setActive(v as typeof active)} options={KEYS.map((k) => ({ value: k, label: SCORECARD_STYLE_LABELS[k].label }))} />
-      <div className="flex flex-wrap gap-2 max-md:hidden">
-        {KEYS.map((k) => (
-          <button key={k} type="button" onClick={() => setActive(k)} className={`pill !py-1.5 !px-4 !text-sm ${active === k ? 'active' : ''}`}>{SCORECARD_STYLE_LABELS[k].label}</button>
-        ))}
+    <div className="stack">
+      <p className="small muted">How scores are worked out for each kind of team.</p>
+      <div className="seg" role="group" aria-label="Style">
+        {KEYS.map((k) => <button key={k} type="button" aria-pressed={active === k} onClick={() => setActive(k)}>{SCORECARD_STYLE_LABELS[k].label}</button>)}
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2 items-start">
-      <div className="space-y-4 min-w-0">
-      <div className="neu-card !p-4 space-y-3">
-        <p className="text-xs" style={{ color: 'var(--text-faint)' }}>{SCORECARD_STYLE_LABELS[active].hint}</p>
-        {typeof style.task_share_pct === 'number' && typeof style.call_bonus_pct !== 'number' && (
-          <label className="flex items-center justify-between gap-4">
-            <span className="min-w-0">
-              <span className="block text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Weight of tasks for the team</span>
-              <span className="block text-xs" style={{ color: 'var(--text-faint)' }}>The rest ({100 - style.task_share_pct}%) is calls.</span>
-            </span>
-            <span className="flex items-center gap-2 shrink-0">
-              <input type="number" step="5" min="1" max="99" value={style.task_share_pct} onChange={(e) => patch({ task_share_pct: Math.min(99, Math.max(1, num(e.target.value))) })} className="neu-input !w-24 text-right" />
-              <span className="text-xs w-16" style={{ color: 'var(--text-muted)' }}>% tasks</span>
-            </span>
-          </label>
-        )}
-        {typeof style.call_bonus_pct === 'number' && (
-          <label className="flex items-center justify-between gap-4">
-            <span className="min-w-0">
-              <span className="block text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Calls can recover up to</span>
-              <span className="block text-xs" style={{ color: 'var(--text-faint)' }}>Share of the points still missing from 100.</span>
-            </span>
-            <span className="flex items-center gap-2 shrink-0">
-              <input type="number" step="1" min="0" max="50" value={style.call_bonus_pct} onChange={(e) => patch({ call_bonus_pct: Math.min(50, num(e.target.value)) })} className="neu-input !w-24 text-right" />
-              <span className="text-xs w-16" style={{ color: 'var(--text-muted)' }}>%</span>
-            </span>
-          </label>
-        )}
-        <label className="flex items-center justify-between gap-4">
-          <span className="min-w-0">
-            <span className="block text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Marks for a typical call</span>
-            <span className="block text-xs" style={{ color: 'var(--text-faint)' }}>Paid for the length of the call.</span>
-          </span>
-          <span className="flex items-center gap-2 shrink-0">
-            <input type="number" step="0.5" min="0" value={style.call_points} onChange={(e) => patch({ call_points: num(e.target.value) })} className="neu-input !w-24 text-right" />
-            <span className="text-xs w-16" style={{ color: 'var(--text-muted)' }}>marks</span>
-          </span>
-        </label>
-        <label className="flex items-center justify-between gap-4">
-          <span className="min-w-0">
-            <span className="block text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Tasks are counted by</span>
-            <span className="block text-xs" style={{ color: 'var(--text-faint)' }}>Days suit long work. Tasks suit tickets.</span>
-          </span>
-          <div className="w-52 shrink-0">
-            <NeuSelect value={style.task_basis} onChange={(v) => patch({ task_basis: v as 'days' | 'tasks' })} options={[{ value: 'days', label: 'Working days of work' }, { value: 'tasks', label: 'Each task / ticket the same' }]} compact style={{ width: '100%' }} />
-          </div>
-        </label>
-        <label className="flex items-center justify-between gap-4">
-          <span className="min-w-0">
-            <span className="block text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{style.task_basis === 'days' ? 'Marks for each working day of work' : 'Marks for each finished task'}</span>
-            <span className="block text-xs" style={{ color: 'var(--text-faint)' }}>{style.task_basis === 'days' ? 'An hours task counts as its hours over 8.' : 'Every finished task or ticket earns this, whatever its size or priority.'}</span>
-          </span>
-          <span className="flex items-center gap-2 shrink-0">
-            <input type="number" step="0.5" min="0" value={style.task_points} onChange={(e) => patch({ task_points: num(e.target.value) })} className="neu-input !w-24 text-right" />
-            <span className="text-xs w-16" style={{ color: 'var(--text-muted)' }}>marks</span>
-          </span>
-        </label>
-      </div>
-      <div className="neu-card !p-4 space-y-3">
-        <div>
-          <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>Which style each department uses</p>
-          <p className="text-xs" style={{ color: 'var(--text-faint)' }}>Only GCP-Tech and Pre-sales have rules so far. Until you choose one, any other department just logs tasks and is not scored.</p>
+      <div className="rules">
+        <div className="stack">
+          {card(SCORECARD_STYLE_LABELS[active].label, SCORECARD_STYLE_LABELS[active].hint, <>
+            {typeof style.task_share_pct === 'number' && typeof style.call_bonus_pct !== 'number' && row('Weight of tasks for the team', `The rest (${100 - style.task_share_pct}%) is calls.`, box(style.task_share_pct, (v) => patch({ task_share_pct: v }), 1, 99, 5), '% tasks')}
+            {typeof style.call_bonus_pct === 'number' && row('Calls can recover up to', 'Share of the points still missing from 100.', box(style.call_bonus_pct, (v) => patch({ call_bonus_pct: v }), 0, 50), '%')}
+            {row('Marks for a typical call', 'Paid for the length of the call.', box(style.call_points, (v) => patch({ call_points: v }), 0, undefined, 0.5), 'marks')}
+            {row('Tasks are counted by', 'Days suit long work. Tasks suit tickets.', (
+              <select className="field" value={style.task_basis} onChange={(e) => patch({ task_basis: e.target.value as 'days' | 'tasks' })}>
+                <option value="days">Working days of work</option>
+                <option value="tasks">Each task / ticket the same</option>
+              </select>
+            ))}
+            {row(days ? 'Marks for each working day of work' : 'Marks for each finished task', days ? 'An hours task counts as its hours over 8.' : 'Every finished task or ticket earns this, whatever its size or priority.', box(style.task_points, (v) => patch({ task_points: v }), 0, undefined, 0.5), 'marks')}
+          </>)}
+          {card('Quality rules for every department', '', RULES.map((r) => row(r.label, r.hint, box(rules[r.key], (v) => setRules({ ...rules, [r.key]: v }), 0, undefined, r.step), r.unit)))}
         </div>
-        <ul className="space-y-2">
-          {(departments ?? []).map((d: any) => {
+        <div className="stack">
+          {card('Priority from a manager', 'Only for a task that a manager or higher gave to somebody else.', <>
+            {(['high', 'urgent', 'critical'] as const).map((k) => row(`Extra marks for ${k} priority`, '', box(extra.priority_bonus_pct[k] ?? 0, (v) => setExtra({ ...extra, priority_bonus_pct: { ...extra.priority_bonus_pct, [k]: v } }), 0, 200, 5), '%'))}
+            {row('Deduction when such a task is late', '2 means double the normal overdue deduction.', box(extra.priority_overdue_multiplier, (v) => setExtra({ ...extra, priority_overdue_multiplier: v }), 1, 5, 0.5), 'times')}
+          </>)}
+          {card('Gold, Silver and Bronze', 'The top three of each department get medals.')}
+          {card('How the full score is set', '100 is the average marks of the better half of the team.', <>
+            {row('Score against the team', 'Turn off to go back to a fixed full score.', <span className="check"><input type="checkbox" checked={vs.enabled ?? true} onChange={(e) => setVs({ enabled: e.target.checked })} /></span>)}
+            {row('Marks for each finished task', 'Added for each task or subtask completed.', box(vs.finished_task_marks, (v) => setVs({ finished_task_marks: v }), 0, 10, 0.5), 'marks')}
+            {row('The full score is never below', 'A share of what a fully busy person could earn in the period.', box(vs.min_target_pct, (v) => setVs({ min_target_pct: v }), 0, 100, 5), '%')}
+          </>)}
+          {card('Which style each department uses', 'Only GCP-Tech and Pre-sales have rules so far. Until you choose one, any other department just logs tasks and is not scored.', (departments ?? []).map((d: any) => {
             const automatic = defaultStyleForDepartment(d.name);
-            return (
-              <li key={d.id} className="flex flex-col items-stretch gap-1 md:flex-row md:items-center md:justify-between md:gap-3">
-                <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{d.name}</span>
-                <div className="w-full md:w-[22rem] md:max-w-[65%] md:shrink-0">
-                  <NeuSelect
-                    value={deptStyles[d.id] ?? ''}
-                    onChange={(v) => setDeptStyles((p) => { const n = { ...p }; if (v) n[d.id] = v as ScorecardStyleKey; else delete n[d.id]; return n; })}
-                    options={[{ value: '', label: automatic === 'none' ? 'Automatic: no scoring rules yet' : `Automatic: ${SCORECARD_STYLE_LABELS[automatic].label}` }, ...KEYS.map((k) => ({ value: k, label: SCORECARD_STYLE_LABELS[k].label }))]}
-                    compact
-                    style={{ width: '100%' }}
-                  />
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-      <div className="neu-card !p-4 space-y-3">
-        <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>Quality rules for every department</p>
-        {RULES.map((r) => (
-          <label key={r.key} className="flex items-center justify-between gap-4">
-            <span className="min-w-0">
-              <span className="block text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{r.label}</span>
-              <span className="block text-xs" style={{ color: 'var(--text-faint)' }}>{r.hint}</span>
-            </span>
-            <span className="flex items-center gap-2 shrink-0">
-              <input type="number" step={r.step} min="0" value={rules[r.key]} onChange={(e) => setRules({ ...rules, [r.key]: num(e.target.value) })} className="neu-input !w-24 text-right" />
-              <span className="text-xs w-12" style={{ color: 'var(--text-muted)' }}>{r.unit}</span>
-            </span>
-          </label>
-        ))}
-      </div>
-      </div>
-      <div className="space-y-4 min-w-0">
-      <div className="neu-card !p-4 space-y-3">
-        <div>
-          <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>Priority from a manager</p>
-          <p className="text-xs" style={{ color: 'var(--text-faint)' }}>Only for a task that a manager or higher gave to somebody else.</p>
+            return row(d.name, '', (
+              <select className="field" value={deptStyles[d.id] ?? ''} onChange={(e) => { const v = e.target.value; setDeptStyles((p) => { const n = { ...p }; if (v) n[d.id] = v as ScorecardStyleKey; else delete n[d.id]; return n; }); }}>
+                <option value="">{automatic === 'none' ? 'Automatic: no scoring rules yet' : `Automatic: ${SCORECARD_STYLE_LABELS[automatic].label}`}</option>
+                {KEYS.map((k) => <option key={k} value={k}>{SCORECARD_STYLE_LABELS[k].label}</option>)}
+              </select>
+            ));
+          }))}
         </div>
-        {(['high', 'urgent', 'critical'] as const).map((k) => (
-          <label key={k} className="flex items-center justify-between gap-4">
-            <span className="text-sm font-semibold capitalize" style={{ color: 'var(--text-primary)' }}>Extra marks for {k} priority</span>
-            <span className="flex items-center gap-2 shrink-0">
-              <input type="number" step={5} min="0" max="200" value={extra.priority_bonus_pct[k] ?? 0} onChange={(e) => setExtra({ ...extra, priority_bonus_pct: { ...extra.priority_bonus_pct, [k]: num(e.target.value) } })} className="neu-input !w-24 text-right" />
-              <span className="text-xs w-12" style={{ color: 'var(--text-muted)' }}>%</span>
-            </span>
-          </label>
-        ))}
-        <label className="flex items-center justify-between gap-4">
-          <span className="min-w-0"><span className="block text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Deduction when such a task is late</span><span className="block text-xs" style={{ color: 'var(--text-faint)' }}>2 means double the normal overdue deduction.</span></span>
-          <span className="flex items-center gap-2 shrink-0">
-            <input type="number" step={0.5} min="1" max="5" value={extra.priority_overdue_multiplier} onChange={(e) => setExtra({ ...extra, priority_overdue_multiplier: Math.min(5, Math.max(1, num(e.target.value))) })} className="neu-input !w-24 text-right" />
-            <span className="text-xs w-12" style={{ color: 'var(--text-muted)' }}>times</span>
-          </span>
-        </label>
-      </div>
-      <div className="neu-card !p-4 space-y-3">
-        <div>
-          <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>Gold, Silver and Bronze</p>
-          <p className="text-xs" style={{ color: 'var(--text-faint)' }}>The top three of each department get medals.</p>
-        </div>
-      </div>
-      <div className="neu-card !p-4 space-y-3">
-        <div>
-          <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>How the full score is set</p>
-          <p className="text-xs" style={{ color: 'var(--text-faint)' }}>100 is the average marks of the better half of the team.</p>
-        </div>
-        <label className="flex items-center justify-between gap-4">
-          <span className="min-w-0"><span className="block text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Score against the team</span><span className="block text-xs" style={{ color: 'var(--text-faint)' }}>Turn off to go back to a fixed full score.</span></span>
-          <input type="checkbox" checked={extra.variable_scoring?.enabled ?? true} onChange={(e) => setExtra({ ...extra, variable_scoring: { ...DEFAULT_VARIABLE_SCORING, ...(extra.variable_scoring ?? {}), enabled: e.target.checked } })} className="h-5 w-5" />
-        </label>
-        {([['finished_task_marks', 'Marks for each finished task', 'Added for each task or subtask completed.', 'marks', 0, 10, 0.5], ['min_target_pct', 'The full score is never below', 'A share of what a fully busy person could earn in the period.', '%', 0, 100, 5]] as const).map(([k, label, hint, unit, min, max, step]) => (
-          <label key={k} className="flex items-center justify-between gap-4">
-            <span className="min-w-0"><span className="block text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{label}</span><span className="block text-xs" style={{ color: 'var(--text-faint)' }}>{hint}</span></span>
-            <span className="flex items-center gap-2 shrink-0">
-              <input type="number" step={step} min={min} max={max} value={(extra.variable_scoring ?? DEFAULT_VARIABLE_SCORING)[k]} onChange={(e) => setExtra({ ...extra, variable_scoring: { ...DEFAULT_VARIABLE_SCORING, ...(extra.variable_scoring ?? {}), [k]: Math.min(max, Math.max(min, num(e.target.value))) } })} className="neu-input !w-24 text-right" />
-              <span className="text-xs w-16" style={{ color: 'var(--text-muted)' }}>{unit}</span>
-            </span>
-          </label>
-        ))}
-      </div>
-      </div>
       </div>
 
-      <div className="flex items-center gap-2">
-        <button onClick={save} disabled={updateConfig.isPending} className="btn-primary">Save scoring</button>
+      <div className="row">
+        <button type="button" onClick={save} disabled={updateConfig.isPending} className="btn primary"><Check className="i w-4 h-4" />Save scoring</button>
         <button
           type="button"
           onClick={() => {
@@ -283,7 +186,7 @@ export function ScorecardWeightsAdminPage() {
             setDeptStyles({});
             setExtra({ variable_scoring: DEFAULT_VARIABLE_SCORING, priority_bonus_pct: DEFAULT_SCORECARD_SETTINGS.priority_bonus_pct, priority_overdue_multiplier: DEFAULT_SCORECARD_SETTINGS.priority_overdue_multiplier });
           }}
-          className="btn-neu"
+          className="btn"
         >
           Reset to defaults
         </button>

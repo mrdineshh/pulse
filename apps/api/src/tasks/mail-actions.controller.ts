@@ -36,20 +36,21 @@ export class MailActionsController {
 
   private page(title: string, body: string, tone: 'ok' | 'bad' | 'info' = 'info'): string {
     const origin = this.origin();
-    const color = tone === 'ok' ? '#19694b' : tone === 'bad' ? '#a3283f' : '#2b45cc';
-    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · Pulse</title></head>
-<body style="margin:0;background:#f1f4ff;font-family:'Manrope','Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#161a3a">
-<div style="max-width:520px;margin:48px auto;padding:0 16px">
-  <div style="background:#fff;border:1px solid #e4e6f5;border-radius:24px;padding:30px 32px">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:22px;font-weight:800;font-size:18px;color:#161a3a">${origin ? `<img src="${escapeHtml(origin)}/pulse-logo.png" width="34" height="34" alt="" style="border-radius:10px">` : ''}Pulse</div>
+    const color = tone === 'ok' ? '#14714a' : tone === 'bad' ? '#a3243a' : '#1a4db3';
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · Pulse</title>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&display=swap" rel="stylesheet"></head>
+<body style="margin:0;min-height:100vh;background:#eef3fc;font-family:'Figtree','Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f1a2e">
+<div style="max-width:520px;margin:0 auto;padding:48px 16px">
+  <div style="display:flex;align-items:center;gap:10px;padding:22px 30px;border-radius:24px;color:#fff;font-weight:800;font-size:18px;background:linear-gradient(160deg,#0b2161,#123a92 55%,#1a4fbe);box-shadow:0 18px 36px -20px rgba(11,33,97,.65)">${origin ? `<span style="display:block;background:#fff;border-radius:12px;padding:5px;line-height:0"><img src="${escapeHtml(origin)}/pulse-logo.png" width="28" height="28" alt=""></span>` : ''}Pulse</div>
+  <div style="margin-top:14px;background:#fff;border:1px solid #e3e8f2;border-radius:24px;padding:28px 30px;box-shadow:0 10px 28px -18px rgba(15,42,100,.35)">
     <h1 style="margin:0 0 12px;font-size:22px;color:${color}">${escapeHtml(title)}</h1>
     ${body}
-    ${origin ? `<p style="margin:24px 0 0"><a href="${escapeHtml(origin)}" style="color:#3d5bff;font-weight:800;text-decoration:none">Open Pulse &rarr;</a></p>` : ''}
+    ${origin ? `<p style="margin:24px 0 0"><a href="${escapeHtml(origin)}" style="color:#1d5bd8;font-weight:800;text-decoration:none">Open Pulse &rarr;</a></p>` : ''}
   </div>
 </div></body></html>`;
   }
 
-  private btn(label: string, color = '#3d5bff'): string {
+  private btn(label: string, color = '#1d5bd8'): string {
     return `<button type="submit" style="cursor:pointer;border:0;border-radius:999px;padding:12px 26px;font-size:15px;font-weight:800;color:#fff;background:${color}">${escapeHtml(label)}</button>`;
   }
 
@@ -99,7 +100,8 @@ export class MailActionsController {
     try {
       const done = await this.prisma.workflowStatus.findFirst({ where: { workflowId: r.task.workflowId, category: 'done', isReviewStatus: false }, orderBy: { displayOrder: 'asc' } });
       if (!done) return this.page('Could not complete it', '<p>This task has no Completed status. Open Pulse to finish it there.</p>', 'bad');
-      await this.tasks.transition(await this.payloadFor(r.v.userId), r.task.id, done.id);
+      // (outside working hours this asks them to open Pulse and say when it was finished)
+      await this.tasks.transition(await this.payloadFor(r.v.userId), r.task.id, done.id, undefined, undefined, { ask: true });
       return this.page('Done: marked as complete', `<p><strong>${escapeHtml(r.task.title)}</strong> is now Completed. Thank you!</p>`, 'ok');
     } catch (err) {
       return this.page('Could not complete it', `<p>${escapeHtml((err as Error).message || 'Something went wrong.')}</p><p style="color:#475569;font-size:14px">Open Pulse to finish it there.</p>`, 'bad');

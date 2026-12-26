@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, ArrowUpDown, SlidersHorizontal, X } from 'lucide-react';
 import type { SortState } from '../SortableTable';
+import { useIsMobile } from '../../lib/useIsMobile';
 
 type SortOption = { key: string; label: string };
 
@@ -35,6 +36,7 @@ export function FilterMenu({
   const panelRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number; width: number; maxHeight: number } | null>(null);
   const measured = useRef(0);
+  const phone = useIsMobile();
 
   /**
    * Under the button when the panel fits there, above it when there is more room above, and in both cases never taller than the room
@@ -115,15 +117,11 @@ export function FilterMenu({
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-label="Filters"
-        className={`fm-btn btn-neu !py-2 !px-4 gap-2 ${open || badge > 0 ? '!text-[color:var(--brand)]' : ''}`}
+        className={phone ? `fm-btn btn-neu !py-2 !px-4 gap-2 ${open || badge > 0 ? '!text-[color:var(--brand)]' : ''}` : `btn ${open ? 'primary' : ''}`}
       >
         <SlidersHorizontal className="h-4 w-4" />
         <span className="fm-word">Filters</span>
-        {badge > 0 && (
-          <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-bold text-white" style={{ background: 'var(--brand)' }}>
-            {badge}
-          </span>
-        )}
+        {badge > 0 && <small className="badge">{badge}</small>}
       </button>
 
       {/* The one way to clear: shown whenever anything is filtered or searched, so a filter left on is never a surprise */}

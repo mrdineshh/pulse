@@ -29,11 +29,11 @@ export interface Message {
   button: string;
 }
 
-/** A date written as YYYY-MM-DD shown the Indian way: 29-11-2026. */
+/** A date written as YYYY-MM-DD shown as the screens show it: 29 Nov 2026. */
 export function indianDate(value: unknown): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? ''));
   if (!m) return String(value ?? '');
-  return `${m[3]}-${m[2]}-${m[1]}`;
+  return new Date(`${m[0]}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 export function formatMinutes(minutes: number): string {
@@ -44,8 +44,8 @@ export function formatMinutes(minutes: number): string {
 }
 
 const text = (v: unknown): string => (v === undefined || v === null ? '' : String(v).trim());
-/** A day, or "first to last", with every date written day-month-year. */
-const days = (v: unknown) => text(v).replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3-$2-$1');
+/** A day, or "first to last", with every date written as the screens show it. */
+const days = (v: unknown) => text(v).replace(/\d{4}-\d{2}-\d{2}/g, indianDate);
 const task = (p: Payload) => text(p.taskTitle) || 'a task';
 const n = (v: unknown) => Number(v) || 0;
 const many = (count: unknown, one: string, more = `${one}s`) => `${n(count)} ${n(count) === 1 ? one : more}`;
@@ -56,7 +56,7 @@ const said = (label: string, words: unknown) => (text(words) ? ` ${label}: ${sen
 const verdict = (decision: unknown) => (decision === 'rejected' ? 'declined' : 'approved');
 const Verdict = (decision: unknown) => (decision === 'rejected' ? 'Declined' : 'Approved');
 /** The reason of a finish date request carries its day inside it. */
-const plainReason = (reason: unknown) => text(reason).replace(/finished_on=(\d{4})-(\d{2})-(\d{2})/, 'it was finished on $3-$2-$1');
+const plainReason = (reason: unknown) => text(reason).replace(/finished_on=(\d{4}-\d{2}-\d{2})/, (_, d: string) => `it was finished on ${indianDate(d)}`);
 
 /** What somebody asks to do with a task: in the title ("asks to delete") and in the text ("wants to delete this task"). */
 function action(type: unknown): { short: string; full: string } {

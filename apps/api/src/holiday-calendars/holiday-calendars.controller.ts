@@ -7,7 +7,7 @@ import { RequirePermission } from '../common/decorators/require-permission.decor
 import { BulkCreateHolidaysDto, CreateHolidayCalendarDto, CreateHolidayDto } from './dto/holiday-calendar.dto';
 
 /**
- * Admin-configurable holiday calendars, keyed by Country+State (docs/10-OPEN-DECISIONS.md §G2).
+ * Admin-configurable holiday calendars, keyed by Country+State.
  * Every User's work_country/work_state picks which calendar governs their business-day/overdue
  * math — built here as plain CRUD; the actual business-day calculation is a later phase.
  */

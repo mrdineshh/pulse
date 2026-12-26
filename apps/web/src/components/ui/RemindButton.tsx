@@ -62,7 +62,8 @@ function RemindButtonBody({ kind, id, remindAt, lastRemindedAt, compact }: { kin
       title={title}
       disabled={!ready || send.isPending}
       onClick={() => send.mutate()}
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border-2 border-amber-500 bg-white px-3 ${compact ? 'py-0.5 text-[11px]' : 'py-1.5 text-xs'} font-bold text-amber-700 transition-all hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-amber-300 dark:hover:bg-amber-950/30`}
+      data-tone="amber"
+      className={`btn whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50${compact ? ' small' : ''}`}
     >
       <BellRing className="h-3.5 w-3.5" /> {label}
     </button>

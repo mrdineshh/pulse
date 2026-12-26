@@ -1,18 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { ShieldCheck } from 'lucide-react';
+import { FilterBox, Find, Pager, Pick, Tbl } from '../../../components/ui/AdminKit';
 import { apiClient } from '../../../lib/api-client/client';
 import { usePersistedState } from '../../../lib/utils/usePersisted';
-import { FilterBar, QuickChips, SearchBox } from '../../../components/ui/FilterBar';
-import { NeuSelect } from '../../../components/NeuSelect';
 import { ContentLoader } from '../../../components/ui/ContentLoader';
-import { Empty, Pill, SeverityPill, SOURCE_LABEL, StatusPill, shortRoute, timeAgo } from './shared';
-
-const STATUS_CHIPS = [
-  { key: 'open', label: 'Open' },
-  { key: 'fixed', label: 'Fixed' },
-  { key: 'ignored', label: 'Ignored' },
-  { key: 'all', label: 'All' },
-] as const;
+import { SEVERITY_RANK, SeverityPill, SOURCE_LABEL, StatusPill, shortRoute, timeAgo } from './shared';
 
 export function IssuesTab({ openIssue }: { openIssue: (id: string) => void }) {
   const [status, setStatus] = usePersistedState<string>('sh.issues.status', 'open');
@@ -33,51 +24,40 @@ export function IssuesTab({ openIssue }: { openIssue: (id: string) => void }) {
   const filtered = status !== 'open' || severity !== 'all' || source !== 'all' || !!days || !!q;
 
   return (
-    <div className="space-y-4">
-      <FilterBar>
-        <SearchBox value={q} onChange={reset(setQ)} placeholder="Search problems" />
-        <QuickChips label="Status" options={STATUS_CHIPS.map((c) => ({ key: c.key, label: c.label }))} value={status} onChange={(v) => reset(setStatus)(v || 'open')} allowOff={false} />
-        <NeuSelect compact value={severity} onChange={reset(setSeverity)} options={[{ value: 'all', label: 'Any seriousness' }, { value: 'critical', label: 'Critical' }, { value: 'high', label: 'High' }, { value: 'medium', label: 'Medium' }, { value: 'low', label: 'Low' }]} />
-        <NeuSelect compact value={source} onChange={reset(setSource)} options={[{ value: 'all', label: 'Any kind' }, ...Object.entries(SOURCE_LABEL).map(([value, label]) => ({ value, label }))]} />
-        <NeuSelect compact value={days} onChange={reset(setDays)} options={[{ value: '', label: 'Any time' }, { value: '1', label: 'Last day' }, { value: '7', label: 'Last 7 days' }, { value: '30', label: 'Last 30 days' }]} />
-        {filtered && (
-          <button type="button" className="btn-ghost !min-h-0 !py-1.5 !px-3 !text-xs" onClick={() => { setStatus('open'); setSeverity('all'); setSource('all'); setDays(''); setQ(''); setPage(1); }}>Clear filters</button>
-        )}
-      </FilterBar>
+    <div className="stack">
+      <FilterBox>
+        <Find value={q} onChange={reset(setQ)} placeholder="Search issues" />
+        <select className="field" aria-label="State" value={status} onChange={(e) => reset(setStatus)(e.target.value)}>
+          <option value="open">Open</option><option value="fixed">Fixed</option><option value="ignored">Ignored</option><option value="all">All states</option>
+        </select>
+        <select className="field" aria-label="Seriousness" value={severity} onChange={(e) => reset(setSeverity)(e.target.value)}>
+          <option value="all">Any seriousness</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
+        </select>
+        <select className="field" aria-label="Kind" value={source} onChange={(e) => reset(setSource)(e.target.value)}>
+          <option value="all">Any kind</option>
+          {Object.entries(SOURCE_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+        <Pick value={days} onChange={reset(setDays)} label="Any time" options={[['1', 'Last day'], ['7', 'Last 7 days'], ['30', 'Last 30 days']]} />
+        {filtered && <button type="button" className="btn" onClick={() => { setStatus('open'); setSeverity('all'); setSource('all'); setDays(''); setQ(''); setPage(1); }}>Clear all</button>}
+      </FilterBox>
 
-      {isLoading ? (
-        <ContentLoader />
-      ) : !data || data.issues.length === 0 ? (
-        <div className="neu-card"><Empty icon={<ShieldCheck className="h-6 w-6" />} title={filtered ? 'No issue matches these filters' : 'Nothing to fix'} text={filtered ? 'Clear the filters to see everything.' : 'When something goes wrong, even for a moment, it is recorded here with an explanation.'} /></div>
-      ) : (
+      {isLoading ? <ContentLoader /> : (
         <>
-          <p className="text-xs" style={{ color: 'var(--ink-3)' }} aria-live="polite">{data.total} issue{data.total === 1 ? '' : 's'}{isFetching ? ' - updating' : ''}. Most serious first.</p>
-          <ul className="m-0 list-none space-y-2.5 p-0">
-            {data.issues.map((i) => (
-              <li key={i.id}>
-                <button type="button" onClick={() => openIssue(i.id)} className="neu-card !p-4 w-full text-left transition-shadow hover:shadow-md" style={i.status === 'fixed' || i.status === 'ignored' ? { opacity: 0.8 } : undefined}>
-                  <span className="flex flex-wrap items-center gap-2">
-                    <SeverityPill severity={i.severity} />
-                    <StatusPill status={i.status} />
-                    <Pill tone="blue">{SOURCE_LABEL[i.source] ?? i.source}</Pill>
-                    {i.regressed && <Pill tone="coral">Came back</Pill>}
-                  </span>
-                  <span className="mt-2 block text-sm font-bold break-words" style={{ color: 'var(--ink)' }}>{i.title}</span>
-                  {i.ai_summary && <span className="mt-1 block text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>{i.ai_summary}</span>}
-                  <span className="mt-2 block text-[11px]" style={{ color: 'var(--ink-3)' }}>
-                    {i.route ? `${shortRoute(i.route)} - ` : ''}{i.occurrences.toLocaleString('en-IN')} time{i.occurrences === 1 ? '' : 's'} - {i.users_affected} {i.users_affected === 1 ? 'person' : 'people'} - last {timeAgo(i.last_seen_at)}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          {data.total > data.page_size && (
-            <div className="flex items-center justify-center gap-3 pt-1">
-              <button type="button" className="btn-neu !min-h-0 !py-1.5 !px-3 !text-xs" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
-              <span className="text-xs" style={{ color: 'var(--ink-2)' }}>Page {data.page} of {Math.ceil(data.total / data.page_size)}</span>
-              <button type="button" className="btn-neu !min-h-0 !py-1.5 !px-3 !text-xs" disabled={page >= Math.ceil(data.total / data.page_size)} onClick={() => setPage(page + 1)}>Next</button>
-            </div>
-          )}
+          <p className="small muted" aria-live="polite">{data?.total ?? 0} issue{data?.total === 1 ? '' : 's'}{isFetching ? ' - updating' : ''}. Most serious first.</p>
+          <Tbl<NonNullable<typeof data>['issues'][number]>
+            rows={data?.issues ?? []}
+            rowKey={(i) => i.id}
+            dim={(i) => i.status === 'fixed' || i.status === 'ignored'}
+            none={filtered ? 'No issue matches.' : 'Nothing to fix. When something goes wrong it is recorded here with an explanation.'}
+            cols={[
+              { label: 'Issue', v: (i) => i.title, cell: (i) => <><button type="button" className="name" style={{ padding: 0, textAlign: 'left' }} onClick={() => openIssue(i.id)}>{i.title}</button><div className="small muted">{SOURCE_LABEL[i.source] ?? i.source}{i.route ? ` · ${shortRoute(i.route)}` : ''}{i.regressed ? ' · came back' : ''}</div></> },
+              { label: 'Severity', v: (i) => SEVERITY_RANK[i.severity], cell: (i) => <SeverityPill severity={i.severity} /> },
+              { label: 'State', v: (i) => i.status, cell: (i) => <StatusPill status={i.status} /> },
+              { label: 'Times', v: (i) => i.occurrences, cell: (i) => <>{i.occurrences.toLocaleString('en-IN')}<div className="small muted">{i.users_affected} {i.users_affected === 1 ? 'person' : 'people'}</div></> },
+              { label: 'Last seen', v: (i) => i.last_seen_at, cell: (i) => timeAgo(i.last_seen_at) },
+            ]}
+          />
+          {data && <Pager page={page} size={data.page_size} total={data.total} onPage={setPage} />}
         </>
       )}
     </div>

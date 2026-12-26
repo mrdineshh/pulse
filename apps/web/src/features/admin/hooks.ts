@@ -428,7 +428,7 @@ export function useDeleteSLAPolicy() {
   });
 }
 
-// --- Holiday calendars (docs/10-OPEN-DECISIONS.md §G2) ---
+// --- Holiday calendars ---
 export function useHolidayCalendars() {
   return useQuery({ queryKey: ['holiday-calendars'], queryFn: () => apiClient.holidayCalendars.list() });
 }

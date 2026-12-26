@@ -1,3 +1,4 @@
+import { fmtMinutes } from '../../lib/utils/duration';
 import { useEffect, useRef, useState } from 'react';
 import { Timer, Play, Pause, AlertTriangle, Clock, PlusCircle, Send, CalendarDays, CheckCircle2, AlertCircle } from 'lucide-react';
 import { serverNow } from '@taskapp/api-client';
@@ -21,7 +22,12 @@ export function CompletedTimeChip({
   fallbackDays,
   dueDate,
   capToDue,
+  halfDay,
+  usedNone,
 }: {
+  /** The count is known and it is nothing (all of the work fell outside start to end). */
+  usedNone?: boolean;
+  halfDay?: boolean;
   startDate?: string | null;
   completedAt?: string | null;
   loggedMinutes?: number;
@@ -35,11 +41,9 @@ export function CompletedTimeChip({
   const days = startDate && endKey
     ? countPlannedDays(startDate.slice(0, 10), endKey)
     : fallbackDays ?? null;
-  const h = Math.floor(loggedMinutes / 60);
-  const m = loggedMinutes % 60;
-  const hours = loggedMinutes > 0 ? (h > 0 ? (m ? `${h}h ${m}m` : `${h}h`) : `${m}m`) : null;
+  const hours = loggedMinutes > 0 ? fmtMinutes(loggedMinutes) : null;
   // only the time actually used: the logged hours when there are any, otherwise the planned days at 8 hours a day (never both)
-  const label = hours ?? (days ? hoursText(days) : 'Completed');
+  const label = usedNone ? '0h' : hours ?? (days ? hoursText(halfDay ? days / 2 : days) : 'Completed');
   return (
     <span
       className="time-pill"

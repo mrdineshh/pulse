@@ -1,3 +1,4 @@
+import { indianDate } from '../notifications/messages';
 import { Logger } from '@nestjs/common';
 import { claimDays, claimMinutes } from '../scorecards/overtime-credit';
 import { getState, setState } from '../system-health/health-state';
@@ -7,17 +8,18 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException,
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AccessTokenPayload } from '../auth/auth.service';
+import { assertMayOpen } from '../common/task-open.util';
 import { assertDepartmentScope, departmentScopeWhere } from '../common/scope.util';
 import { grantCovers, grantCoversPerson, grantScope } from '../common/access-grants.util';
-import { PAST_ENTRY_WINDOW_DAYS, type GrantScope } from '@taskapp/shared-types';
+import { zonedInstant, PAST_ENTRY_WINDOW_DAYS, type GrantScope } from '@taskapp/shared-types';
 import { decodeCursor, encodeCursor } from '../common/cursor-pagination.util';
-import { addBusinessDays, countBusinessDaysBetween, effectiveDueDate, holdHalvesInIntervals, holdMinutesInIntervals, isBusinessDay, isOverdueOnBusinessDay } from '../common/business-days.util';
+import { addBusinessDays, countBusinessDaysBetween, effectiveDueDate, holdHalvesInIntervals, holdMinutesInIntervals, isBusinessDay, isOverdueOnBusinessDay, isHalfDay } from '../common/business-days.util';
 import { classifyPastEntry, isBeyondBackdateWindow } from './past-entry.util';
 import { workedMinutes, type WorkedEvent, workedMinutesByDay } from './worked-time';
 import { countHeldDays } from './held-days';
 import { ScorecardsService } from '../scorecards/scorecards.service';
-import { getOrgTimezone, isPastWorkStart, isWithinWorkingHours, orgTodayUtcMidnight, workDayEndFor, zonedDayStart, zonedParts, weekEndMs } from '../common/time.util';
-import { MAX_PLANNED_HOURS_PER_DAY, countPlannedDays, countWorkingDays, subtaskBonusFraction, dailyCapMinutes, estimateTotalMinutes, getOrgHolidays, halfMarks, momentLabel, workMinutesOnDay, workingDaysFor, hoursText, WORKDAY_MINUTES, ENTRY_MAX_MINUTES, DAY_MAX_MINUTES } from '@taskapp/shared-types';
+import { getOrgTimezone, isPastWorkStart, isWithinWorkingHours, isWorkingNow, orgTodayUtcMidnight, workDayEndFor, zonedDayStart, zonedParts, weekEndMs } from '../common/time.util';
+import { MAX_PLANNED_HOURS_PER_DAY, plannedDayList, countPlannedDays, countWorkingDays, subtaskBonusFraction, dailyCapMinutes, estimateTotalMinutes, getOrgHolidays, halfMarks, momentLabel, workMinutesOnDay, workingDaysFor, hoursText, WORKDAY_MINUTES, ENTRY_MAX_MINUTES, DAY_MAX_MINUTES } from '@taskapp/shared-types';
 import { AccessService } from '../common/access.service';
 import { can, seesEveryone } from '../common/permissions.util';
 import { convertTaskToCall } from '../calls/convert-task.util';
@@ -25,8 +27,8 @@ import { convertTaskToCall } from '../calls/convert-task.util';
 /** How far back anyone may start a task themselves; older than this needs an approved request (Admins are exempt). */
 export const BACKDATE_WINDOW_DAYS = PAST_ENTRY_WINDOW_DAYS;
 
-/** A date as day-month-year (04-11-2026). */
-const dmy = (d: Date) => `${String(d.getUTCDate()).padStart(2, '0')}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${d.getUTCFullYear()}`;
+/** A date as the screens show it (4 Nov 2026). */
+const dmy = (d: Date) => indianDate(d.toISOString());
 
 /** A task of at least this many planned days that is finished having used less than this share of its plan goes to a manager for its marks. */
 const UNDER_PLAN_MIN_DAYS = 3;
@@ -136,8 +138,7 @@ export class TasksService implements OnApplicationBootstrap {
     const currentSessionMinutes = Math.max(0, Math.floor((now.getTime() - task.timerStartedAt.getTime()) / 60000));
     if (currentSessionMinutes < dailyCap) return task;
 
-    const todayLoggedMinutes = 0;
-    const minutesToBank = Math.max(1, dailyCap - todayLoggedMinutes);
+    const minutesToBank = Math.max(1, dailyCap);
     await this.prisma.timeLog.create({
       data: {
         taskId,
@@ -285,7 +286,7 @@ export class TasksService implements OnApplicationBootstrap {
       start_date: t.startDate,
       due_date: t.dueDate,
       estimate_value: t.estimateValue,
-      day_portion: (t as unknown as { dayPortion?: string | null }).dayPortion ?? null,
+      day_portion: isHalfDay(t as never) ? (t as unknown as { dayPortion: string }).dayPortion : null,
       estimate_unit: t.estimateUnit,
       estimate_minutes: estimateTotalMinutes({
         value: t.estimateValue,
@@ -408,7 +409,7 @@ export class TasksService implements OnApplicationBootstrap {
 
     const where = await this.listWhere(user, query);
 
-    // Drill-down from a dashboard's "Overdue"/"Over budget" stat (docs/10-OPEN-DECISIONS.md
+    // Drill-down from a dashboard's "Overdue"/"Over budget" stat (an earlier owner decision
     // §M5) — same live definition dashboards use (open tasks only, business-day-overdue as of
     // now / logged minutes over the effort budget). Computed in-memory per task's own assignee
     // holiday calendar, so this path skips cursor pagination in favor of one bounded fetch.
@@ -460,7 +461,7 @@ export class TasksService implements OnApplicationBootstrap {
 
     const extras = await this.loadListExtras(page.map((t) => t.id));
     const flags = await this.overdueFlags(page as never);
-    const used = await this.sharedUsedMinutes(page.filter((t) => t.estimateUnit !== 'hours' && t.status?.category === 'done'));
+    const used = await this.listUsedMinutes(page as never);
     const planned = await this.plannedHours(page);
     // on a group project the clock shown is the viewer's own
     const projectIds = page.filter((t) => isGroupProject(t)).map((t) => t.id);
@@ -627,7 +628,7 @@ export class TasksService implements OnApplicationBootstrap {
     });
 
     const flags = await this.overdueFlags(candidates as never);
-    const used = await this.sharedUsedMinutes(candidates.filter((t) => (t as { estimateUnit?: string | null }).estimateUnit !== 'hours' && (t as { status?: { category?: string } }).status?.category === 'done') as never);
+    const used = await this.listUsedMinutes(candidates as never);
     const matches: typeof candidates = [];
 
     for (const task of candidates) {
@@ -711,6 +712,7 @@ export class TasksService implements OnApplicationBootstrap {
       if (collab) allowedUserId = user.sub;
     }
     if (!grantCovers(user, 'tasks', { userId: found.assigneeId, departmentId: found.departmentId })) assertDepartmentScope(user, found.departmentId, allowedUserId);
+    await assertMayOpen(this.prisma, user, found);
   }
 
   async get(user: AccessTokenPayload, ref: string, parentRef?: string) {
@@ -800,14 +802,14 @@ export class TasksService implements OnApplicationBootstrap {
       estimate_minutes: estimateMinutes,
       session_cap_minutes: task.estimateUnit === 'hours' ? this.sessionCapMinutes({ ...task, totalLoggedMinutes: myLogged ?? totalLoggedMinutes }) : null,
       estimate_value: task.estimateValue,
-      day_portion: (task as unknown as { dayPortion?: string | null }).dayPortion ?? null,
+      day_portion: isHalfDay(task as never) ? (task as unknown as { dayPortion: string }).dayPortion : null,
       estimate_unit: task.estimateUnit,
       start_date: task.startDate,
       due_date: task.dueDate,
       held_days: task.heldDays,
       held_minutes: (task as unknown as { heldMinutes?: number | null }).heldMinutes ?? null,
       // a day-based task has no clock: the hours it has used are the hours it was In Progress, up to now
-      worked_minutes: task.estimateUnit === 'days' ? await this.workedMinutesOf(task as never).catch(() => null) : null,
+      worked_minutes: task.estimateUnit === 'days' ? await this.workedMinutesWithSubtasks(task as never).catch(() => null) : null,
       grace_days: task.graceDays,
       waited_over_a_day_in_review: !!task.lastReviewSubmittedAt && Date.now() - task.lastReviewSubmittedAt.getTime() > 24 * 3_600_000,
       effective_due_date: task.dueDate ? effectiveDueDate(task.dueDate, task.heldDays, getOrgHolidays()) : null,
@@ -908,6 +910,16 @@ export class TasksService implements OnApplicationBootstrap {
     return `${key}T00:00:00.000Z` as T;
   }
 
+  /** The past working days of an hours-a-day task that is just being created (from its start to yesterday or its end): each needs typed hours. */
+  private async pastDaysNeedingHours(dto: CreateTaskDto, opts: { asGroupChild?: boolean; asGroupParent?: boolean; team?: string[] }, startIso: string | null, dueIso: string | null): Promise<string[]> {
+    const hoursBased = dto.estimate_unit === 'hours' && Number(dto.estimate_value) > 0;
+    if (!hoursBased || !startIso || opts.asGroupChild || opts.asGroupParent || opts.team || dto.collaborator_ids?.length) return [];
+    const today = await orgTodayUtcMidnight(this.prisma);
+    const yesterday = new Date(today - 86_400_000);
+    const last = dueIso && new Date(dueIso) < yesterday ? new Date(dueIso) : yesterday;
+    return plannedDayList(startIso.slice(0, 10), last.toISOString().slice(0, 10), getOrgHolidays());
+  }
+
   async create(user: AccessTokenPayload, dto: CreateTaskDto, opts: { createdById?: string; asGroupChild?: boolean; asGroupParent?: boolean; /** Everyone on a new group project. */ team?: string[] } = {}): Promise<any> {
     dto = { ...dto, start_date: await this.plainDay(dto.start_date), due_date: await this.plainDay(dto.due_date) };
     const memberIds = [...new Set(dto.assignee_ids ?? [])];
@@ -939,10 +951,12 @@ export class TasksService implements OnApplicationBootstrap {
     if (dto.parent_task_id) {
       const p = await this.prisma.task.findFirst({
         where: { id: dto.parent_task_id, deletedAt: null },
-        select: { startDate: true, dueDate: true, heldDays: true, isGroup: true, parentTaskId: true, departmentId: true, assigneeId: true, status: { select: { category: true } } },
+        select: { id: true, startDate: true, dueDate: true, heldDays: true, isGroup: true, parentTaskId: true, departmentId: true, assigneeId: true, status: { select: { category: true } } },
       });
       if (!p) throw new BadRequestException('parent_task_id does not reference an existing task');
       if (!opts.asGroupChild) {
+        // a subtask of your own opens its main task, so it may only go under one you can already open
+        await assertMayOpen(this.prisma, user, p);
         if (p.isGroup) throw new BadRequestException('A group task already has a task for each person; add subtasks inside one of those.');
         if (p.parentTaskId) throw new BadRequestException('A subtask cannot have subtasks of its own — add it to the main task instead.');
         if (p.status.category === 'done' || p.status.category === 'cancelled') throw new BadRequestException('This task is already finished, so it cannot take new subtasks.');
@@ -1044,6 +1058,15 @@ export class TasksService implements OnApplicationBootstrap {
     }
     const subtaskDays = isSubtask ? (startDateIso && dueDateIso ? countPlannedDays(startDateIso.slice(0, 10), dueDateIso.slice(0, 10)) : 1) : null;
 
+    // An hours-a-day task that starts on a past day needs the hours worked on each of those days (today is clocked in and out). Without them those days could never count.
+    const pastDays = await this.pastDaysNeedingHours(dto, opts, startDateIso, dueDateIso);
+    const pastHours = new Map((dto.past_hours ?? []).map((p) => [p.date, p.hours]));
+    for (const day of pastDays) {
+      const h = pastHours.get(day);
+      if (h === undefined || !(h >= 0.25 && h <= MAX_PLANNED_HOURS_PER_DAY)) throw new BadRequestException(`Enter the hours worked on ${day} (0.25 to ${MAX_PLANNED_HOURS_PER_DAY}): this task started on a past day.`);
+      await this.assertLoggable(Math.round(h * 60), day, false, dto.assignee_id ?? user.sub);
+    }
+
     const task = await this.prisma.task.create({
       data: {
         title: dto.title.trim(),
@@ -1086,6 +1109,15 @@ export class TasksService implements OnApplicationBootstrap {
     }
 
     await this.logActivity(task.id, user.sub, 'created', opts.team ? { group_project: opts.team.length } : {});
+    // the hours of the past days, typed at creation: filed under the owner on those days
+    let typedMinutes = 0;
+    for (const day of pastDays) {
+      const minutes = Math.round(pastHours.get(day)! * 60);
+      const log = await this.prisma.timeLog.create({ data: { taskId: task.id, userId: task.assigneeId ?? user.sub, minutes, note: 'Entered when the task was created', loggedAt: new Date(`${day}T00:00:00Z`) } });
+      await this.logActivity(task.id, user.sub, 'time_logged', { minutes, timeLogId: log.id, at_creation: true });
+      typedMinutes += minutes;
+    }
+    if (typedMinutes) await this.prisma.task.update({ where: { id: task.id }, data: { totalLoggedMinutes: typedMinutes } });
     if (pastKind !== 'none') {
       await this.logActivity(task.id, user.sub, 'entered_for_past_dates', {
         kind: pastKind,
@@ -1271,8 +1303,9 @@ export class TasksService implements OnApplicationBootstrap {
         await this.prisma.task.update({ where: { id }, data: { parentTaskId: null } });
       } else {
         if (dto.parent_task_id === id) throw new BadRequestException('A task cannot be a subtask of itself.');
-        const parent = await this.prisma.task.findFirst({ where: { id: dto.parent_task_id, deletedAt: null }, select: { id: true, parentTaskId: true, isGroup: true, title: true, assigneeId: true } });
+        const parent = await this.prisma.task.findFirst({ where: { id: dto.parent_task_id, deletedAt: null }, select: { id: true, parentTaskId: true, isGroup: true, title: true, assigneeId: true, departmentId: true } });
         if (!parent) throw new BadRequestException('That main task does not exist.');
+        await assertMayOpen(this.prisma, user, parent);
         if (parent.parentTaskId) throw new BadRequestException('A subtask cannot hold other subtasks. Pick a main task.');
         if (parent.isGroup || existing.isGroup) throw new BadRequestException('Group tasks keep their own per-person tasks, so they cannot be moved this way.');
         const own = await this.prisma.task.count({ where: { parentTaskId: id, deletedAt: null } });
@@ -1386,6 +1419,7 @@ export class TasksService implements OnApplicationBootstrap {
     });
     if (!task) throw new NotFoundException('Task not found');
     assertDepartmentScope(user, task.departmentId, task.assigneeId);
+    await assertMayOpen(this.prisma, user, task);
 
     const canManage = await this.canDirectlyManageTask(user, task);
     if (!canManage) {
@@ -1410,6 +1444,7 @@ export class TasksService implements OnApplicationBootstrap {
     });
     if (!task) throw new NotFoundException('Task not found');
     assertDepartmentScope(user, task.departmentId, task.assigneeId);
+    await assertMayOpen(this.prisma, user, task);
 
     const isOwner = task.assigneeId === user.sub || task.createdById === user.sub;
     const canManage = await this.canDirectlyManageTask(user, task);
@@ -1436,6 +1471,7 @@ export class TasksService implements OnApplicationBootstrap {
     });
     if (!task) throw new NotFoundException('Task not found');
     assertDepartmentScope(user, task.departmentId, task.assigneeId);
+    await assertMayOpen(this.prisma, user, task);
 
     const canManage = await this.canDirectlyManageTask(user, task);
     if (!canManage) {
@@ -1598,6 +1634,7 @@ export class TasksService implements OnApplicationBootstrap {
     });
     if (!task) throw new NotFoundException('Task not found');
     assertDepartmentScope(user, task.departmentId, task.assigneeId);
+    await assertMayOpen(this.prisma, user, task);
     if (actionType === 'finish_date') reason = await this.finishDateReason(user, task, finishedOn, reason);
 
     const existingRequest = await this.prisma.taskActionRequest.findFirst({
@@ -1681,6 +1718,7 @@ export class TasksService implements OnApplicationBootstrap {
     }
 
     assertDepartmentScope(user, req.task.departmentId, req.task.assigneeId);
+    await assertMayOpen(this.prisma, user, req.task);
 
     const canManage = await this.canDirectlyManageTask(user, req.task);
     if (!canManage) {
@@ -1692,15 +1730,12 @@ export class TasksService implements OnApplicationBootstrap {
     // the person who decides can change what the requester asked for; when they do not say, the requester's wish stands
     const keepMarks = keepMarksChoice ?? req.keepMarks;
 
-    await this.prisma.taskActionRequest.update({
-      where: { id: requestId },
-      data: {
-        status: decision,
-        reviewerId: user.sub,
-        reviewerNote,
-        decidedAt: new Date(),
-      },
+    // claim it first: two people approving together must not run the action (a call made, a task deleted) twice
+    const claimed = await this.prisma.taskActionRequest.updateMany({
+      where: { id: requestId, status: req.status },
+      data: { status: decision, reviewerId: user.sub, reviewerNote, decidedAt: new Date() },
     });
+    if (claimed.count === 0) throw new BadRequestException('This action request has already been decided.');
 
     if (decision === 'approved') {
       if (req.actionType === 'archive') {
@@ -1783,10 +1818,11 @@ export class TasksService implements OnApplicationBootstrap {
   async getActionRequestForTask(user: AccessTokenPayload, taskId: string) {
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { departmentId: true, assigneeId: true },
+      select: { id: true, departmentId: true, assigneeId: true },
     });
     if (!task) throw new NotFoundException('Task not found');
     assertDepartmentScope(user, task.departmentId, task.assigneeId);
+    await assertMayOpen(this.prisma, user, task);
 
     return this.prisma.taskActionRequest.findFirst({
       where: { taskId, status: 'pending' },
@@ -1872,7 +1908,7 @@ export class TasksService implements OnApplicationBootstrap {
    *  - requires_approval transitions create a pending ApprovalStep instead of changing status
    *    immediately (docs/05-FEATURES.md §2.5), returned as { pending_approval: true, ... }.
    */
-  async transition(user: AccessTokenPayload, id: string, toStatusId: string, onHoldReasonId?: string, onHoldNote?: string, finish?: { finishedOn?: string; finishNote?: string }, endDate?: { new_due_date?: string; date_reason?: string; is_rework?: boolean }) {
+  async transition(user: AccessTokenPayload, id: string, toStatusId: string, onHoldReasonId?: string, onHoldNote?: string, finish?: { finishedOn?: string; finishedTime?: string; finishedNow?: boolean; ask?: boolean; finishNote?: string }, endDate?: { new_due_date?: string; date_reason?: string; is_rework?: boolean }) {
     const existing = await this.get(user, id);
 
     // Employees can only move tasks that are assigned to them.
@@ -1957,7 +1993,7 @@ export class TasksService implements OnApplicationBootstrap {
       }
     }
 
-    // On-Hold reason (docs/10-OPEN-DECISIONS.md §H1) — required entering any status an Admin
+    // On-Hold reason — required entering any status an Admin
     // has flagged, cleared automatically leaving one (applyStatusChange below).
     if (toStatus.requiresHoldReason) {
       if (!onHoldReasonId) {
@@ -2026,20 +2062,8 @@ export class TasksService implements OnApplicationBootstrap {
     else if (sendingBack && ((await this.isPastItsEnd(existing)) || this.waitedOverADayInReview(existing))) newEnd = await this.requireNewEndDate(existing, endDate, 'sent_back');
 
     // Finishing late: the person says when the work was really finished, so one forgotten click does not count as a late job.
-    let claimedDay: string | null = null;
-    if (finish?.finishedOn && toStatus.category === 'done') {
-      const today = await orgTodayUtcMidnight(this.prisma);
-      const when = new Date(finish.finishedOn + 'T00:00:00.000Z').getTime();
-      if (Number.isNaN(when) || when > today) throw new BadRequestException('The finish date cannot be in the future.');
-      if (existing.startDate && when < new Date(existing.startDate.toISOString().slice(0, 10) + 'T00:00:00.000Z').getTime()) {
-        throw new BadRequestException('A task cannot be finished before it started.');
-      }
-      if (isBeyondBackdateWindow(new Date(when), today, PAST_ENTRY_WINDOW_DAYS) && !this.isAdminUser(user)) {
-        throw new BadRequestException(`The finish date can be at most ${PAST_ENTRY_WINDOW_DAYS} working days back. Anything older was not logged in time.`);
-      }
-      claimedDay = finish.finishedOn;
-    }
-    const task = await this.applyStatusChange(id, toStatusId, user.sub, onHoldReasonId, onHoldNote);
+    const { claimedDay, finishedAt } = toStatus.category === 'done' ? await this.resolveFinish(user, existing, finish) : { claimedDay: null, finishedAt: null };
+    const task = await this.applyStatusChange(id, toStatusId, user.sub, onHoldReasonId, onHoldNote, { stopAt: finishedAt ?? undefined });
     if (newEnd) {
       await this.applyNewEndDate(user, existing, newEnd.date, newEnd.reason, reopening ? 'reopened' : 'sent_back');
       // only a reopening because the work was not right counts as rework against the owner
@@ -2047,8 +2071,11 @@ export class TasksService implements OnApplicationBootstrap {
     }
     // A person saying the work really finished on an earlier day (up to 2 working days back) is applied at once: nothing waits for a manager, who is only told.
     if (claimedDay) {
-      await this.prisma.task.update({ where: { id }, data: { completedAt: new Date(claimedDay + 'T12:00:00.000Z') } });
-      await this.logActivity(id, user.sub, 'finish_date_claimed', { finished_on: claimedDay, note: finish?.finishNote });
+      await this.prisma.task.update({ where: { id }, data: { completedAt: finishedAt ?? new Date(claimedDay + 'T12:00:00.000Z') } });
+      await this.logActivity(id, user.sub, 'finish_date_claimed', { finished_on: claimedDay, finished_time: finish?.finishedTime, note: finish?.finishNote });
+    }
+    // an earlier day (not just an earlier time today) is told to the reviewers
+    if (claimedDay && claimedDay < new Date(await orgTodayUtcMidnight(this.prisma)).toISOString().slice(0, 10)) {
       const who = await this.prisma.user.findUnique({ where: { id: user.sub }, select: { fullName: true } });
       const reviewers = new Set<string>();
       if (existing.createdById !== user.sub) reviewers.add(existing.createdById);
@@ -2059,6 +2086,45 @@ export class TasksService implements OnApplicationBootstrap {
     return task;
   }
 
+
+  /**
+   * When the person says the work was finished. Outside working hours the question must be answered first. Only checks: writes nothing,
+   * so it can run before anything is changed.
+   */
+  async resolveFinish(
+    user: AccessTokenPayload,
+    existing: { startDate: Date | null; createdAt: Date; status: { category: string; isReviewStatus?: boolean | null; key?: string | null; label?: string | null } },
+    finish?: { finishedOn?: string; finishedTime?: string; finishedNow?: boolean; ask?: boolean },
+  ): Promise<{ claimedDay: string | null; finishedAt: Date | null }> {
+    // (work already sent for review was finished when it was sent: whoever approves it is not asked)
+    if (finish?.ask && existing.status.category !== 'done' && !this.isReviewStatus(existing.status) && !finish.finishedNow && !(finish.finishedOn && finish.finishedTime)
+      && !isWorkingNow(new Date(), await getOrgTimezone(this.prisma), getOrgHolidays())) {
+      throw new BadRequestException({ message: 'Say when you finished it, then mark it Completed. If you are not asked, reload Pulse.', code: 'FINISH_TIME_NEEDED' });
+    }
+    if (!finish?.finishedOn) return { claimedDay: null, finishedAt: null };
+    const today = await orgTodayUtcMidnight(this.prisma);
+    const when = new Date(finish.finishedOn + 'T00:00:00.000Z').getTime();
+    if (Number.isNaN(when) || when > today) throw new BadRequestException('The finish date cannot be in the future.');
+    if (existing.startDate && when < new Date(existing.startDate.toISOString().slice(0, 10) + 'T00:00:00.000Z').getTime()) {
+      throw new BadRequestException('A task cannot be finished before it started.');
+    }
+    if (isBeyondBackdateWindow(new Date(when), today, PAST_ENTRY_WINDOW_DAYS) && !this.isAdminUser(user)) {
+      throw new BadRequestException(`The finish date can be at most ${PAST_ENTRY_WINDOW_DAYS} working days back. Anything older was not logged in time.`);
+    }
+    if (!finish.finishedTime) return { claimedDay: finish.finishedOn, finishedAt: null };
+    const tz = await getOrgTimezone(this.prisma);
+    const [h, m] = finish.finishedTime.split(':').map(Number);
+    let finishedAt = zonedInstant(finish.finishedOn, h * 60 + m, tz);
+    if (finishedAt.getTime() > Date.now()) throw new BadRequestException('The finish time cannot be in the future.');
+    // a task added for that very day cannot have been finished before it was added (work for past days is exempt)
+    const dayOf = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(d);
+    if (finishedAt < existing.createdAt && (!existing.startDate || existing.startDate.toISOString().slice(0, 10) >= dayOf(existing.createdAt))) {
+      throw new BadRequestException('The finish time cannot be before the task was added.');
+    }
+    // (12:00:00 UTC exactly means "a day with no time", so a real time there is kept a second later)
+    if (finishedAt.toISOString().endsWith('T12:00:00.000Z')) finishedAt = new Date(finishedAt.getTime() + 1000);
+    return { claimedDay: finish.finishedOn, finishedAt };
+  }
 
   private isReviewStatus(status: { isReviewStatus?: boolean | null; key?: string | null; label?: string | null }): boolean {
     return Boolean(
@@ -2078,9 +2144,9 @@ export class TasksService implements OnApplicationBootstrap {
    * status. onHoldReasonId is only meaningful when called from transition(); the
    * approval-decide call site doesn't thread it through (an approval-gated transition into a
    * hold-reason-required status is an untested edge case — not discussed, and rare enough not
-   * to build out further here, logged in docs/10-OPEN-DECISIONS.md §H1).
+   * to build out further here, an earlier owner decision).
    */
-  private async applyStatusChange(id: string, toStatusId: string, actorId: string, onHoldReasonId?: string, onHoldNote?: string, opts: { quiet?: boolean } = {}) {
+  private async applyStatusChange(id: string, toStatusId: string, actorId: string, onHoldReasonId?: string, onHoldNote?: string, opts: { quiet?: boolean; stopAt?: Date } = {}) {
     const before = await this.prisma.task.findUniqueOrThrow({ where: { id } });
     const toStatus = await this.prisma.workflowStatus.findUniqueOrThrow({ where: { id: toStatusId } });
 
@@ -2098,32 +2164,8 @@ export class TasksService implements OnApplicationBootstrap {
     // bank elapsed session time into a TimeLog.
     const isHoursTask = before.estimateUnit === 'hours';
     if (wasRunning && !isEnteringInProgress && isHoursTask) {
-      const elapsedMs = Date.now() - before.timerStartedAt!.getTime();
-      // If at least 15 seconds elapsed, bank at least 1 minute so work isn't lost
-      if (elapsedMs >= 15000) {
-        sessionMinutes = Math.max(1, Math.round(elapsedMs / 60000));
-      } else {
-        sessionMinutes = 0;
-      }
-
-      if (sessionMinutes > 0) {
-        const note = isEnteringReview
-          ? 'Auto-logged: submitted for review'
-          : `Auto-logged: paused work (${toStatus.label})`;
-
-        await this.prisma.timeLog.create({
-          data: {
-            taskId: id,
-            userId: before.assigneeId ?? actorId,
-            minutes: sessionMinutes,
-            note,
-            loggedAt: new Date(),
-          },
-        });
-        await this.logActivity(id, actorId, 'time_logged', { minutes: sessionMinutes, note });
-      }
-
-      // Re-sum all time logs to have the exact true total
+      // the one place that banks a run (it stops at 6:30 PM of the start day, respects the run limit and cannot be done twice at once)
+      sessionMinutes = await this.bankRunningTimer(id, before.assigneeId ?? actorId, isEnteringReview ? 'Auto-logged: submitted for review' : `Auto-logged: paused work (${toStatus.label})`, opts.stopAt);
       newTotalLogged = await this.sumTimeLogMinutes(id);
     } else if (!wasRunning) {
       // Keep totalLoggedMinutes in sync with actual TimeLog sum
@@ -2391,6 +2433,7 @@ export class TasksService implements OnApplicationBootstrap {
     const task = await this.prisma.task.findUnique({ where: { id: taskId } });
     if (!task) throw new NotFoundException('Task not found');
     assertDepartmentScope(user, task.departmentId, task.assigneeId);
+    await assertMayOpen(this.prisma, user, task);
 
     const reviews = await this.prisma.taskReview.findMany({
       where: { taskId },
@@ -2701,7 +2744,7 @@ export class TasksService implements OnApplicationBootstrap {
     }
   }
 
-  // --- Phase 2: effort estimation (docs/10-OPEN-DECISIONS.md §H2) ---
+  // --- Phase 2: effort estimation ---
 
   async submitEstimate(user: AccessTokenPayload, taskId: string, requestedValue: number, unit: 'hours' | 'days') {
     const task = await this.get(user, taskId);
@@ -2781,7 +2824,7 @@ export class TasksService implements OnApplicationBootstrap {
    * task's logged total. Sessions shorter than 15 seconds are discarded (accidental clicks);
    * anything longer is rounded to the nearest minute, minimum one. Returns minutes banked.
    */
-  private async bankRunningTimer(taskId: string, userId: string, note: string): Promise<number> {
+  private async bankRunningTimer(taskId: string, userId: string, note: string, stopAt?: Date): Promise<number> {
     // (a group project keeps a clock for each person: this stops all of them)
     await this.bankMemberTimer(taskId, null, note);
     const before = await this.prisma.task.findUnique({
@@ -2789,13 +2832,17 @@ export class TasksService implements OnApplicationBootstrap {
       select: { timerStartedAt: true, estimateUnit: true },
     });
     if (!before?.timerStartedAt) return 0;
+    // Claim the clock first: the one-minute sweeper and a person clocking out at the same moment must not both bank the same run.
+    const claimed = await this.prisma.task.updateMany({ where: { id: taskId, timerStartedAt: before.timerStartedAt }, data: { timerStartedAt: null } });
+    if (claimed.count === 0) return 0;
 
     // What was really worked: the minutes between clock-in and now, rounded to the nearest minute (a few seconds is nothing).
     // A run is never counted past 6:30 PM of the day it started (office hours), and a run can never be banked as longer than
     // the task allows, so a late pause cannot add extra minutes.
     const tz = await getOrgTimezone(this.prisma);
     const dayEnd = workDayEndFor(before.timerStartedAt, tz);
-    const endedAt = dayEnd && dayEnd.getTime() < Date.now() ? dayEnd : new Date();
+    const latest = dayEnd && dayEnd.getTime() < Date.now() ? dayEnd : new Date();
+    const endedAt = stopAt && stopAt < latest ? stopAt : latest;
     const elapsedMs = Math.max(0, endedAt.getTime() - before.timerStartedAt.getTime());
     const cap = await this.prisma.task.findUnique({ where: { id: taskId }, select: { estimateValue: true, estimateUnit: true, startDate: true, dueDate: true, totalLoggedMinutes: true } });
     const allowed = cap ? this.sessionCapMinutes(cap) : Infinity;
@@ -2940,8 +2987,8 @@ export class TasksService implements OnApplicationBootstrap {
   }
 
   /** Stops a running timer and banks the session, when the task is passed to the next collaborator. */
-  async bankTimerForHandoff(taskId: string, userId: string, note: string): Promise<number> {
-    return this.bankRunningTimer(taskId, userId, note);
+  async bankTimerForHandoff(taskId: string, userId: string, note: string, stopAt?: Date): Promise<number> {
+    return this.bankRunningTimer(taskId, userId, note, stopAt);
   }
 
   /**
@@ -3172,7 +3219,7 @@ export class TasksService implements OnApplicationBootstrap {
    * puts on those days.
    */
   private async minutesInPeriod(
-    tasks: { id: string; assigneeId: string | null; estimateUnit: string | null; createdAt: Date; startDate: Date | null; dueDate: Date | null; completedAt: Date | null; status: { category: string; requiresHoldReason?: boolean | null; isReviewStatus?: boolean | null }; assignee?: { workCountry: string; workState: string } | null; timeLogs: { minutes: number; loggedAt: Date; userId: string }[] }[],
+    tasks: { id: string; assigneeId: string | null; estimateUnit: string | null; createdAt: Date; startDate: Date | null; dueDate: Date | null; completedAt: Date | null; heldDays: number | null; status: { category: string; requiresHoldReason?: boolean | null; isReviewStatus?: boolean | null }; assignee?: { workCountry: string; workState: string } | null; timeLogs: { minutes: number; loggedAt: Date; userId: string }[] }[],
     params: { from?: string; to?: string },
     onlyPerson?: string,
   ): Promise<Map<string, number>> {
@@ -3208,7 +3255,7 @@ export class TasksService implements OnApplicationBootstrap {
           if (onlyPerson && person !== onlyPerson) continue;
           for (const [day, minutes] of days) if (inside(day)) planned += minutes;
         }
-        out.set(t.id, clocked + planned);
+        out.set(t.id, Math.round(clocked + planned));
         continue;
       }
       const people = used?.get(t.id);
@@ -3222,7 +3269,7 @@ export class TasksService implements OnApplicationBootstrap {
         if (onlyPerson && person !== onlyPerson) continue;
         for (const [day, h] of days) if (inside(day)) hours += h;
       }
-      out.set(t.id, hours * 60);
+      out.set(t.id, Math.round(hours * 60));
     }
 
     // a task counted in days whose marks wait for a manager has no day by day credit: the days it was being worked on count, and a day
@@ -3240,7 +3287,7 @@ export class TasksService implements OnApplicationBootstrap {
           return { at: e.createdAt, from: active.get(m.from ?? '') ?? false, to: active.get(m.to ?? '') ?? false, paused: paused.get(m.to ?? '') ?? false };
         });
         const holidays = t.assignee ? await this.holidayCalendars.getHolidayDateKeys(t.assignee.workCountry, t.assignee.workState) : getOrgHolidays();
-        const days = workedMinutesByDay({ createdAt: t.createdAt, startDate: t.startDate, dueDate: t.dueDate, completedAt: t.completedAt, category: t.status.category, requiresHoldReason: t.status.requiresHoldReason, isReviewStatus: t.status.isReviewStatus }, events, { holidays, tz, now: new Date() }, { roundUp: true });
+        const days = workedMinutesByDay({ createdAt: t.createdAt, startDate: t.startDate, dueDate: t.dueDate, heldDays: t.heldDays, completedAt: t.completedAt, category: t.status.category, requiresHoldReason: t.status.requiresHoldReason, isReviewStatus: t.status.isReviewStatus, halfDay: isHalfDay(t) }, events, { holidays, tz, now: new Date() }, { roundUp: true });
         for (const [day, minutes] of days) {
           if (!inside(day) || minutes <= 0) continue;
           const key = `${t.assigneeId}|${day}`;
@@ -3256,16 +3303,23 @@ export class TasksService implements OnApplicationBootstrap {
     return out;
   }
 
+  private async teamGrant(user: AccessTokenPayload): Promise<GrantScope> {
+    const own = grantScope(user, 'timesheet');
+    const me = await this.prisma.user.findUnique({ where: { id: user.sub }, select: { primaryDepartmentId: true } });
+    return { org: own?.org ?? false, departmentIds: [...(own?.departmentIds ?? []), ...(me?.primaryDepartmentId ? [me.primaryDepartmentId] : [])], personIds: own?.personIds ?? [] };
+  }
+
   /**
    * Aggregated timesheet — returns one row per task with total logged minutes.
    * Employees see only their own tasks; managers/admins see all tasks in the given department.
    */
   async listAllTimeLogs(
     user: AccessTokenPayload,
-    params: { department_id?: string; from?: string; to?: string; user_id?: string },
+    params: { department_id?: string; from?: string; to?: string; user_id?: string; team?: boolean },
   ) {
     const manager = this.isManagerOrAbove(user) || seesEveryone(user);
-    const grant = manager ? null : grantScope(user, 'timesheet');
+    // the Timeline's team view: an employee also sees the rows of their own primary department (nothing else is widened)
+    const grant = manager ? null : params.team ? await this.teamGrant(user) : grantScope(user, 'timesheet');
     const isPrivileged = manager || !!grant;
 
     // Employees are always scoped to their own tasks only
@@ -3303,6 +3357,9 @@ export class TasksService implements OnApplicationBootstrap {
       title: t.title,
       ...overdue.get(t.id),
       parent_title: t.parentTask && !t.parentTask.isGroup ? t.parentTask.title : null,
+      parent_task_id: t.parentTaskId,
+      is_group: t.isGroup,
+      is_mine: t.assigneeId === user.sub || onIt(t).some((c) => c.userId === user.sub),
       assignee_id: asked(t)?.userId ?? t.assigneeId,
       assignee_name: asked(t)?.user.fullName ?? (onIt(t).length > 1 ? onIt(t).map((c) => c.user.fullName).join(', ') : t.assignee?.fullName ?? null),
       assignee_email: asked(t)?.user.email ?? t.assignee?.email ?? null,
@@ -3461,11 +3518,8 @@ export class TasksService implements OnApplicationBootstrap {
     });
     await this.logActivity(taskId, user.sub, 'time_logged', { minutes, timeLogId: log.id, ...(whose !== user.sub ? { for: whose } : {}) });
 
-    const totalAfter = totalBefore + minutes;
-    await this.prisma.task.update({
-      where: { id: taskId },
-      data: { totalLoggedMinutes: totalAfter },
-    }).catch(() => {});
+    const totalAfter = await this.sumTimeLogMinutes(taskId);
+    await this.prisma.task.update({ where: { id: taskId }, data: { totalLoggedMinutes: totalAfter } });
 
     await this.notifyIfEffortBudgetCrossed(task, totalBefore, totalAfter);
     return log;
@@ -3473,7 +3527,7 @@ export class TasksService implements OnApplicationBootstrap {
 
   /**
    * Same 30-minute self-edit window + Admin override as submitEstimate() above
-   * (docs/10-OPEN-DECISIONS.md §H3) — the window is measured from createdAt (when the entry
+   * — the window is measured from createdAt (when the entry
    * was made), not loggedAt (which date the work happened on; can be backdated).
    */
   async deleteTimeLog(user: AccessTokenPayload, taskId: string, logId: string) {
@@ -3497,14 +3551,14 @@ export class TasksService implements OnApplicationBootstrap {
     const task = await this.get(user, taskId);
     const log = await this.prisma.timeLog.findUnique({ where: { id: logId } });
     if (!log || log.taskId !== taskId) throw new NotFoundException('Time log entry not found');
-    if (data.minutes !== undefined || data.loggedAt !== undefined) {
-      await this.assertLoggable(data.minutes ?? log.minutes, data.loggedAt ?? log.loggedAt.toISOString(), true, log.userId, log.id);
-    }
-
     // Time entries are corrected by managers (Admin / Head of Department / Manager) only; employees
     // send a time request instead of adjusting their own hours.
     if (!this.isManagerOrAbove(user, task.departmentId)) {
       throw new ForbiddenException('Only managers can edit time entries — send a time request instead.');
+    }
+    if (data.minutes !== undefined || data.loggedAt !== undefined) {
+      // (same rule as adding time: only an admin may put time on a future date)
+      await this.assertLoggable(data.minutes ?? log.minutes, data.loggedAt ?? log.loggedAt.toISOString(), this.isAdminUser(user), log.userId, log.id);
     }
     const isOriginalLogger = log.userId === user.sub;
 
@@ -3524,11 +3578,8 @@ export class TasksService implements OnApplicationBootstrap {
       isOverride: !isOriginalLogger,
     });
 
-    const totalAfter = totalBefore - log.minutes + updated.minutes;
-    await this.prisma.task.update({
-      where: { id: taskId },
-      data: { totalLoggedMinutes: totalAfter },
-    }).catch(() => {});
+    const totalAfter = await this.sumTimeLogMinutes(taskId);
+    await this.prisma.task.update({ where: { id: taskId }, data: { totalLoggedMinutes: totalAfter } });
 
     await this.notifyIfEffortBudgetCrossed(task, totalBefore, totalAfter);
     return updated;
@@ -3654,6 +3705,7 @@ export class TasksService implements OnApplicationBootstrap {
     const task = await this.prisma.task.findFirst({ where: { id: taskId, deletedAt: null }, include: { status: { select: { category: true } } } });
     if (!task) throw new NotFoundException('Task not found');
     assertDepartmentScope(user, task.departmentId, task.assigneeId);
+    await assertMayOpen(this.prisma, user, task);
     if (!(await this.canReviewTask(user, task))) throw new ForbiddenException('Only the person who assigned this task, or a manager, head or admin, can decide its marks.');
     // A cancelled task keeps the marks for the days worked; a manager may instead decide that it earns none.
     const cancelledNoMarks = task.status.category === 'cancelled' && !task.marksStatus && dto.decision === 'rejected';
@@ -4101,7 +4153,7 @@ export class TasksService implements OnApplicationBootstrap {
    * employee timesheet. Null when there is nothing to count.
    */
   private async workedMinutesMany(
-    items: { id: string; createdAt: Date; startDate: Date | null; dueDate: Date | null; completedAt: Date | null; assigneeId: string | null; dayPortion?: string | null; status: { category: string; requiresHoldReason?: boolean | null; isReviewStatus?: boolean | null }; assignee?: { workCountry: string; workState: string } | null }[],
+    items: { id: string; createdAt: Date; startDate: Date | null; dueDate: Date | null; completedAt: Date | null; heldDays: number | null; assigneeId: string | null; dayPortion?: string | null; status: { category: string; requiresHoldReason?: boolean | null; isReviewStatus?: boolean | null }; assignee?: { workCountry: string; workState: string } | null }[],
   ): Promise<Map<string, number | null>> {
     const out = new Map<string, number | null>();
     if (items.length === 0) return out;
@@ -4120,11 +4172,11 @@ export class TasksService implements OnApplicationBootstrap {
     for (const t of items) {
       const ck = t.assignee ? `${t.assignee.workCountry}::${t.assignee.workState}` : 'org';
       if (!calendars.has(ck)) calendars.set(ck, t.assignee ? await this.holidayCalendars.getHolidayDateKeys(t.assignee.workCountry, t.assignee.workState) : getOrgHolidays());
-      out.set(t.id, workedMinutes({ createdAt: t.createdAt, startDate: t.startDate, dueDate: t.dueDate, completedAt: t.completedAt, category: t.status.category, requiresHoldReason: t.status.requiresHoldReason, isReviewStatus: t.status.isReviewStatus, halfDay: !!t.dayPortion }, byTask.get(t.id) ?? [], { holidays: calendars.get(ck)!, tz, now }, { roundUp: true }));
+      out.set(t.id, workedMinutes({ createdAt: t.createdAt, startDate: t.startDate, dueDate: t.dueDate, heldDays: t.heldDays, completedAt: t.completedAt, category: t.status.category, requiresHoldReason: t.status.requiresHoldReason, isReviewStatus: t.status.isReviewStatus, halfDay: isHalfDay(t) }, byTask.get(t.id) ?? [], { holidays: calendars.get(ck)!, tz, now }, { roundUp: true }));
     }
     // the hours the scorecard credits to the same work (the 8 hour day shared between the tasks running that day): the one number every screen shows
     const shared = await this.sharedUsedMinutes(items);
-    for (const [id, minutes] of shared) out.set(id, minutes > 0 ? minutes : null);
+    for (const [id, minutes] of shared) out.set(id, minutes > 0 ? Math.round(minutes) : null);
     return out;
   }
 
@@ -4158,7 +4210,41 @@ export class TasksService implements OnApplicationBootstrap {
     return out;
   }
 
-  private async workedMinutesOf(task: { id: string; createdAt: Date; startDate: Date | null; dueDate: Date | null; completedAt: Date | null; assigneeId: string | null; dayPortion?: string | null; status: { category: string; requiresHoldReason?: boolean | null; isReviewStatus?: boolean | null } }): Promise<number | null> {
+  /**
+   * The hours of each main task's live subtasks, in minutes, counted exactly as the subtask itself shows them (the scorecard gives a day to the subtask that
+   * was worked and the main task keeps only the other days, so a main task's own hours never include these: add them once, here, wherever a main task's hours are shown).
+   * Only main tasks are asked about, so a subtask is never added to a subtask and nothing is added twice. Not for the timesheets, which list every subtask on its own row.
+   */
+  private async subtaskMinutesOf(mainIds: string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    if (mainIds.length === 0) return out;
+    const subs = await this.prisma.task.findMany({ where: { parentTaskId: { in: mainIds }, deletedAt: null, estimateUnit: 'days' }, include: { status: true, assignee: { select: { workCountry: true, workState: true } } } });
+    const minutes = await this.workedMinutesMany(subs as never);
+    for (const sub of subs) out.set(sub.parentTaskId!, (out.get(sub.parentTaskId!) ?? 0) + (minutes.get(sub.id) ?? 0));
+    return out;
+  }
+
+  /** A main task's hours: its own plus its subtasks' (see subtaskMinutesOf). */
+  private async workedMinutesWithSubtasks(task: Parameters<TasksService['workedMinutesOf']>[0] & { parentTaskId?: string | null }): Promise<number | null> {
+    const own = await this.workedMinutesOf(task);
+    if (task.parentTaskId) return own;
+    const sub = (await this.subtaskMinutesOf([task.id])).get(task.id) ?? 0;
+    return own == null && sub === 0 ? null : (own ?? 0) + sub;
+  }
+
+  /** The list's hours used for finished day-based tasks, with each main task's subtasks added. */
+  private async listUsedMinutes(items: { id: string; assigneeId: string | null; estimateUnit?: string | null; parentTaskId?: string | null; status?: { category?: string } | null }[]): Promise<Map<string, number>> {
+    const dayBased = items.filter((t) => t.estimateUnit !== 'hours');
+    // the same count as the task page, also for a task the scorecard has no day by day hours for
+    const used = new Map<string, number>();
+    const finished = dayBased.filter((t) => t.status?.category === 'done').map((t) => ({ ...t, assignee: null }));
+    for (const [id, minutes] of await this.workedMinutesMany(finished as never)) if (minutes != null) used.set(id, minutes);
+    const mains = dayBased.filter((t) => !t.parentTaskId && t.status?.category === 'done').map((t) => t.id);
+    for (const [id, minutes] of await this.subtaskMinutesOf(mains)) if (minutes > 0) used.set(id, (used.get(id) ?? 0) + minutes);
+    return used;
+  }
+
+  private async workedMinutesOf(task: { id: string; createdAt: Date; startDate: Date | null; dueDate: Date | null; completedAt: Date | null; heldDays: number | null; assigneeId: string | null; dayPortion?: string | null; status: { category: string; requiresHoldReason?: boolean | null; isReviewStatus?: boolean | null } }): Promise<number | null> {
     const owner = task.assigneeId ? await this.prisma.user.findUnique({ where: { id: task.assigneeId }, select: { workCountry: true, workState: true } }) : null;
     return (await this.workedMinutesMany([{ ...task, assignee: owner }])).get(task.id) ?? null;
   }
@@ -4249,7 +4335,7 @@ export class TasksService implements OnApplicationBootstrap {
       const existing = await this.prisma.taskDateNote.count({ where: { taskId, kind: 'hold' } });
       if (existing === notes.length) return;
     }
-    const clockOf = (d: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).format(d).replace(/\//g, '-');
+    const clockOf = (d: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
     await this.prisma.$transaction(async (tx) => {
       await tx.task.update({ where: { id: taskId }, data: { heldDays: total, heldMinutes: totalMinutes, heldHalves: Math.round(totalMinutes / (WORKDAY_MINUTES / 2)) } });
       await tx.taskDateNote.deleteMany({ where: { taskId, kind: 'hold' } });
@@ -4468,6 +4554,7 @@ export class TasksService implements OnApplicationBootstrap {
     const task = await this.prisma.task.findFirst({ where: { id: req.taskId, deletedAt: null } });
     if (!task) throw new NotFoundException('Task not found');
     assertDepartmentScope(user, task.departmentId, task.assigneeId);
+    await assertMayOpen(this.prisma, user, task);
     if (!this.isManagerOrAbove(user, task.departmentId)) throw new ForbiddenException('Only a manager, head or admin can decide a change request.');
     if (req.requesterId === user.sub && !this.isAdminUser(user)) throw new ForbiddenException('You cannot decide your own request.');
     const reopening = req.status === 'rejected' && decision === 'approved' && this.isAdminUser(user);
@@ -4638,12 +4725,15 @@ export class TasksService implements OnApplicationBootstrap {
     const req = await this.prisma.overtimeRequest.findUnique({ where: { id: requestId }, include: { task: true } });
     if (!req || req.task.deletedAt) throw new NotFoundException('Request not found');
     assertDepartmentScope(user, req.task.departmentId, req.task.assigneeId);
+    await assertMayOpen(this.prisma, user, req.task);
     if (req.userId === user.sub && !this.isAdminUser(user)) throw new ForbiddenException('You cannot decide your own overtime request. Your manager, head or an administrator decides it.');
     if (!(await this.canReviewTask(user, req.task))) throw new ForbiddenException('Only the person who assigned this task, or a manager, head or admin, can decide overtime.');
     if (req.status !== 'pending') throw new BadRequestException('This request has already been decided.');
     const reason = note?.trim() || null;
     if (decision === 'rejected' && !reason) throw new BadRequestException('Add a short reason so the person knows why it was declined.');
-    await this.prisma.overtimeRequest.update({ where: { id: requestId }, data: { status: decision, reviewerId: user.sub, reviewerNote: reason, decidedAt: new Date() } });
+    // claim it first: two reviewers deciding together must not both win
+    const claimed = await this.prisma.overtimeRequest.updateMany({ where: { id: requestId, status: 'pending' }, data: { status: decision, reviewerId: user.sub, reviewerNote: reason, decidedAt: new Date() } });
+    if (claimed.count === 0) throw new BadRequestException('This request has already been decided.');
     await this.logActivity(req.taskId, user.sub, 'overtime_decided', { requestId, decision, day: req.day, minutes: req.minutes, note: reason });
     const me = await this.prisma.user.findUnique({ where: { id: user.sub }, select: { fullName: true } });
     await this.notifications.tellManagerOfHeadDecision({ requesterId: req.userId, deciderId: user.sub, what: `${req.task.title} (overtime)`, decision, taskId: req.taskId });
@@ -4672,8 +4762,9 @@ export class TasksService implements OnApplicationBootstrap {
     const totalBefore = await this.sumTimeLogMinutes(taskId);
     const log = await this.prisma.timeLog.create({ data: { taskId, userId: user.sub, minutes, note: note.trim(), loggedAt: loggedAt ? when : undefined } });
     await this.logActivity(taskId, user.sub, 'time_logged', { minutes, timeLogId: log.id, loggedOn: dayKey });
-    await this.prisma.task.update({ where: { id: taskId }, data: { totalLoggedMinutes: totalBefore + minutes } }).catch(() => {});
-    await this.notifyIfEffortBudgetCrossed(task, totalBefore, totalBefore + minutes);
+    const totalAfter = await this.sumTimeLogMinutes(taskId);
+    await this.prisma.task.update({ where: { id: taskId }, data: { totalLoggedMinutes: totalAfter } });
+    await this.notifyIfEffortBudgetCrossed(task, totalBefore, totalAfter);
     return { ...log, status: 'approved', applied: true };
   }
 
@@ -4714,6 +4805,7 @@ export class TasksService implements OnApplicationBootstrap {
     const req = await this.prisma.taskTimeRequest.findUnique({ where: { id: requestId }, include: { task: true } });
     if (!req || req.task.deletedAt) throw new NotFoundException('Time request not found');
     assertDepartmentScope(user, req.task.departmentId, req.task.assigneeId);
+    await assertMayOpen(this.prisma, user, req.task);
     if (!(await this.canReviewTask(user, req.task))) {
       throw new ForbiddenException('Only the person who assigned this task, or a manager, head or admin, can decide time requests.');
     }
@@ -4722,15 +4814,19 @@ export class TasksService implements OnApplicationBootstrap {
       throw new BadRequestException('Add a short reason so the employee knows why it was declined.');
     }
 
+    if (decision === 'approved') await this.assertLoggable(req.minutes, req.loggedAt?.toISOString(), true, req.requesterId);
+    // Claim the request before anything is written: two reviewers pressing Approve together must not add the time twice.
+    const claimed = await this.prisma.taskTimeRequest.updateMany({ where: { id: requestId, status: req.status }, data: { status: decision, reviewerId: user.sub, reviewerNote: reviewerNote?.trim() || null, decidedAt: new Date() } });
+    if (claimed.count === 0) throw new BadRequestException('This request has already been decided.');
+
     if (decision === 'approved') {
-      await this.assertLoggable(req.minutes, req.loggedAt?.toISOString(), true, req.requesterId);
       const totalBefore = await this.sumTimeLogMinutes(req.taskId);
       const log = await this.prisma.timeLog.create({
         data: { taskId: req.taskId, userId: req.requesterId, minutes: req.minutes, note: req.note, loggedAt: req.loggedAt },
       });
       await this.logActivity(req.taskId, user.sub, 'time_logged', { minutes: req.minutes, timeLogId: log.id, approvedRequestId: req.id });
-      const totalAfter = totalBefore + req.minutes;
-      await this.prisma.task.update({ where: { id: req.taskId }, data: { totalLoggedMinutes: totalAfter } }).catch(() => undefined);
+      const totalAfter = await this.sumTimeLogMinutes(req.taskId);
+      await this.prisma.task.update({ where: { id: req.taskId }, data: { totalLoggedMinutes: totalAfter } });
       await this.notifyIfEffortBudgetCrossed(req.task, totalBefore, totalAfter);
     }
 
@@ -4759,7 +4855,7 @@ export class TasksService implements OnApplicationBootstrap {
   }
 
   /**
-   * Fires once, the moment logged effort first crosses the effort budget (docs/10-OPEN-DECISIONS.md
+   * Fires once, the moment logged effort first crosses the effort budget (an earlier owner decision
    * §H3) — comparing totalBefore/totalAfter against the threshold, not just "is it over now",
    * so re-logging more time after already crossing doesn't notify again and again.
    * Notifies both the assigned employee and the person who created/assigned the task, and
@@ -4834,14 +4930,15 @@ export class TasksService implements OnApplicationBootstrap {
       throw new BadRequestException('This approval step has already been decided');
     }
     assertDepartmentScope(user, step.task.departmentId, step.task.assigneeId);
+    await assertMayOpen(this.prisma, user, step.task);
     if (reopening && step.task.statusId !== step.transition.fromStatusId) {
       throw new BadRequestException('The task has moved on since this was declined, so the change can no longer be applied here.');
     }
 
-    const updated = await this.prisma.approvalStep.update({
-      where: { id: approvalStepId },
-      data: { status: decision, approverId: user.sub, comment, decidedAt: new Date() },
-    });
+    // claim it first: two approvers deciding together must not both move the task
+    const claimed = await this.prisma.approvalStep.updateMany({ where: { id: approvalStepId, status: step.status }, data: { status: decision, approverId: user.sub, comment, decidedAt: new Date() } });
+    if (claimed.count === 0) throw new BadRequestException('This approval step has already been decided');
+    const updated = await this.prisma.approvalStep.findUniqueOrThrow({ where: { id: approvalStepId } });
     await this.logActivity(step.taskId, user.sub, 'approval_decided', { approvalStepId, decision });
 
     if (decision === 'approved') {
@@ -5072,7 +5169,7 @@ export class TasksService implements OnApplicationBootstrap {
     user: AccessTokenPayload,
     ids: string[],
     action: 'reassign' | 'transition' | 'archive' | 'delete',
-    payload: { assignee_id?: string | null; status_id?: string },
+    payload: { assignee_id?: string | null; status_id?: string; finished_on?: string; finished_time?: string; finished_now?: boolean },
   ) {
     const results: { id: string; ok: boolean; error?: string }[] = [];
 
@@ -5082,7 +5179,7 @@ export class TasksService implements OnApplicationBootstrap {
           await this.assign(user, id, payload.assignee_id ?? null);
         } else if (action === 'transition') {
           if (!payload.status_id) throw new BadRequestException('status_id required for transition');
-          await this.transition(user, id, payload.status_id);
+          await this.transition(user, id, payload.status_id, undefined, undefined, { finishedOn: payload.finished_on, finishedTime: payload.finished_time, finishedNow: payload.finished_now, ask: true });
         } else if (action === 'delete') {
           // Same rule as the single-task delete: only managers / heads / admins; employees send a request instead.
           await this.permanentDelete(user, id, (payload as { keep_marks?: boolean }).keep_marks === true);
@@ -5090,6 +5187,7 @@ export class TasksService implements OnApplicationBootstrap {
           const task = await this.prisma.task.findUnique({ where: { id } });
           if (!task) throw new NotFoundException('Task not found');
           assertDepartmentScope(user, task.departmentId, task.assigneeId);
+          await assertMayOpen(this.prisma, user, task);
           const canManage = await this.canDirectlyManageTask(user, task);
           if (!canManage) {
             throw new ForbiddenException('Only managers and in-charge roles can directly archive tasks.');

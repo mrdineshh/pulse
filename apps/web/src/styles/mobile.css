@@ -254,15 +254,15 @@ html.is-native .auth-page { padding: var(--safe-top) var(--safe-right) var(--saf
 
   /* Pop-ups become sheets ─ every centred pop-up, however it was written: a role="dialog" aria-modal="true", or the common hand-made shape
      (a fixed full-screen layer, items-center, drawn in the overlay layer or the page body). Written before or after today. */
-  :is([role="dialog"][aria-modal="true"], :is(#overlay-root > [class~="inset-0"], body > [class~="fixed"][class~="inset-0"])[class~="items-center"]):not(.sheet-backdrop, [role="status"], [role="alert"]) {
+  :is([role="dialog"][aria-modal="true"], :is(#overlay-root > [class~="inset-0"], body > [class~="fixed"][class~="inset-0"])[class~="items-center"]):not(.sheet-backdrop, .drop, [role="status"], [role="alert"]) {
     align-items: flex-end !important; justify-content: center !important; padding: 0 !important;
   }
-  :is([role="dialog"][aria-modal="true"], :is(#overlay-root > [class~="inset-0"], body > [class~="fixed"][class~="inset-0"])[class~="items-center"]):not(.sheet-backdrop, [role="status"], [role="alert"]) > * {
+  :is([role="dialog"][aria-modal="true"], :is(#overlay-root > [class~="inset-0"], body > [class~="fixed"][class~="inset-0"])[class~="items-center"]):not(.sheet-backdrop, .drop, [role="status"], [role="alert"]) > * {
     width: 100% !important; max-width: none !important; max-height: 92dvh !important; margin: 0 !important;
     border-radius: 24px 24px 0 0 !important; border-bottom: 0 !important; overflow-y: auto;
     padding-bottom: max(var(--safe-bottom), 1rem); animation: sheetUp .26s cubic-bezier(.2, .8, .2, 1) !important;
   }
-  :is([role="dialog"][aria-modal="true"], :is(#overlay-root > [class~="inset-0"], body > [class~="fixed"][class~="inset-0"])[class~="items-center"]):not(.sheet-backdrop, [role="status"], [role="alert"]) > .flex-col { overflow: hidden; }
+  :is([role="dialog"][aria-modal="true"], :is(#overlay-root > [class~="inset-0"], body > [class~="fixed"][class~="inset-0"])[class~="items-center"]):not(.sheet-backdrop, .drop, [role="status"], [role="alert"]) > .flex-col { overflow: hidden; }
   /* tall pop-ups that scroll as a whole (aligned to the top): just less margin */
   #overlay-root > [class~="inset-0"][class~="items-start"] { padding: .5rem !important; }
 

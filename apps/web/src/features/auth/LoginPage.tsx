@@ -6,7 +6,7 @@ import { apiClient } from "../../lib/api-client/client";
 import { useSessionStore } from "../../lib/auth/session-store";
 import { finishGoogleRedirect, firebaseEnabled, signInWithGoogle, startGoogleRedirect } from "../../lib/firebase/client";
 import { isNativeApp } from "../../lib/native/platform";
-import { HANDOVER_EVENT, handoverRequest, sealForApp, startBrowserSignIn, takeHandoverToken } from "../../lib/native/browserSignIn";
+import { HANDOVER_EVENT, SESSION_PREFIX, handoverRequest, sealForApp, startBrowserSignIn, takeHandoverToken } from "../../lib/native/browserSignIn";
 import { Spinner } from "../../components/Spinner";
 import { CalendarClock, ListChecks, Mail, RefreshCw, Sparkles, Trophy } from "lucide-react";
 
@@ -34,7 +34,7 @@ export function LoginPage() {
   const [email, setEmail]       = useState("");
   const [error, setError]       = useState<string | null>(null);
   const [loading, setLoading]   = useState(false);
-  const { setTokens, setCurrentUser } = useSessionStore();
+  const { setTokens, setCurrentUser, currentUser } = useSessionStore();
   const navigate = useNavigate();
   useEffect(() => { hideBootSplash(); }, []);
 
@@ -43,6 +43,26 @@ export function LoginPage() {
   //  - in the app: start that, and pick the result up when the app comes to the front again.
   const handover = useMemo(() => (isNativeApp() ? null : handoverRequest()), []);
   const [backLink, setBackLink] = useState<string | null>(null);
+  // this browser is already signed in to Pulse: the app can be signed in with one tap, without going to Google
+  const signedInHere = handover ? (currentUser as { full_name?: string; email?: string } | null) : null;
+
+  /** Seals what the app needs, shows the "Open the Pulse app" link and opens it. */
+  async function openApp(result: string) {
+    const link = await sealForApp(handover!, result);
+    setBackLink(link);
+    window.location.href = link;
+  }
+
+  async function continueAsMe() {
+    setLoading(true); setError(null);
+    try {
+      const { refreshToken } = useSessionStore.getState();
+      const fresh = await apiClient.auth.refresh(refreshToken ?? '');
+      await openApp(SESSION_PREFIX + fresh.refresh_token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sign-in failed");
+    } finally { setLoading(false); }
+  }
 
   // Only on a developer's own machine (the vite dev server). A built site can never show it, whatever settings the build picked up.
   // (It is also left out when the local screens are looking at the live server, which refuses it.)
@@ -82,6 +102,7 @@ export function LoginPage() {
   }
 
   async function attemptGoogleSignIn(preIdToken?: string): Promise<{ access_token: string; refresh_token: string }> {
+    if (preIdToken?.startsWith(SESSION_PREFIX)) return apiClient.auth.refresh(preIdToken.slice(SESSION_PREFIX.length));
     const idToken = preIdToken ?? (await signInWithGoogle());
     return apiClient.auth.google(idToken);
   }
@@ -110,9 +131,7 @@ export function LoginPage() {
         if (!alive) return;
         if (idToken) {
           sessionStorage.removeItem(handoverTriedKey(handover.state));
-          const link = await sealForApp(handover, idToken);
-          setBackLink(link);
-          window.location.href = link;
+          await openApp(idToken);
           return;
         }
         if (sessionStorage.getItem(handoverTriedKey(handover.state))) setError("Google sign-in did not finish. Tap Continue with Google to try again.");
@@ -208,14 +227,23 @@ export function LoginPage() {
       <main className="auth-side">
         <div className="neu-card login-card animate-pop-in w-full">
           <h2 className="auth-welcome">{handover ? "Sign in to the Pulse app?" : "Welcome back"}</h2>
-          <p className="auth-welcome-sub">{handover ? "Only continue if you just tapped Sign in inside the Pulse app on this phone. Choose your work account, then the app opens again, signed in." : "Sign in with your work account."}</p>
+          <p className="auth-welcome-sub">{handover ? "Only continue if you just tapped Sign in inside the Pulse app on this phone. The app then opens again, signed in." : "Sign in with your work account."}</p>
 
           {error && (
             <div className="mb-4 rounded-2xl px-4 py-3 text-sm animate-fade-in" style={{ background: 'var(--fill-coral)', color: 'var(--ink-coral)' }} role="alert">
               <p className="font-semibold">{error}</p>
-              <button type="button" onClick={() => void handleGoogleLogin()} disabled={loading} className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-bold hover:underline disabled:opacity-50">
+              <button type="button" onClick={() => void (signedInHere ? continueAsMe() : handleGoogleLogin())} disabled={loading} className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-bold hover:underline disabled:opacity-50">
                 <RefreshCw className="h-3.5 w-3.5" /> Try again
               </button>
+            </div>
+          )}
+
+          {signedInHere && (
+            <div className="mb-3 text-center">
+              <button id="btn-continue-as" type="button" onClick={() => void continueAsMe()} disabled={loading} className="btn-primary flex w-full items-center justify-center gap-2 font-bold disabled:opacity-50" style={{ minHeight: '2.9rem' }}>
+                {loading && <Spinner className="h-4 w-4" />} Continue as {signedInHere.full_name}
+              </button>
+              <p className="mt-1.5 break-all text-xs" style={{ color: 'var(--ink-3)' }}>{signedInHere.email}</p>
             </div>
           )}
 
@@ -228,11 +256,11 @@ export function LoginPage() {
                   <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
                 </svg>
             )}
-            {loading ? 'Signing in…' : 'Continue with Google'}
+            {loading ? 'Signing in…' : signedInHere ? 'Use a different account' : isNativeApp() ? 'Sign in' : 'Continue with Google'}
           </button>
 
           {isNativeApp() && !loading && (
-            <p className="mt-3 text-center text-xs" style={{ color: 'var(--ink-3)' }}>Google opens in your phone's browser for the sign-in, then brings you back here.</p>
+            <p className="mt-3 text-center text-xs" style={{ color: 'var(--ink-3)' }}>Already signed in to Pulse in your phone's browser? Open it there, go to Settings and tap <b>Open the app, signed in</b>.</p>
           )}
 
           {backLink && (

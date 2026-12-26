@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import { FilterBar, SearchBox, FilterSeparator } from '../../components/ui/FilterBar';
 import { usePersistedState } from '../../lib/utils/usePersisted';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Clock, Hourglass, PhoneCall } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Clock, Hourglass, ListTodo, Pencil, PhoneCall, Search, Send, X, Zap } from 'lucide-react';
 import type { CustomerCall } from '@taskapp/shared-types';
 import { apiClient } from '../../lib/api-client/client';
 import { useRoleScope } from '../../lib/permissions/useRoleScope';
@@ -15,8 +16,13 @@ import { EmptyState } from '../../components/EmptyState';
 import { useDepartments, useUsers } from '../../features/tasks/hooks';
 import { CallFormModal, type CallFormMode } from '../../features/calls/CallFormModal';
 import { CallDrawer, formatCallDate, formatDuration } from '../../features/calls/CallDrawer';
-import { useCalls } from '../../features/calls/hooks';
+import { useCalls, useDeleteCall } from '../../features/calls/hooks';
 import { ContentLoader } from '../../components/ui/ContentLoader';
+import { CountUp } from '../../components/ui/CountUp';
+import { Flow, useFlow } from '../../components/ui/useFlow';
+import { appConfirm } from '../../components/ConfirmHost';
+import { toast } from '../../lib/toast/toast-store';
+import { shortDay } from '../../lib/utils/stage';
 import { FirstName } from '../../components/ui/FirstName';
 
 type Period = 'week' | 'month' | 'last30' | 'all';
@@ -67,7 +73,7 @@ function CallCard({ call, onOpen }: { call: CustomerCall; onOpen: () => void }) 
 }
 
 /** The Calls sub-page of All Tasks. The Add call button and the form live in the All Tasks header. */
-export function CallsPanel() {
+export function CallsPanel({ monthSlot, filterSlot }: { filterSlot?: HTMLElement | null; /** on a computer the month arrows sit in the page banner */ monthSlot?: HTMLElement | null }) {
   const [params, setParams] = useSearchParams();
   const isManager = usePermission('task.delete');
   const isAdmin = usePermission('role.manage');
@@ -126,79 +132,55 @@ export function CallsPanel() {
     return sort === 'oldest' ? days.sort((a, b) => a[0].localeCompare(b[0])) : sort === 'newest' ? days.sort((a, b) => b[0].localeCompare(a[0])) : days;
   }, [calls, sort]);
 
+  const days = useFlow(groups, 2, [period, month.getTime(), search, departmentId, ownerId, onlyPending, onlyChangePending, length, sort].join());
+  const setOpenDay = (day: string) => {
+    const at = groups.findIndex(([d]) => d === day);
+    if (filterSlot) days.go(Math.floor(at / 2));
+    else document.getElementById(`calls-${day}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const remove = useDeleteCall();
+  const [form, setForm] = useState<{ mode: CallFormMode; call: CustomerCall } | null>(null);
+  const askDelete = async (id: string) => {
+    if (!(await appConfirm({ title: 'Delete this call?', message: 'It disappears from the call log. This cannot be undone.', confirmLabel: 'Delete', variant: 'danger' }))) return;
+    try { await remove.mutateAsync(id); toast.success('Call deleted'); } catch (err) { toast.error(err instanceof Error ? err.message : 'Could not delete the call'); }
+  };
   const totalMinutes = calls.reduce((s, c) => s + c.duration_minutes, 0);
   const pendingCount = calls.filter((c) => c.details_pending).length;
   const activeCount = (departmentId ? 1 : 0) + (ownerId ? 1 : 0) + (onlyPending ? 1 : 0) + (onlyChangePending ? 1 : 0) + (length !== 'any' ? 1 : 0) + (sort !== 'newest' ? 1 : 0) + (period !== 'month' || !isCurrentMonth ? 1 : 0) + (search ? 1 : 0);
   const showDepartments = canSwitchDepartment && (departments?.length ?? 0) > 1;
 
-  return (
-    <div className="space-y-5 animate-fade-in">
-
-      {/* Calls that came from tasks and still need their owner's details */}
-      {needMyDetails.length > 0 && (
-        <div className="neu-card">
-          <div className="flex flex-wrap items-center gap-2 mb-2.5">
-            <span className="tile tile-amber !w-8 !h-8 !rounded-xl"><Hourglass className="w-4 h-4" /></span>
-            <p className="text-sm font-bold" style={{ color: 'var(--ink)' }}>{needMyDetails.length} call{needMyDetails.length === 1 ? '' : 's'} need{needMyDetails.length === 1 ? 's' : ''} your details</p>
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>These were tasks before — add what happened and how long it went.</span>
-          </div>
-          <ul className="space-y-1.5">
-            {needMyDetails.slice(0, 5).map((c) => (
-              <li key={c.id} className="flex items-center gap-3 rounded-xl px-3 py-1.5" style={{ background: 'var(--surface-2)' }}>
-                <span className="text-sm font-semibold flex-1 min-w-0 break-words" style={{ color: 'var(--text-primary)' }}>{c.customer_name}</span>
-                <span className="text-xs" style={{ color: 'var(--text-faint)' }}>{formatCallDate(c.call_date)}</span>
-                <button type="button" onClick={() => setFillCall(c)} className="btn-primary !py-1 !px-3 !text-xs">Add details</button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-
-      {/* The numbers for the period */}
-      <div className="m-strip grid grid-cols-2 xl:grid-cols-4 gap-3">
-        {[
-          { label: 'Calls', value: String(calls.length), tone: 'blue', icon: PhoneCall },
-          { label: 'Time on calls', value: formatDuration(totalMinutes), tone: 'violet', icon: Clock },
-          { label: 'Average length', value: calls.length ? formatDuration(Math.round(totalMinutes / calls.length)) : '—', tone: 'teal', icon: Clock },
-          { label: 'Need details', value: String(pendingCount), tone: pendingCount ? 'amber' : 'green', icon: Hourglass },
-        ].map((t) => (
-          <div key={t.label} className={`tone-${t.tone} rounded-[18px] p-3.5 flex items-center gap-3 min-w-0`} style={{ background: 'var(--tone-soft)' }}>
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full"><t.icon className="w-[1.1rem] h-[1.1rem]" /></span>
-            <span className="min-w-0"><span className="block text-xl font-extrabold leading-none tabular-nums">{t.value}</span><span className="block mt-1 text-xs font-semibold break-words">{t.label}</span></span>
-          </div>
-        ))}
-      </div>
-
-      {/* Month stepper: step back and forward through the months */}
-      <div className="neu-card !py-2.5 flex items-center justify-between gap-3">
+  const monthBar = (
+    <div className={monthSlot ? 'flex items-center gap-2' : 'neu-card !py-2.5 flex items-center justify-between gap-3'}>
         <button type="button" onClick={() => { setPeriod('month'); setMonth((m) => shiftMonth(m, -1)); }} className="wk-arrow" aria-label="Previous month" title="Previous month"><ChevronLeft className="w-4 h-4" /></button>
-        <div className="min-w-[11rem] text-center">
-          <p className="text-base font-extrabold" style={{ color: 'var(--ink)' }}>
+        <div className="min-w-[9rem] text-center">
+          <p className="text-base font-extrabold" style={{ color: monthSlot ? '#fff' : 'var(--ink)' }}>
             {period === 'month' ? month.toLocaleString(undefined, { month: 'long', year: 'numeric' }) : PERIOD_LABEL[period as Exclude<Period, 'month'>]}
           </p>
           {(period !== 'month' || !isCurrentMonth) && (
-            <button type="button" onClick={() => { setPeriod('month'); setMonth(thisMonth); }} className="text-[11px] font-semibold hover:underline" style={{ color: 'var(--brand)' }}>Back to this month</button>
+            <button type="button" onClick={() => { setPeriod('month'); setMonth(thisMonth); }} className="text-[11px] font-semibold hover:underline" style={{ color: monthSlot ? '#cfe0ff' : 'var(--brand)' }}>Back to this month</button>
           )}
         </div>
         <button type="button" disabled={period === 'month' && isCurrentMonth} onClick={() => { setPeriod('month'); setMonth((m) => (sameMonth(m, thisMonth) || m > thisMonth ? thisMonth : shiftMonth(m, 1))); }} className="wk-arrow disabled:opacity-40" aria-label="Next month" title="Next month"><ChevronRight className="w-4 h-4" /></button>
-      </div>
+    </div>
+  );
+  const periodName = period === 'month' ? month.toLocaleString(undefined, { month: 'long', year: 'numeric' }) : PERIOD_LABEL[period as Exclude<Period, 'month'>];
+  const stepMonth = (by: number) => { setPeriod('month'); setMonth((m) => (by > 0 && (sameMonth(m, thisMonth) || m > thisMonth) ? thisMonth : shiftMonth(m, by))); };
+  const deskMonth = (
+    <div className="row monthnav">
+      <button type="button" className="icon-btn" onClick={() => stepMonth(-1)} aria-label="Previous month"><ChevronLeft className="i" /></button>
+      <b>{periodName}</b>
+      <button type="button" className="icon-btn" disabled={period === 'month' && isCurrentMonth} onClick={() => stepMonth(1)} aria-label="Next month"><ChevronRight className="i" /></button>
+    </div>
+  );
+  // how many calls each day of the shown month had
+  const rhythm = period === 'month' ? Array.from({ length: new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate() }, (_, i) => {
+    const key = ymd(new Date(month.getFullYear(), month.getMonth(), i + 1));
+    return { key, day: i + 1, n: calls.filter((c) => c.call_date === key).length };
+  }) : [];
+  const busiest = Math.max(1, ...rhythm.map((r) => r.n));
 
-      {/* Search + filters */}
-      <FilterBar>
-        <SearchBox value={search} onChange={setSearch} placeholder="Search customer or notes…" />
-        {/* phones: these three are in Filters and the month arrows above, so the bar keeps to search + Filters on one line */}
-        <div className="filter-chips phone-hide" role="group" aria-label="Quick period">
-          <button type="button" aria-pressed={period === 'month' && isCurrentMonth} onClick={() => { setPeriod('month'); setMonth(thisMonth); }} className={`pill ${period === 'month' && isCurrentMonth ? 'active' : ''}`}>This month</button>
-          <button type="button" aria-pressed={period === 'month' && sameMonth(month, shiftMonth(thisMonth, -1))} onClick={() => { setPeriod('month'); setMonth(shiftMonth(thisMonth, -1)); }} className={`pill ${period === 'month' && sameMonth(month, shiftMonth(thisMonth, -1)) ? 'active' : ''}`}>Last month</button>
-        </div>
-        <span className="phone-hide"><FilterSeparator /></span>
-        <button type="button" aria-pressed={onlyPending} onClick={() => setOnlyPending(!onlyPending)} className={`phone-hide pill ${onlyPending ? 'active' : ''}`} style={{ padding: '0.32rem 0.8rem', fontSize: '0.78rem' }}>Needs details</button>
-        <span className="flex-1" />
-        <span className="hidden md:inline text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-          {calls.length} call{calls.length === 1 ? '' : 's'} · {formatDuration(totalMinutes)}{pendingCount ? ` · ${pendingCount} need details` : ''}
-        </span>
-        <FilterMenu activeCount={activeCount} onReset={() => { setSearch(''); setPeriod('month'); setMonth(firstOfMonth(new Date())); setDepartmentId(''); setOwnerId(''); setOnlyPending(false); setOnlyChangePending(false); setLength('any'); setSort('newest'); }} align="right">
+  const filterMenu = (
+    <FilterMenu activeCount={activeCount} onReset={() => { setSearch(''); setPeriod('month'); setMonth(firstOfMonth(new Date())); setDepartmentId(''); setOwnerId(''); setOnlyPending(false); setOnlyChangePending(false); setLength('any'); setSort('newest'); }} align="right">
           <FilterField label="Period">
             <div className="flex flex-wrap gap-1.5">
               <button type="button" onClick={() => { setPeriod('month'); setMonth(thisMonth); }} className={`pill !py-1 !px-3 !text-xs ${period === 'month' && isCurrentMonth ? 'active' : ''}`}>This month</button>
@@ -242,7 +224,107 @@ export function CallsPanel() {
             Only calls that still need details
           </label>
         </FilterMenu>
+  );
+
+  return (
+    <div className={filterSlot ? 'stack' : 'space-y-5 animate-fade-in'}>
+      {filterSlot && createPortal(<>
+        <label className="find"><Search className="i w-4 h-4" /><input type="search" placeholder="Search customer or notes" aria-label="Search customer or notes" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+        {filterMenu}
+      </>, filterSlot)}
+      {monthSlot && createPortal(deskMonth, monthSlot)}
+
+      {/* Calls that came from tasks and still need their owner's details */}
+      {needMyDetails.length > 0 && (
+        <div className="neu-card">
+          <div className="flex flex-wrap items-center gap-2 mb-2.5">
+            <span className="tile tile-amber !w-8 !h-8 !rounded-xl"><Hourglass className="w-4 h-4" /></span>
+            <p className="text-sm font-bold" style={{ color: 'var(--ink)' }}>{needMyDetails.length} call{needMyDetails.length === 1 ? '' : 's'} need{needMyDetails.length === 1 ? 's' : ''} your details</p>
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>These were tasks before — add what happened and how long it went.</span>
+          </div>
+          <ul className="space-y-1.5">
+            {needMyDetails.slice(0, 5).map((c) => (
+              <li key={c.id} className="flex items-center gap-3 rounded-xl px-3 py-1.5" style={{ background: 'var(--surface-2)' }}>
+                <span className="text-sm font-semibold flex-1 min-w-0 break-words" style={{ color: 'var(--text-primary)' }}>{c.customer_name}</span>
+                <span className="text-xs" style={{ color: 'var(--text-faint)' }}>{formatCallDate(c.call_date)}</span>
+                <button type="button" onClick={() => setFillCall(c)} className="btn-primary !py-1 !px-3 !text-xs">Add details</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+
+      {/* The numbers for the period */}
+      {filterSlot ? (
+        <div className="tiles">
+          {([['Calls', <CountUp key="n" value={calls.length} />, period === 'month' && isCurrentMonth ? 'this month' : periodName, 'brand', PhoneCall],
+            ['Time on calls', formatDuration(totalMinutes), 'in all', 'violet', Clock],
+            ['Average length', calls.length ? formatDuration(Math.round(totalMinutes / calls.length)) : '0 min', 'per call', 'green', Zap],
+            ['Need details', <CountUp key="p" value={pendingCount} />, 'fill these in', 'amber', AlertTriangle]] as const).map(([label, value, note, color, Icon]) => (
+            <div key={label} className="tile" style={{ ['--c' as string]: `var(--${color})` }}>
+              <span className="orb"><Icon className="i" /></span>
+              <span><b>{value}</b><span className="t">{label}</span><span className="n">{note}</span></span>
+            </div>
+          ))}
+        </div>
+      ) : (
+      <div className="m-strip grid grid-cols-2 xl:grid-cols-4 gap-3">
+        {[
+          { label: 'Calls', value: String(calls.length), tone: 'blue', icon: PhoneCall },
+          { label: 'Time on calls', value: formatDuration(totalMinutes), tone: 'violet', icon: Clock },
+          { label: 'Average length', value: calls.length ? formatDuration(Math.round(totalMinutes / calls.length)) : '—', tone: 'teal', icon: Clock },
+          { label: 'Need details', value: String(pendingCount), tone: pendingCount ? 'amber' : 'green', icon: Hourglass },
+        ].map((t) => (
+          <div key={t.label} className={`tone-${t.tone} rounded-[18px] p-3.5 flex items-center gap-3 min-w-0`} style={{ background: 'var(--tone-soft)' }}>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full"><t.icon className="w-[1.1rem] h-[1.1rem]" /></span>
+            <span className="min-w-0"><span className="block text-xl font-extrabold leading-none tabular-nums">{t.value}</span><span className="block mt-1 text-xs font-semibold break-words">{t.label}</span></span>
+          </div>
+        ))}
+      </div>
+      )}
+
+      {!monthSlot && monthBar}
+
+      {calls.length > 0 && rhythm.length > 0 && (
+        <section className={filterSlot ? 'card' : 'neu-card'}>
+          <header>
+            <h2 className="row"><span className="hicon hi-bolt"><Zap className="i" /></span>Call rhythm</h2>
+            {filterSlot && canSeeOthers && (
+              <select className="field" aria-label="Call made by" value={ownerId} onChange={(e) => setOwnerId(e.target.value)}>
+                <option value="">Everyone</option>
+                {((members as any[]) ?? []).map((m: any) => <option key={m.id} value={m.id}>{m.full_name}</option>)}
+              </select>
+            )}
+          </header>
+          <div className="rhythm">
+            {rhythm.map((r) => (
+              <button key={r.key} type="button" disabled={!r.n} title={`${formatCallDate(r.key)}: ${r.n} call${r.n === 1 ? '' : 's'}`} aria-label={`${formatCallDate(r.key)}: ${r.n} call${r.n === 1 ? '' : 's'}`} onClick={() => setOpenDay(r.key)}>
+                <i style={{ height: `${(r.n / busiest) * 100}%` }} /><small>{r.day}</small>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Search + filters: on a computer they sit beside the view tabs */}
+      {!filterSlot && (
+      <FilterBar>
+        <SearchBox value={search} onChange={setSearch} placeholder="Search customer or notes…" />
+        {/* phones: these three are in Filters and the month arrows above, so the bar keeps to search + Filters on one line */}
+        <div className="filter-chips phone-hide" role="group" aria-label="Quick period">
+          <button type="button" aria-pressed={period === 'month' && isCurrentMonth} onClick={() => { setPeriod('month'); setMonth(thisMonth); }} className={`pill ${period === 'month' && isCurrentMonth ? 'active' : ''}`}>This month</button>
+          <button type="button" aria-pressed={period === 'month' && sameMonth(month, shiftMonth(thisMonth, -1))} onClick={() => { setPeriod('month'); setMonth(shiftMonth(thisMonth, -1)); }} className={`pill ${period === 'month' && sameMonth(month, shiftMonth(thisMonth, -1)) ? 'active' : ''}`}>Last month</button>
+        </div>
+        <span className="phone-hide"><FilterSeparator /></span>
+        <button type="button" aria-pressed={onlyPending} onClick={() => setOnlyPending(!onlyPending)} className={`phone-hide pill ${onlyPending ? 'active' : ''}`} style={{ padding: '0.32rem 0.8rem', fontSize: '0.78rem' }}>Needs details</button>
+        <span className="flex-1" />
+        <span className="hidden md:inline text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+          {calls.length} call{calls.length === 1 ? '' : 's'} · {formatDuration(totalMinutes)}{pendingCount ? ` · ${pendingCount} need details` : ''}
+        </span>
+        {filterMenu}
       </FilterBar>
+      )}
 
       {/* Day-by-day log */}
       {isLoading ? (
@@ -255,13 +337,51 @@ export function CallsPanel() {
             subtitle="Use Add call to record a customer call: the day, how long it went and what happened."
           />
         </div>
+      ) : filterSlot ? (
+        <>
+          <div className="stack" ref={days.box}>
+            {days.shown.map(([day, dayCalls]) => (
+              <section key={day} className="card callday">
+                <header>
+                  <div className="row">
+                    <span className="datebadge"><b>{Number(day.slice(8))}</b>{shortDay(day).split(' ')[1]}</span>
+                    <div>
+                      <h2>{new Date(day).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' })}</h2>
+                      <span className="small muted">{dayCalls.length} call{dayCalls.length === 1 ? '' : 's'} · {formatDuration(dayCalls.reduce((n, c) => n + c.duration_minutes, 0))}</span>
+                    </div>
+                  </div>
+                </header>
+                <Flow items={dayCalls} size={6} className="list">
+                  {(c) => (
+                    <div key={c.id} className="item" style={{ ['--cols' as string]: '64px minmax(0,1fr) auto' }}>
+                      <span className="dur"><Clock className="i" />{c.duration_minutes}m</span>
+                      <div>
+                        <button type="button" className="name" onClick={() => setOpenId(c.id)}>{c.customer_name}</button>
+                        {c.description && <div className="desc">{c.description}</div>}
+                        <div className="row small muted" style={{ marginTop: 6 }}><Avatar name={c.owner.full_name} userId={c.owner_id} size={24} /><FirstName name={c.owner.full_name} /> · {c.department.name}</div>
+                        <div className="rowacts row">
+                          {c.can_fill_details && <button type="button" className="btn small" onClick={() => setForm({ mode: 'fill', call: c })}><ListTodo className="i" />Add details</button>}
+                          {c.can_edit_directly && <button type="button" className="btn small" onClick={() => setForm({ mode: 'edit', call: c })}><Pencil className="i" />Edit</button>}
+                          {c.can_request_change && <button type="button" className="btn small" onClick={() => setForm({ mode: 'request', call: c })}><Send className="i" />Request change</button>}
+                          {c.can_delete && <button type="button" className="btn small" data-tone="red" onClick={() => void askDelete(c.id)}><X className="i" />Delete</button>}
+                        </div>
+                      </div>
+                      <div>{c.details_pending ? <span className="pill s-on_hold">Details needed</span> : c.pending_change ? <span className="pill s-in_review">Change pending</span> : null}</div>
+                    </div>
+                  )}
+                </Flow>
+              </section>
+            ))}
+          </div>
+          {days.bar}
+        </>
       ) : (
         <div className="space-y-4">
           {groups.map(([day, dayCalls]) => {
             const [, m, d] = day.split('-').map(Number);
             const dayTotal = dayCalls.reduce((s, c) => s + c.duration_minutes, 0);
             return (
-              <section key={day} className="neu-card !p-0 overflow-hidden">
+              <section key={day} id={`calls-${day}`} className="neu-card !p-0 overflow-hidden scroll-mt-32">
                 <div className="flex items-center gap-3 px-4 py-3" style={{ borderBottom: '1px solid var(--line)' }}>
                   <span className="call-date"><b>{d}</b><small>{new Date(2000, m - 1, 1).toLocaleString(undefined, { month: 'short' })}</small></span>
                   <span className="min-w-0">
@@ -279,6 +399,7 @@ export function CallsPanel() {
       )}
 
       {fillCall && <CallFormModal mode={'fill' satisfies CallFormMode} call={fillCall} onClose={() => setFillCall(null)} />}
+      {form && <CallFormModal mode={form.mode} call={form.call} onClose={() => setForm(null)} />}
       {openCall && <CallDrawer call={openCall} onClose={() => setOpenId(null)} />}
     </div>
   );

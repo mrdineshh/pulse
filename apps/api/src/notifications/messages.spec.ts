@@ -42,7 +42,7 @@ describe('what Pulse says', () => {
       { label: 'Reason', value: 'Made twice by mistake' },
     ]);
     expect(messageFor('overtime_requested', { requesterName: 'Ravi Kumar', minutes: 180, day: '2026-11-28', note: 'Fixed the export' }).body)
-      .toBe('Ravi Kumar says they worked 3h outside office hours on 28-11-2026. What they did: Fixed the export. Check it, then approve or decline. Marks are added only if you approve.');
+      .toBe('Ravi Kumar says they worked 3h outside office hours on 28 Nov 2026. What they did: Fixed the export. Check it, then approve or decline. Marks are added only if you approve.');
   });
 
   it('a task about to end says to mark it complete as soon as possible', () => {

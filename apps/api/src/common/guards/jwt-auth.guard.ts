@@ -56,9 +56,6 @@ export class JwtAuthGuard implements CanActivate {
       if (await this.access.isSuspendedNow(payload.sub)) {
         throw new UnauthorizedException('Your access has been suspended. Contact an admin.');
       }
-      if (await this.access.isSessionRevoked(payload.sub, payload.iat)) {
-        throw new UnauthorizedException('You were signed out. Please sign in again.');
-      }
       // Viewing as one of several held roles narrows access to exactly that role.
       const acting = await this.rbac.getActingPermissions(payload.sub);
       if (acting) {

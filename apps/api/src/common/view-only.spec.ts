@@ -71,7 +71,7 @@ describe('a Viewer only looks', () => {
       { getAllAndOverride: () => false } as never,
       { verifyAsync: async () => ({ ...payload }) } as never,
       { get: () => 'secret' } as never,
-      { isSuspendedNow: async () => false, isSessionRevoked: async () => false } as never,
+      { isSuspendedNow: async () => false } as never,
       { getActingPermissions: async () => null, getEffectivePermissions: async () => ({ permissionKeys: [...VIEWER_PERMISSIONS], departmentIds: [], hasOrgWideRole: true, orgPermissionKeys: [...VIEWER_PERMISSIONS], departmentPermissions: {}, grants: {}, viewOnly: true }) } as never,
     );
     const ask = (method: string, originalUrl: string) => guard.canActivate({ getHandler: () => 1, getClass: () => 1, switchToHttp: () => ({ getRequest: () => ({ method, originalUrl, headers: { authorization: 'Bearer x' } }) }) } as never);

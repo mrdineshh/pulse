@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Building, CalendarDays, Loader2, PauseCircle, Trophy } from 'lucide-react';
+import { Check } from 'lucide-react';
+import { Popup } from '../../components/ui/Popup';
 import { useOrganizationSettings, useUpdateOrganizationSettings } from '../../features/admin/hooks';
-import { NeuSelect } from '../../components/NeuSelect';
 import { HolidayCalendarsAdminPage } from './HolidayCalendarsAdminPage';
 import { OnHoldReasonsAdminPage } from './OnHoldReasonsAdminPage';
 import { ScorecardWeightsAdminPage } from './ScorecardWeightsAdminPage';
@@ -11,103 +11,69 @@ import { ContentLoader } from '../../components/ui/ContentLoader';
 function OrganizationBlock() {
   const { data, isLoading } = useOrganizationSettings();
   const update = useUpdateOrganizationSettings();
-  const [name, setName] = useState('');
-  const [timezone, setTimezone] = useState('');
-
-  useEffect(() => {
-    if (data) {
-      setName((data as any).name ?? '');
-      setTimezone((data as any).timezone ?? '');
-    }
-  }, [data]);
-
-  const timezones = useMemo(() => {
-    const all = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : ['Asia/Kolkata', 'UTC'];
-    return [...new Set(['Asia/Kolkata', ...all])].map((tz) => ({ value: tz, label: tz }));
-  }, []);
+  const [form, setForm] = useState<{ name: string; days: string } | null>(null);
+  const org = data as { name?: string; on_hold_reminder_days?: number } | undefined;
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    await update.mutateAsync({ name, timezone });
+    if (!form || !Number(form.days)) return;
+    await update.mutateAsync({ name: form.name, on_hold_reminder_days: Number(form.days) } as never);
+    setForm(null);
   }
 
   return (
-    <form onSubmit={handleSave} className="space-y-3">
-      {isLoading ? (
-        <ContentLoader compact />
-      ) : (
+    <section className="card">
+      <header>
+        <h2 className="row">Profile</h2>
+        <button type="button" className="btn small" disabled={!org} onClick={() => setForm({ name: org?.name ?? '', days: String(org?.on_hold_reminder_days ?? 3) })}><Check className="i w-4 h-4" />Edit</button>
+      </header>
+      {isLoading ? <ContentLoader compact /> : (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
-            <div>
-              <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Organization name</label>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="eConz Enterprise" className="neu-input w-full" />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Timezone</label>
-              <NeuSelect value={timezone} onChange={setTimezone} options={timezones} placeholder="Asia/Kolkata" style={{ width: '100%' }} />
-            </div>
-            <button type="submit" disabled={update.isPending} className="btn-primary gap-1.5 justify-self-start">
-              {update.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-              Save changes
-            </button>
-          </div>
-          <p className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
-            Timers and reports use this timezone.
-          </p>
+          <dl className="facts">
+            <dt>Name</dt><dd>{org?.name}</dd>
+            <dt>Time zone</dt><dd>Asia/Kolkata (India time)</dd>
+            <dt>Remind after on hold</dt><dd>{org?.on_hold_reminder_days ?? 3} days</dd>
+          </dl>
+          <p className="small muted">Every day, timer and score is counted in India time. It cannot be changed.</p>
         </>
       )}
-    </form>
+      {form && (
+        <Popup title="Edit profile" onClose={() => setForm(null)}>
+          <form className="stack" onSubmit={handleSave}>
+            <label className="stack" style={{ gap: 6 }}><b className="small">Organization name</b><input autoFocus className="field" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="eConz Enterprise" /></label>
+            <label className="stack" style={{ gap: 6 }}><b className="small">Remind after on hold (days)</b><input type="number" min={1} max={60} className="field" value={form.days} onChange={(e) => setForm({ ...form, days: e.target.value })} /></label>
+            <button type="submit" className="btn primary" disabled={update.isPending || !Number(form.days)}>Save changes</button>
+          </form>
+        </Popup>
+      )}
+    </section>
   );
 }
 
 const PARTS = [
-  { id: 'profile', label: 'Profile', hint: 'Name and timezone', icon: Building, tone: 'blue' },
-  { id: 'holidays', label: 'Holidays', hint: 'Public and company leaves', icon: CalendarDays, tone: 'rose' },
-  { id: 'on-hold', label: 'On-hold reasons', hint: 'Picked when pausing a task', icon: PauseCircle, tone: 'amber' },
-  { id: 'scorecard', label: 'Scorecard weights', hint: 'How scores are worked out', icon: Trophy, tone: 'green' },
+  { id: 'profile', label: 'Profile' },
+  { id: 'holidays', label: 'Holidays' },
+  { id: 'on-hold', label: 'On-hold reasons' },
+  { id: 'scorecard', label: 'Score weights' },
 ] as const;
 
 /**
- * Organisation settings, one part at a time: pick a card at the top and only that part shows below,
- * so the page stays short. Workflows and Priorities are their own admin areas.
+ * Organisation settings, one part at a time, so the page stays short. Workflows and Priorities are their own admin areas.
  */
 export function OrgSettingsAdminPage() {
   const [params, setParams] = useSearchParams();
-  const partId = PARTS.some((p) => p.id === params.get('part')) ? (params.get('part') as string) : 'profile';
-  const part = PARTS.find((p) => p.id === partId)!;
+  const part = PARTS.some((p) => p.id === params.get('part')) ? (params.get('part') as string) : 'profile';
   return (
-    <div className="space-y-5">
-      <div className="m-tabs grid gap-3 grid-cols-2 lg:grid-cols-4">
-        {PARTS.map((p) => {
-          const Icon = p.icon;
-          const on = p.id === partId;
-          return (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => setParams(p.id === 'profile' ? {} : { part: p.id }, { replace: true })}
-              aria-pressed={on}
-              className={`org-part tone-${p.tone} ${on ? 'is-on' : ''}`}
-            >
-              <span className="org-part-ico"><Icon className="h-4 w-4" /></span>
-              <span className="min-w-0 text-left">
-                <span className="block break-words text-sm font-extrabold">{p.label}</span>
-                <span className="block break-words text-[11px] font-semibold opacity-80">{p.hint}</span>
-              </span>
-            </button>
-          );
-        })}
+    <div className="stack">
+      <div className="seg" role="group" aria-label="Part">
+        {PARTS.map((p) => (
+          <button key={p.id} type="button" aria-pressed={p.id === part} onClick={() => setParams(p.id === 'profile' ? {} : { part: p.id }, { replace: true })}>{p.label}</button>
+        ))}
       </div>
-
-      <section className="neu-card" key={part.id}>
-        <div className="card-head">
-          <h2 className="flex items-center gap-2"><part.icon className="h-4 w-4" style={{ color: 'var(--brand)' }} /> {part.label}</h2>
-        </div>
-        {part.id === 'profile' && <OrganizationBlock />}
-        {part.id === 'holidays' && <HolidayCalendarsAdminPage />}
-        {part.id === 'on-hold' && <OnHoldReasonsAdminPage />}
-        {part.id === 'scorecard' && <ScorecardWeightsAdminPage />}
-      </section>
+      {part === 'profile' && <OrganizationBlock />}
+      {part === 'holidays' && <HolidayCalendarsAdminPage />}
+      {part === 'on-hold' && <OnHoldReasonsAdminPage />}
+      {part === 'scorecard' && <ScorecardWeightsAdminPage />}
     </div>
   );
 }

@@ -1,11 +1,15 @@
 import { atMost } from '../../lib/utils/atMost';
 import { earliestPastDate } from './backdate';
-import { useEffect, useState } from 'react';
-import { CalendarDays, Check, ChevronDown, Clock, Plus } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { plannedDayList } from '@taskapp/shared-types';
+import { CalendarDays, Check, ChevronDown, Clock, Play, Plus } from 'lucide-react';
 import { NeuDatePicker } from '../../components/NeuDatePicker';
 import { NeuSelect } from '../../components/NeuSelect';
 import { useCollaboration } from './collaboration';
 import { useCreateTask } from './hooks';
+import { apiClient } from '../../lib/api-client/client';
+import { useSessionStore } from '../../lib/auth/session-store';
 import { usePermission } from '../../lib/permissions/usePermission';
 import { Avatar } from '../../components/ui/Avatar';
 import { FirstName } from '../../components/ui/FirstName';
@@ -19,6 +23,9 @@ const ymd = (iso?: string | null) => (iso ? String(iso).slice(0, 10) : '');
 export function SubtaskForm({ parent }: { parent: { id: string; department_id: string; start_date?: string | null; due_date?: string | null; effective_due_date?: string | null; assignee?: { id: string; full_name: string } | null; work_mode?: string | null; team_members?: { user_id: string; full_name: string }[] } }) {
   const isAdminUser = usePermission('role.manage');
   const createTask = useCreateTask();
+  const qc = useQueryClient();
+  const myId = useSessionStore((s) => s.currentUser)?.id;
+  const [starting, setStarting] = useState(false);
   const { data: collab } = useCollaboration(parent.id);
   const [title, setTitle] = useState('');
   const [more, setMore] = useState(false);
@@ -34,6 +41,16 @@ export function SubtaskForm({ parent }: { parent: { id: string; department_id: s
   const [error, setError] = useState('');
   // both dates over and the work done: save the subtask as Completed at once
   const [alreadyDone, setAlreadyDone] = useState(false);
+  // an hours-a-day subtask that starts on a past day: the hours worked on each past day are typed now (today is clocked in and out)
+  const [pastHours, setPastHours] = useState<Record<string, string>>({});
+  const pastDays = useMemo(() => {
+    const today = new Date().toLocaleDateString('en-CA');
+    if (unit !== 'hours' || !start || start >= today) return [];
+    const y = new Date(`${today}T00:00:00Z`);
+    y.setUTCDate(y.getUTCDate() - 1);
+    const yesterday = y.toISOString().slice(0, 10);
+    return plannedDayList(start, due && due < yesterday ? due : yesterday);
+  }, [unit, start, due]);
 
   // When the page moves to another main task the form starts clean again (it never keeps the dates of a previous task).
   useEffect(() => {
@@ -55,16 +72,45 @@ export function SubtaskForm({ parent }: { parent: { id: string; department_id: s
   const project = parent.work_mode === 'group' ? parent.team_members ?? [] : [];
   const doing = project.filter((m) => !out.includes(m.user_id));
 
+  // "Create and start" is offered when the work is mine and can be started today: not before its start date, not after its end date.
+  const today = new Date().toLocaleDateString('en-CA');
+  const mine = project.length > 1 ? doing.some((m) => m.user_id === myId) : owner === myId;
+  const canStart = mine && (!start || start <= today) && (!due || due >= today);
+  const busy = createTask.isPending || starting;
+
+  async function startNow(task: { id: string; workflow_id: string }) {
+    setStarting(true);
+    try {
+      const statuses: any[] = await apiClient.workflows.statuses(task.workflow_id);
+      const working = statuses.find((st) => st.key === 'in_progress') ?? statuses.find((st) => st.category === 'in_progress' && !st.requires_hold_reason && !st.is_review_status);
+      const res: any = await apiClient.tasks.transition(task.id, working.id);
+      if (res?.pending_approval) setError('The subtask was added. Starting it is waiting for approval.');
+    } catch (err) {
+      // the subtask is already saved: say so, so that nobody adds it a second time
+      setError(`The subtask was added, but it could not be started: ${err instanceof Error ? err.message : 'open it and press Start.'}`);
+    } finally {
+      setStarting(false);
+      qc.invalidateQueries({ queryKey: ['tasks'] });
+      qc.invalidateQueries({ queryKey: ['dashboards'] });
+    }
+  }
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    // which button was pressed (Enter in the title box presses the first one)
+    const start_ = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'start';
     if (!title.trim()) return;
     if (!start || !due) { setMore(true); setError('Choose the start date and the end date of this subtask (both are required).'); return; }
     if (due < start) { setError('The end date cannot be before the start date.'); return; }
     if (unit === 'hours' && !(Number(hours) >= 0.25 && Number(hours) <= 24)) { setMore(true); setError('Say how many hours a day you will work on this subtask (for example 3).'); return; }
+    for (const day of pastDays) {
+      const h = parseFloat(pastHours[day] ?? '');
+      if (isNaN(h) || h < 0.25 || h > 8) { setMore(true); setError(`Enter the hours worked on ${day} (0.25 to 8): this subtask started on a past day.`); return; }
+    }
     if (project.length > 1 && doing.length === 0) { setMore(true); setError('Choose who works on this subtask.'); return; }
     setError('');
     try {
-      await createTask.mutateAsync({
+      const created: any = await createTask.mutateAsync({
         title: title.trim(),
         description: description.trim() || undefined,
         department_id: parent.department_id,
@@ -73,10 +119,12 @@ export function SubtaskForm({ parent }: { parent: { id: string; department_id: s
         start_date: new Date(start).toISOString(),
         due_date: new Date(due).toISOString(),
         ...(unit === 'hours' ? { estimate_unit: 'hours' as const, estimate_value: Number(hours) } : {}),
+        ...(pastDays.length ? { past_hours: pastDays.map((date) => ({ date, hours: parseFloat(pastHours[date]) })) } : {}),
         ...(alreadyDone && due < new Date().toLocaleDateString('en-CA') ? { already_completed: true } : {}),
       });
       setTitle(''); setDescription(''); setAssignee(''); setOut([]); setMore(false);
-      setStart(''); setDue(''); setUnit('days'); setHours(''); setAlreadyDone(false);
+      setStart(''); setDue(''); setUnit('days'); setHours(''); setAlreadyDone(false); setPastHours({});
+      if (start_ && canStart) await startNow(created);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not add the subtask.');
     }
@@ -84,13 +132,18 @@ export function SubtaskForm({ parent }: { parent: { id: string; department_id: s
 
   return (
     <form onSubmit={submit} className="space-y-2.5">
-      <div className="flex gap-2">
-        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="New subtask title…" className="flex-1 neu-input" maxLength={300} />
+      <div className="flex flex-wrap gap-2">
+        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="New subtask title…" className="flex-1 min-w-[10rem] neu-input" maxLength={300} />
         <button type="button" onClick={() => setMore((v) => !v)} className="btn-neu !px-3 !text-xs gap-1 shrink-0" aria-expanded={more}>
           Details <ChevronDown className={`w-3 h-3 transition-transform ${more ? 'rotate-180' : ''}`} />
         </button>
-        <button type="submit" disabled={createTask.isPending || !title.trim()} className="btn-primary !text-xs gap-1.5 shrink-0 disabled:opacity-50">
-          <Plus className="w-3.5 h-3.5" /> Add subtask
+        {canStart && (
+          <button type="submit" value="start" disabled={busy || !title.trim()} className="btn-primary !text-xs gap-1.5 shrink-0 disabled:opacity-50">
+            <Play className="w-3.5 h-3.5" /> Create and start
+          </button>
+        )}
+        <button type="submit" value="create" disabled={busy || !title.trim()} className={`${canStart ? 'btn-neu !px-3' : 'btn-primary'} !text-xs gap-1.5 shrink-0 disabled:opacity-50`}>
+          <Plus className="w-3.5 h-3.5" /> Create
         </button>
       </div>
       {more && (
@@ -140,6 +193,19 @@ export function SubtaskForm({ parent }: { parent: { id: string; department_id: s
               </div>
             )}
           </div>
+          {pastDays.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>Hours already worked: type them for each past day so those days count now.</p>
+              <div className="flex flex-wrap gap-3">
+                {pastDays.map((day) => (
+                  <label key={day} className="flex items-center gap-2 text-xs font-bold">
+                    {day.slice(8)}/{day.slice(5, 7)}
+                    <input type="number" step="any" min="0.25" max="8" required className="neu-input !w-20 text-center text-sm font-bold" value={pastHours[day] ?? ''} onChange={(e) => setPastHours((h) => ({ ...h, [day]: atMost(e.target.value, 8) }))} aria-label={`Hours worked on ${day}`} />
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
           {start && due && start < new Date().toLocaleDateString('en-CA') && (
             <p className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
               {due < new Date().toLocaleDateString('en-CA')

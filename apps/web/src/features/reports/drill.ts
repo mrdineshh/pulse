@@ -3,7 +3,7 @@ import type { ReportMetricKey } from '@taskapp/shared-types';
 const USER_KEYED_METRICS = new Set<ReportMetricKey>(['task_counts_by_assignee', 'workload_distribution', 'time_tracked_minutes']);
 
 /**
- * Maps a report row back to a filtered task list (docs/10-OPEN-DECISIONS.md §M6) — mirrors
+ * Maps a report row back to a filtered task list — mirrors
  * apps/api/src/reports/reports.service.ts's labelFor(), which is the one place that already
  * knows what a metric's dimension_value actually is (a status/department/priority/user id, or
  * the literal string "all"/"unassigned" for metrics with no real per-row entity). Returns null

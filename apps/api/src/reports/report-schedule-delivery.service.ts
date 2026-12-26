@@ -1,5 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Injectable, Logger } from '@nestjs/common';
 import { effectiveSendMinutes, isMailTime } from '../common/mail-window';
 import type { ReportSchedule } from '@prisma/client';
 import { reportConfigSchema } from '@taskapp/shared-types';
@@ -12,15 +11,14 @@ import type { AccessTokenPayload } from '../auth/auth.service';
 import { ReportsService } from './reports.service';
 
 /**
- * Scheduled report email delivery (docs/05-FEATURES.md §3.4) — in production this runs via
- * Cloud Scheduler + Cloud Tasks, same as SLA escalation and aggregate refresh; this in-process
- * interval is the local stand-in. Checks every REPORT_SCHEDULE_CHECK_MS (default 5 minutes)
+ * Scheduled report email delivery. Cloud Scheduler's one-minute tick calls checkAndDeliver (see jobs.controller.ts), which looks
  * for schedules whose send_at has passed today and haven't already run today.
  */
+class MailNotSentError extends Error {}
+
 @Injectable()
-export class ReportScheduleDeliveryService implements OnModuleInit, OnModuleDestroy {
+export class ReportScheduleDeliveryService {
   private readonly logger = new Logger(ReportScheduleDeliveryService.name);
-  private timer?: ReturnType<typeof setInterval>;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -28,25 +26,11 @@ export class ReportScheduleDeliveryService implements OnModuleInit, OnModuleDest
     private readonly rbac: RbacService,
     private readonly mail: MailService,
     private readonly reports: ReportsService,
-    private readonly config: ConfigService,
   ) {}
 
   private readonly LOCK_KEY = 4_200_117_322;
 
-  onModuleInit() {
-    if (this.config.get<string>('RUN_INLINE_JOBS') === 'false') {
-      this.logger.log('Inline jobs disabled. Report delivery runs via /internal/jobs/tick.');
-      return;
-    }
-    const intervalMs = Number(this.config.get<string>('REPORT_SCHEDULE_CHECK_MS') ?? 5 * 60_000);
-    this.timer = setInterval(() => {
-      this.checkAndDeliver().catch((err) => this.logger.error(`Schedule check failed: ${err.message}`, err.stack));
-    }, intervalMs);
-  }
 
-  onModuleDestroy() {
-    if (this.timer) clearInterval(this.timer);
-  }
 
   async checkAndDeliver() {
     return this.locks.runExclusive(this.LOCK_KEY, () => this.runDue(), 'report-delivery');
@@ -77,7 +61,11 @@ export class ReportScheduleDeliveryService implements OnModuleInit, OnModuleDest
         await this.deliver(schedule);
         delivered++;
       } catch (err) {
-        // Release the claim so the next tick retries.
+        // Only a mail failure is retried (the mail server may come back today); a report that cannot be built would fail every minute, so it is tried once a day.
+        if (!(err instanceof MailNotSentError)) {
+          this.logger.error(`Delivery failed for schedule ${schedule.id} (not retried today): ${(err as Error).message}`, (err as Error).stack);
+          continue;
+        }
         await this.prisma.reportSchedule.update({ where: { id: schedule.id }, data: { lastRunAt: previousRunAt } }).catch(() => undefined);
         this.logger.error(`Delivery failed for schedule ${schedule.id}: ${(err as Error).message}`, (err as Error).stack);
       }
@@ -129,7 +117,7 @@ export class ReportScheduleDeliveryService implements OnModuleInit, OnModuleDest
     // MailService swallows send errors, so without this a report whose mail never went out
     // (SMTP down or unconfigured) would still count as delivered and not be retried today.
     // If only some recipients failed, keep the claim — retrying would email the rest twice.
-    if (recipients.length > 0 && sent === 0) throw new Error(`no recipient could be emailed (0 of ${recipients.length})`);
+    if (recipients.length > 0 && sent === 0) throw new MailNotSentError(`no recipient could be emailed (0 of ${recipients.length})`);
     if (sent < recipients.length) this.logger.warn(`Schedule ${schedule.id}: emailed ${sent} of ${recipients.length} recipients`);
 
   }

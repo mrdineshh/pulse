@@ -17,6 +17,7 @@ Production lives in GCP project `testing-sujeeth`, region `us-central1`:
 | --- | --- | --- |
 | `taskapp-database-url` | `DATABASE_URL` | Cloud SQL connection string (includes `connection_limit=4`) |
 | `taskapp-jwt-access` / `taskapp-jwt-refresh` | `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | Token signing |
+| `taskapp-proxy-secret` | `PROXY_SECRET` (API **and** web service, same value) | Lets the API believe the client address the web server sends. Create it BEFORE the next deploy (the build files read it). If the API has it but the web service does not, sign-in limits count all callers as one address |
 | `taskapp-jobs-token` | `JOBS_TOKEN` | Shared secret the scheduler sends as `x-jobs-token` |
 | `taskapp-secrets-key` | `SECRETS_ENCRYPTION_KEY` | Encrypts the SMTP password stored in the DB |
 
@@ -44,7 +45,7 @@ advisory lock, so concurrent cold starts are safe).
 ## Background jobs
 
 Cloud Run only gives CPU to a container while it serves a request and can scale to zero, so in-process
-timers are switched off in production (`RUN_INLINE_JOBS=false`). Instead Cloud Scheduler calls
+jobs never run on in-process timers (removed 2026-12-24; they were only a local-development stand-in and `RUN_INLINE_JOBS=false` already turned them off in production). Cloud Scheduler calls
 `POST /api/v1/internal/jobs/tick` every minute. One tick runs, each under its own database advisory lock
 (safe if ticks overlap or several instances exist):
 
@@ -66,7 +67,7 @@ gcloud scheduler jobs create http taskapp-jobs-tick --project=testing-sujeeth --
   --headers="x-jobs-token=$TOKEN" --attempt-deadline=300s
 ```
 
-For local development leave `RUN_INLINE_JOBS` unset and the services run on in-process intervals.
+For local development, call the tick yourself (`POST /api/v1/internal/jobs/tick` with the `x-jobs-token` header) to run the jobs once; nothing runs by itself.
 
 ## Backups
 
@@ -86,7 +87,7 @@ tasks, so run them against a throwaway local Postgres only — see `apps/api/tes
 ## Safety rules baked into the code
 
 * There is no endpoint or script that mass-deletes users or tasks. Deleting a user *deactivates* them
-  (history preserved); `prisma/cleanup.ts` refuses to run without `CONFIRM_DESTRUCTIVE_CLEANUP=yes`.
+  (history preserved). The old `cleanup.ts` and `sync-roles.ts` scripts were deleted on 2026-12-24 because they could empty the database or overwrite role permissions.
 * `prisma/seed.ts` is additive and idempotent — it never deletes users, tasks or reports.
 * The last active Admin cannot be deactivated, demoted, or have their Admin role removed.
 

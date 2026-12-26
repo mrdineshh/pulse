@@ -1,4 +1,5 @@
-import { createApiClient } from '@taskapp/api-client';
+import { ApiError, createApiClient, type FinishAnswer } from '@taskapp/api-client';
+import { askFinishTime } from '../../components/FinishTimeHost';
 import { useSessionStore } from '../auth/session-store';
 import { confirmWrite } from '../confirmRules';
 import { useConnectionStore } from '../connection';
@@ -26,3 +27,21 @@ export const apiClient = createApiClient({
     window.location.href = '/login';
   },
 });
+
+// Marking something Completed outside working hours: the server asks when it was really finished. Asked here, once, so every button and
+// page that completes a task gets the same question.
+async function withFinishTime<T>(send: (finish?: FinishAnswer) => Promise<T>, finish?: FinishAnswer): Promise<T> {
+  try {
+    return await send(finish);
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.code !== 'FINISH_TIME_NEEDED') throw err;
+    const answer = await askFinishTime();
+    if (!answer) throw new ApiError(0, 'CANCELLED', 'Not marked Completed');
+    return send(answer);
+  }
+}
+const { transition } = apiClient.tasks;
+apiClient.tasks.transition = (id, toStatusId, holdReasonId, holdNote, finish, endDate) =>
+  withFinishTime((f) => transition(id, toStatusId, holdReasonId, holdNote, f, endDate), finish);
+const { finishPart } = apiClient.collaborators;
+apiClient.collaborators.finishPart = (taskId, partDescription) => withFinishTime((f) => finishPart(taskId, partDescription, f));

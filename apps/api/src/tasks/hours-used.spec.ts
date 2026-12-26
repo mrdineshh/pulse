@@ -43,11 +43,16 @@ describe('hours used by a task counted in days', () => {
     expect(m).toBe(240 + 480);
   });
 
-  it('a finished task counts its finishing day as 8 hours less the hours it waited', () => {
+  it('a finished task counts only the hours worked on its finishing day, rounded up', () => {
     const t = task({ createdAt: at('2026-11-17', '09:00:00'), completedAt: at('2026-11-17', '13:30:00'), category: 'done' });
     const m = workedMinutes(t, [go(at('2026-11-17', '09:30:00'), true), go(at('2026-11-17', '10:30:00'), false, true)], ctx(at('2026-11-18', '10:00:00')), { roundUp: true });
-    // worked 1h, waited 3h before finishing at 1:30 PM: 8h - 3h = 5h
-    expect(m).toBe(300);
+    // worked 1h (9:30 to 10:30), then waited: 1 hour, not a whole day
+    expect(m).toBe(60);
+  });
+
+  it.each([['5.4h', '15:54:00', 360], ['5.9h', '16:24:00', 360], ['6.0h', '16:30:00', 360], ['6.1h', '16:36:00', 420]])('completing after %s of work counts the rounded-up hours, not a whole day', (_l, end, minutes) => {
+    const t = task({ createdAt: at('2026-11-18', '09:00:00'), completedAt: at('2026-11-18', end), category: 'done' });
+    expect(workedMinutes(t, [go(at('2026-11-18', '09:30:00'), true), go(at('2026-11-18', end), false)], ctx(at('2026-11-18', end)), { roundUp: true })).toBe(minutes);
   });
 
   it('a half-day task counts 4 hours a day at most', () => {

@@ -1,3 +1,0 @@
-project_id = "econz-taskapp-staging"
-region     = "asia-south1"
-api_image  = "asia-south1-docker.pkg.dev/econz-taskapp-dev/taskapp/api:latest" # promoted from dev, not rebuilt

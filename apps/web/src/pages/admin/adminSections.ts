@@ -1,5 +1,5 @@
 import {
-  Building2, Shield, Users, Sliders, Target, Clock, BarChart3, Plug, Network, Archive, History, BellRing, Bug, HeartPulse,
+  AlertTriangle, Bell, Calendar, Check, Clock, Eye, Inbox, LayoutDashboard, Play, Shield, Users, Zap,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -23,20 +23,20 @@ export const ADMIN_GROUPS: { title: AdminGroup; tone: string }[] = [
 
 /** Every area of the Admin Console, in the one order used everywhere (overview, side menu). */
 export const ADMIN_SECTIONS: AdminSection[] = [
-  { to: '/admin/users',          group: 'People', tone: 'blue',   title: 'Users',                  icon: Users,     description: 'Invite, deactivate, and assign roles to team members.' },
-  { to: '/admin/departments',    group: 'People', tone: 'teal',   title: 'Departments',            icon: Building2, description: 'Department structure, heads and member access.' },
-  { to: '/admin/roles',          group: 'People', tone: 'violet', title: 'Roles & Permissions',    icon: Shield,    description: 'Define roles and grant or revoke permission keys.' },
-  { to: '/admin/org-tree',       group: 'People', tone: 'amber',  title: 'Org tree',               icon: Network,   description: 'Who reports to whom; change reporting lines.' },
-  { to: '/admin/workflows',      group: 'Work',   tone: 'blue',   title: 'Workflows',              icon: Sliders,   description: 'Statuses, transitions and approval gates.' },
-  { to: '/admin/priorities',     group: 'Work',   tone: 'coral',  title: 'Priorities & Fields',    icon: Target,    description: 'Priority levels, badge colours and custom fields.' },
-  { to: '/admin/sla',            group: 'Work',   tone: 'sky',    title: 'SLA Policies',           icon: Clock,     description: 'Response and resolution targets by priority.' },
-  { to: '/admin/organization',   group: 'Work',   tone: 'green',  title: 'Organisation Settings',  icon: BarChart3, description: 'Profile and timezone, holidays, on-hold reasons and scorecard weights.' },
-  { to: '/admin/archived-tasks', group: 'Work',   tone: 'rose',   title: 'Archived Tasks',         icon: Archive,   description: 'Restore archived tasks or delete them permanently.' },
-  { to: '/admin/integrations',   group: 'System', tone: 'violet', title: 'Integrations',           icon: Plug,      description: 'Outgoing email (SMTP): the only integration.' },
-  { to: '/admin/access-log',     group: 'System', tone: 'teal',   title: 'Access History',         icon: History,   description: 'Every page, change and sign-in with its date and time.' },
-  { to: '/admin/notify',         group: 'System', tone: 'amber',  title: 'Notify',                 icon: BellRing,  description: 'Send a notice to people in the organisation.' },
-  { to: '/admin/bug-reports',    group: 'System', tone: 'coral',  title: 'Bug Reports',            icon: Bug,       description: 'Problems reported by your team.' },
-  { to: '/admin/system-health',  group: 'System', tone: 'green',  title: 'System Health',          icon: HeartPulse, description: 'Errors, self-checks, speed and the assistant.' },
+  { to: '/admin/users',          group: 'People', tone: 'blue',   title: 'Users',                  icon: Users,     description: 'Invite, deactivate and give roles to people.' },
+  { to: '/admin/departments',    group: 'People', tone: 'teal',   title: 'Departments',            icon: LayoutDashboard, description: 'Department structure, heads and members.' },
+  { to: '/admin/roles',          group: 'People', tone: 'violet', title: 'Roles and Permissions',    icon: Shield,    description: 'What each role may do.' },
+  { to: '/admin/org-tree',       group: 'People', tone: 'amber',  title: 'Org tree',               icon: Users,   description: 'Who reports to whom.' },
+  { to: '/admin/workflows',      group: 'Work',   tone: 'blue',   title: 'Workflows',              icon: Play,   description: 'Stages, moves and approval gates.' },
+  { to: '/admin/priorities',     group: 'Work',   tone: 'coral',  title: 'Priorities and Fields',    icon: Zap,    description: 'Priority levels and custom fields.' },
+  { to: '/admin/sla',            group: 'Work',   tone: 'sky',    title: 'SLA Policies',           icon: Clock,     description: 'Time targets by priority.' },
+  { to: '/admin/organization',   group: 'Work',   tone: 'green',  title: 'Organisation Settings',  icon: Calendar, description: 'Profile, holidays, on-hold reasons and score weights.' },
+  { to: '/admin/archived-tasks', group: 'Work',   tone: 'rose',   title: 'Archived Tasks',         icon: Inbox,   description: 'Restore or delete archived tasks.' },
+  { to: '/admin/integrations',   group: 'System', tone: 'violet', title: 'Integrations',           icon: Zap,      description: 'Outgoing e-mail.' },
+  { to: '/admin/access-log',     group: 'System', tone: 'teal',   title: 'Access History',         icon: Eye,   description: 'Every page, change and sign-in with its time.' },
+  { to: '/admin/notify',         group: 'System', tone: 'amber',  title: 'Notify',                 icon: Bell,  description: 'Send a notice to people.' },
+  { to: '/admin/bug-reports',    group: 'System', tone: 'coral',  title: 'Bug Reports',            icon: AlertTriangle,       description: 'Problems reported by the team.' },
+  { to: '/admin/system-health',  group: 'System', tone: 'green',  title: 'System Health',          icon: Check, description: 'Errors, self-checks, speed and the assistant.' },
 ];
 
 /** The section a path belongs to (the most specific match wins, so Workflows is not "Organization Settings"). */

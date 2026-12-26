@@ -17,8 +17,8 @@ export default {
         accent: { 50: "#f5f0ff", 100: "#ede5ff", 200: "#d8c9ff", 300: "#bea3ff", 400: "#a172ff", 500: "#7a5af8", 600: "#6a46ea", 700: "#5b36d4", 800: "#4a2bb0", 900: "#3c238c", 950: "#25145c" },
       },
       fontFamily: {
-        sans:  ["Manrope", "ui-sans-serif", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
-        serif: ["Manrope", "ui-sans-serif", "system-ui", "sans-serif"],
+        sans:  ["Figtree", "ui-sans-serif", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
+        serif: ["Figtree", "ui-sans-serif", "system-ui", "sans-serif"],
         mono:  ["JetBrains Mono", "ui-monospace", "monospace"],
       },
       borderRadius: { xs: "6px", sm: "8px", md: "10px", lg: "12px", xl: "14px", "2xl": "18px", "3xl": "22px" },

@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Sparkles, Send, X, History, SquarePen } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
+import { AlertTriangle, Calendar, Check, ChevronRight, Clock, ListTodo, Phone, Play, Plus, Sparkles, Trophy, X } from 'lucide-react';
+import { usePersonalDashboard } from '../features/tasks/hooks';
 import { useSessionStore } from '../lib/auth/session-store';
 import { apiClient } from '../lib/api-client/client';
 import { ChatMarkdown } from './ChatMarkdown';
@@ -22,11 +25,12 @@ export const openAssistant = () => window.dispatchEvent(new Event(OPEN_EVENT));
 
 interface Msg { role: 'user' | 'assistant'; text: string; failed?: boolean }
 
-const STARTERS = [
-  'What tasks are pending for me?',
-  'Explain how my score is worked out in simple words',
-  'What can I do in Pulse?',
-];
+const TOPICS = {
+  work: ['My work', [[ListTodo, 'What tasks are pending for me?'], [AlertTriangle, 'What is overdue or due soon?'], [Clock, 'How many hours did I put in this month?']]],
+  score: ['My score', [[Trophy, 'Explain how my score is worked out in simple words'], [Play, 'What should I finish first to raise my score?'], [Check, 'Why did my score change?']]],
+  how: ['How Pulse works', [[Sparkles, 'What can I do in Pulse?'], [Calendar, 'How do I ask for more time on a task?'], [Phone, 'How do I log a customer call?']]],
+} as const;
+const BEAT = 'M0 16h30l6-10 9 22 8-26 7 18 5-4h55';
 
 /**
  * The Pulse assistant. The conversation lives only in this component state: it is sent along with every question, so follow-ups work for as
@@ -54,7 +58,11 @@ export function AssistantChat() {
 }
 
 function ChatPanel({ onClose }: { onClose: () => void }) {
-  const userId = useSessionStore((st) => st.currentUser?.id) ?? 'anonymous';
+  const me = useSessionStore((st) => st.currentUser);
+  const userId = me?.id ?? 'anonymous';
+  const navigate = useNavigate();
+  const now = usePersonalDashboard().data as any;
+  const [topic, setTopic] = useState<keyof typeof TOPICS>('work');
   const [messages, setMessages] = useState<Msg[]>([]);
   const [chatId, setChatId] = useState(() => `${Date.now()}`);
   const [recent, setRecent] = useState<Saved[]>(() => readSaved(userId));
@@ -98,6 +106,7 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
     const next: Msg[] = [...messages.filter((m) => !m.failed), { role: 'user', text: q }];
     setMessages(next);
     setDraft('');
+    setShowRecent(false);
     setBusy(true);
     try {
       const res = await apiClient.assistant.chat(next.map(({ role, text: t }) => ({ role, text: t })));
@@ -110,72 +119,85 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
     }
   }
 
-  return (
-    <div className="ai-panel" role="dialog" aria-label="Pulse assistant">
-      <div className="ai-head">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="ai-badge"><Sparkles className="w-4 h-4" /></span>
-          <div className="min-w-0">
-            <p className="text-sm font-bold leading-tight" style={{ color: 'var(--ink)' }}>Pulse Assistant</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <button type="button" onClick={() => { setMessages([]); setChatId(`${Date.now()}`); setShowRecent(false); inputRef.current?.focus(); }} className="ai-x" aria-label="Start a new conversation" title="New conversation"><SquarePen className="w-4 h-4" /></button>
-          <button type="button" onClick={() => { setRecent(readSaved(userId)); setShowRecent((v) => !v); }} className={`ai-recent ${showRecent ? 'on' : ''}`} aria-label="Recent conversations" title="Your last three conversations"><History className="w-4 h-4" /><span>Recent</span></button>
-          <button type="button" onClick={onClose} className="ai-x" aria-label="Close the assistant" title="Close"><X className="w-4 h-4" /></button>
-        </div>
-      </div>
-      {showRecent && (
-        <div className="ai-recent-list">
-          {recent.length === 0 ? (
-            <p className="text-xs" style={{ color: 'var(--ink-3)' }}>No earlier conversations yet.</p>
-          ) : (
-            recent.map((c) => (
-              <button key={c.id} type="button" onClick={() => { setMessages(c.messages as Msg[]); setChatId(c.id); setShowRecent(false); inputRef.current?.focus(); }} className={`ai-recent-item ${c.id === chatId ? 'on' : ''}`}>
-                <span className="ai-recent-title">{c.title}</span>
-                <span className="ai-recent-when">{when(c.updatedAt)} · {c.messages.filter((m) => m.role === 'user').length} question{c.messages.filter((m) => m.role === 'user').length === 1 ? '' : 's'}</span>
-              </button>
-            ))
-          )}
-        </div>
-      )}
+  const fresh = () => { setMessages([]); setChatId(`${Date.now()}`); setShowRecent(false); inputRef.current?.focus(); };
+  const stats: [number, string, string, string][] = now ? [
+    [(now.open_tasks ?? []).length, 'open now', `/tasks?assignee_id=${userId}`, ''],
+    [now.overdue_count ?? 0, 'overdue', `/tasks?assignee_id=${userId}&overdue=true`, now.overdue_count ? 'late' : ''],
+    [now.due_this_week_count ?? 0, 'due this week', `/tasks?assignee_id=${userId}&due_this_week=true`, ''],
+  ] : [];
 
-      <div className="ai-body">
-        {messages.length === 0 && (
-          <div className="ai-intro">
-            <p className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>Hello, how can I help?</p>
-            <p className="text-xs mt-1" style={{ color: 'var(--ink-2)' }}>Ask about your work, your scores or how Pulse works.</p>
-            <div className="mt-3 flex flex-col gap-2">
-              {STARTERS.map((s) => (
-                <button key={s} type="button" onClick={() => send(s)} className="ai-starter">{s}</button>
-              ))}
+  return createPortal(
+    <div id="layer">
+      <div className="veil" onClick={onClose} />
+      <div className="sheet" role="dialog" aria-modal="true" aria-label="Pulse assistant">
+        <div className={`ai${busy ? ' busy' : ''}`}>
+          <header className="aihead">
+            <svg className="beat" viewBox="0 0 120 32" aria-hidden="true"><path className="rest" d={BEAT} /><path pathLength={100} d={BEAT} /></svg>
+            <div>
+              <h2>Hi {me?.full_name?.split(' ')[0] ?? 'there'}</h2>
+              <p>{busy ? 'Thinking…' : 'Ask about your work, your scores or how Pulse works.'}</p>
             </div>
-          </div>
-        )}
-        {messages.map((m, n) =>
-          m.role === 'user' ? (
-            <div key={n} className="ai-row ai-row-user"><div className="ai-bubble ai-user">{m.text}</div></div>
-          ) : (
-            <div key={n} className="ai-row"><div className={`ai-bubble ai-bot ${m.failed ? 'ai-failed' : ''}`}>{m.failed ? m.text : <ChatMarkdown text={m.text} />}</div></div>
-          ),
-        )}
-        {busy && <div className="ai-row"><div className="ai-bubble ai-bot"><span className="ai-dots"><i /><i /><i /></span></div></div>}
-        <div ref={endRef} />
-      </div>
+            <span className="aitools">
+              <button type="button" onClick={fresh} title="New conversation" aria-label="New conversation"><Plus className="w-4 h-4" /></button>
+              <button type="button" onClick={() => { setRecent(readSaved(userId)); setShowRecent((v) => !v); }} aria-pressed={showRecent} title="Your last three conversations" aria-label="Recent conversations"><Clock className="w-4 h-4" /></button>
+              <button type="button" onClick={onClose} title="Close" aria-label="Close the assistant"><X className="w-4 h-4" /></button>
+            </span>
+          </header>
 
-      <form className="ai-foot" onSubmit={(e) => { e.preventDefault(); send(draft); }}>
-        <textarea
-          ref={inputRef}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(draft); } }}
-          rows={1}
-          maxLength={2000}
-          placeholder="Ask anything about Pulse or your work"
-          className="ai-input"
-        />
-        <button type="submit" disabled={busy || !draft.trim()} className="ai-send" aria-label="Send"><Send className="w-4 h-4" /></button>
-      </form>
-    </div>
+          <div className="aibody">
+            {showRecent ? (
+              recent.length === 0 ? <div className="empty"><b>Nothing yet</b>Your conversations show here.</div> : (
+                <div className="aicards">
+                  {recent.map((c) => (
+                    <button key={c.id} type="button" className="aicard" onClick={() => { setMessages(c.messages as Msg[]); setChatId(c.id); setShowRecent(false); inputRef.current?.focus(); }}>
+                      <span><Clock className="w-4 h-4" /></span>
+                      <b>{c.title}<small className="block muted">{when(c.updatedAt)}</small></b>
+                      <ChevronRight className="i w-4 h-4" />
+                    </button>
+                  ))}
+                </div>
+              )
+            ) : messages.length === 0 ? (
+              <>
+                <div className="ainow" aria-label="Your work right now">
+                  {stats.map(([n, label, to, late]) => <button key={label} type="button" className={late} onClick={() => { onClose(); navigate(to); }}><b>{n}</b><span>{label}</span></button>)}
+                </div>
+                <div className="seg" role="group" aria-label="Topic">
+                  {(Object.keys(TOPICS) as (keyof typeof TOPICS)[]).map((k) => <button key={k} type="button" aria-pressed={k === topic} onClick={() => setTopic(k)}>{TOPICS[k][0]}</button>)}
+                </div>
+                <div className="aicards" key={topic}>
+                  {TOPICS[topic][1].map(([Icon, q]) => (
+                    <button key={q} type="button" className="aicard" onClick={() => send(q)}><span><Icon className="w-4 h-4" /></span><b>{q}</b><ChevronRight className="i w-4 h-4" /></button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="talk" aria-live="polite">
+                {messages.map((m, n) => (m.role === 'user'
+                  ? <p key={n} className="mine">{m.text}</p>
+                  : <div key={n} className={`them${m.failed ? ' failed' : ''}`}>{m.failed ? m.text : <ChatMarkdown text={m.text} />}</div>))}
+                {busy && <p className="typing" aria-label="Pulse is typing"><i /><i /><i /></p>}
+              </div>
+            )}
+            <div ref={endRef} />
+          </div>
+
+          <form className="aiask" onSubmit={(e) => { e.preventDefault(); send(draft); }}>
+            <textarea
+              ref={inputRef}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(draft); } }}
+              rows={1}
+              maxLength={2000}
+              placeholder="Ask anything about Pulse or your work"
+              aria-label="Your question"
+            />
+            <button type="submit" disabled={busy || !draft.trim()} aria-label="Send" title="Send"><ChevronRight className="w-4 h-4" /></button>
+          </form>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }

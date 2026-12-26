@@ -1,3 +1,4 @@
+import { indianDate } from '../notifications/messages';
 import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { TasksService } from '../tasks/tasks.service';
@@ -49,7 +50,7 @@ export class DeclinedRequestsService {
       orderBy: { decidedAt: 'desc' }, take,
     });
     for (const r of actions) {
-      out.push({ kind: 'action', id: r.id, label: `${r.actionType === 'convert_to_call' ? 'Convert to call' : r.actionType === 'finish_date' ? 'Finish date' : r.actionType === 'delete' ? 'Delete' : 'Archive'} request`, title: r.task.title, requester: r.requester?.fullName ?? null, detail: r.reason?.replace(/finished_on=(\d{4})-(\d{2})-(\d{2})/, 'it really finished on $3-$2-$1') ?? null, decidedBy: r.reviewer?.fullName ?? null, decidedAt: iso(r.decidedAt), reason: r.reviewerNote ?? null, taskId: r.task.id });
+      out.push({ kind: 'action', id: r.id, label: `${r.actionType === 'convert_to_call' ? 'Convert to call' : r.actionType === 'finish_date' ? 'Finish date' : r.actionType === 'delete' ? 'Delete' : 'Archive'} request`, title: r.task.title, requester: r.requester?.fullName ?? null, detail: r.reason?.replace(/finished_on=(\d{4}-\d{2}-\d{2})/, (_, d: string) => `it really finished on ${indianDate(d)}`) ?? null, decidedBy: r.reviewer?.fullName ?? null, decidedAt: iso(r.decidedAt), reason: r.reviewerNote ?? null, taskId: r.task.id });
     }
 
     const times = await this.prisma.taskTimeRequest.findMany({

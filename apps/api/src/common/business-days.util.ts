@@ -1,5 +1,5 @@
 /**
- * Business-day math (docs/10-OPEN-DECISIONS.md §I1) — due dates/overdue status skip weekends
+ * Business-day math — due dates/overdue status skip weekends
  * and the assignee's regional holidays, confirmed directly with the user ("it should skip
  * weekends and holidays. it should calculate only the business days").
  */
@@ -67,6 +67,19 @@ export function effectiveDueDate(dueDate: Date, heldDays: number, holidayDateKey
 }
 
 /**
+ * From 1 October 2026 a task counts only from its start date to its end date (extensions and hold days included) and never after the day
+ * it was finished. Approved overtime and approved marks are separate and are not limited by this.
+ */
+export const TASK_WINDOW_FROM = '2026-10-01';
+export function inTaskWindow(day: string, start: string, end: string | null, finish: string | null): boolean {
+  if (day < TASK_WINDOW_FROM) return true;
+  const last = finish && (!end || finish < end) ? finish : end;
+  if (last === null) return day >= start;
+  // (work finished before its planned start still has its finishing day)
+  return day <= last && day >= (last < start ? last : start);
+}
+
+/**
  * Half days a task spent on hold: for every working day, the morning half counts when the task was on hold at the middle of it, and so does the
  * afternoon half. Two halves make a day. This is the same rule that counts the days of work, so a day is never counted as both.
  */
@@ -112,4 +125,12 @@ export function holdMinutesInIntervals(intervals: [Date, Date][], holidayDateKey
     }
   }
   return total;
+}
+
+/**
+ * A half day task is one single day of work counted in days. The mark set when it was created stays on the record when the task is later
+ * given more days or changed to hours, so it only counts while the task still starts and ends on the same day.
+ */
+export function isHalfDay(t: { dayPortion?: string | null; estimateUnit?: string | null; startDate?: Date | null; dueDate?: Date | null }): boolean {
+  return !!t.dayPortion && t.estimateUnit !== 'hours' && t.startDate?.toISOString().slice(0, 10) === t.dueDate?.toISOString().slice(0, 10);
 }

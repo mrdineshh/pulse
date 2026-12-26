@@ -2,12 +2,13 @@
 # from the repo root:   gcloud builds submit --config=apps/api/cloudbuild.yaml .
 #
 # SECRETS never live in this file or in git. They are read from Secret Manager at runtime
-# (create them once with scripts/setup-secrets.sh — see docs/08-INFRA-DEPLOYMENT.md):
+# (created once in the Google Cloud console; see docs/11-OPERATIONS.md):
 #   taskapp-database-url    DATABASE_URL            (Cloud SQL unix-socket connection string)
 #   taskapp-jwt-access      JWT_ACCESS_SECRET
 #   taskapp-jwt-refresh     JWT_REFRESH_SECRET
 #   taskapp-jobs-token      JOBS_TOKEN              (shared secret for the Cloud Scheduler tick)
 #   taskapp-secrets-key     SECRETS_ENCRYPTION_KEY  (encrypts the SMTP password stored in the DB)
+#   taskapp-proxy-secret    PROXY_SECRET            (the SAME value on the web service; lets the API believe the client address the web server sends)
 # The Cloud Run service account needs roles/secretmanager.secretAccessor on each of them.
 steps:
   - name: gcr.io/cloud-builders/docker
@@ -30,14 +31,14 @@ steps:
           --project=testing-sujeeth \
           --add-cloudsql-instances=testing-sujeeth:us-central1:taskapp-db \
           --min-instances=1 \
-          --max-instances=5 \
+          --max-instances=3 \
           --memory=1Gi \
           --network=default \
           --subnet=default \
           --vpc-egress=all-traffic \
           --quiet \
           --update-env-vars="^||^NODE_ENV=production||AUTH_PROVIDERS=google||ALLOWED_EMAIL_DOMAIN=econz.net||FIREBASE_PROJECT_ID=testing-sujeeth||GCS_ATTACHMENTS_BUCKET=taskapp-attachments-testing-sujeeth||CORS_ALLOWED_ORIGINS=https://pulse.econz.cloud,https://taskapp-web-jnimlvkvmq-uc.a.run.app||ALLOWED_ORIGIN=https://pulse.econz.cloud||APP_BASE_URL=https://pulse.econz.cloud||API_PUBLIC_URL=https://taskapp-api-jnimlvkvmq-uc.a.run.app||JWT_ACCESS_TTL=15m||JWT_REFRESH_TTL=180d||RUN_INLINE_JOBS=false||INITIAL_ADMIN_EMAILS=sujeeth.k@econz.net" \
-          --update-secrets="DATABASE_URL=taskapp-database-url:latest,JWT_ACCESS_SECRET=taskapp-jwt-access:latest,JWT_REFRESH_SECRET=taskapp-jwt-refresh:latest,JOBS_TOKEN=taskapp-jobs-token:latest,SECRETS_ENCRYPTION_KEY=taskapp-secrets-key:latest"
+          --update-secrets="DATABASE_URL=taskapp-database-url:latest,JWT_ACCESS_SECRET=taskapp-jwt-access:latest,JWT_REFRESH_SECRET=taskapp-jwt-refresh:latest,JOBS_TOKEN=taskapp-jobs-token:latest,SECRETS_ENCRYPTION_KEY=taskapp-secrets-key:latest,PROXY_SECRET=taskapp-proxy-secret:latest"
 
 images:
   - '${_IMAGE}'

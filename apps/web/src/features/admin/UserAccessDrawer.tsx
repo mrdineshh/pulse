@@ -84,6 +84,9 @@ export function UserAccessDrawer({ userId, myId, onClose }: { userId: string; my
   const makeHead = useAccessAction((d: string) => apiClient.userAccess.makeHead(userId, d), 'Now Head of Department');
   const stepDown = useAccessAction((d: string) => apiClient.userAccess.stepDown(userId, d), 'Stepped down as Head');
   const clearOverride = useAccessAction((k: string) => apiClient.userAccess.clearOverride(userId, k), 'Override removed');
+  const setOverride = useAccessAction((v: { key: string; effect: 'grant' | 'deny' }) => apiClient.userAccess.setOverride(userId, v.key, v.effect), 'Saved');
+  const [overrideKey, setOverrideKey] = useState('');
+  const [overrideEffect, setOverrideEffect] = useState<'grant' | 'deny'>('grant');
   const addGrant = useAccessAction((v: { feature: string; scope_type: 'org' | 'department' | 'person'; scope_id?: string; note?: string; expires_at?: string }) => apiClient.userAccess.addGrant(userId, v), 'Access given');
   const removeGrant = useAccessAction((gid: string) => apiClient.userAccess.removeGrant(userId, gid), 'Access removed');
   const suspend = useAccessAction((v: { until?: string; reason?: string }) => apiClient.userAccess.suspend(userId, v), 'Access suspended');
@@ -326,6 +329,13 @@ export function UserAccessDrawer({ userId, myId, onClose }: { userId: string; my
                     <button type="button" onClick={() => clearOverride.mutate(o.permission_key)} className="shrink-0 text-xs font-semibold text-red-600 hover:underline">Remove</button>
                   </div>
                 ))}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="min-w-[12rem] flex-1">
+                    <NeuSelect value={overrideKey} onChange={setOverrideKey} options={Object.entries(PERMISSION_INFO).map(([k, v]) => ({ value: k, label: (v as { label: string }).label }))} placeholder="One ability to change…" style={{ width: '100%' }} />
+                  </div>
+                  <NeuSelect value={overrideEffect} onChange={(v: string) => setOverrideEffect(v as 'grant' | 'deny')} options={[{ value: 'grant', label: 'Allow it' }, { value: 'deny', label: 'Block it' }]} placeholder="Allow it" style={{ width: '9rem' }} />
+                  <button type="button" disabled={!overrideKey || setOverride.isPending} onClick={() => setOverride.mutate({ key: overrideKey, effect: overrideEffect }, { onSuccess: () => setOverrideKey('') })} className="btn-primary text-xs disabled:opacity-40">Add</button>
+                </div>
                 {access.grants.map((g) => (
                   <div key={g.id} className="flex items-start justify-between gap-2 rounded-xl border border-[color:var(--line)] px-3 py-2">
                     <div className="min-w-0 text-xs">

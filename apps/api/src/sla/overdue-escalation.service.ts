@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { JobLockService } from '../common/job-lock.service';
@@ -11,7 +11,7 @@ import { getOrgHolidays } from '@taskapp/shared-types';
 import { MAIL_CLOSES_HOUR } from '../common/mail-window';
 
 /**
- * Due-date monitoring (docs/10-OPEN-DECISIONS.md §I1). Every mail here goes to the task's owner only:
+ * Due-date monitoring. Every mail here goes to the task's owner only:
  *  - "Due soon": on the last working day before the due date, one mail that says the task is due tomorrow (or on Monday, after a weekend)
  *    and suggests hurrying up or asking the manager for more time.
  *  - "Due today": at 4:00 PM on the due day (never after 8:00 PM), one mail with buttons to mark it complete or move the date, so it can be done from the mail.
@@ -20,9 +20,8 @@ import { MAIL_CLOSES_HOUR } from '../common/mail-window';
  *  A task put on hold is neither due soon nor overdue, and work recorded afterwards for dates already over is never overdue.
  */
 @Injectable()
-export class OverdueEscalationService implements OnModuleInit, OnModuleDestroy {
+export class OverdueEscalationService {
   private readonly logger = new Logger(OverdueEscalationService.name);
-  private timer?: ReturnType<typeof setInterval>;
   // Advisory lock key for this job (prevents multi-instance duplication).
   private readonly LOCK_KEY = 2_101_345_678;
 
@@ -34,20 +33,7 @@ export class OverdueEscalationService implements OnModuleInit, OnModuleDestroy {
     private readonly config: ConfigService,
   ) {}
 
-  onModuleInit() {
-    if (this.config.get<string>('RUN_INLINE_JOBS') === 'false') {
-      this.logger.log('Inline jobs disabled. Overdue escalation runs via /internal/jobs/tick.');
-      return;
-    }
-    const intervalMs = Number(this.config.get<string>('OVERDUE_CHECK_INTERVAL_MS') ?? 5 * 60_000);
-    this.timer = setInterval(() => {
-      this.runCheckWithLock().catch((err) => this.logger.error(`Overdue check failed: ${err.message}`, err.stack));
-    }, intervalMs);
-  }
 
-  onModuleDestroy() {
-    if (this.timer) clearInterval(this.timer);
-  }
 
   async runCheckWithLock() {
     return this.locks.runExclusive(this.LOCK_KEY, () => this.runCheck(), 'overdue-escalation');

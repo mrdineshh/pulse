@@ -331,6 +331,17 @@ export class IssuesService implements OnModuleInit {
       where: { status: 'new', regressed: true, severity: { in: ['low', 'medium'] }, source: { in: ['slow', 'request'] }, lastSeenAt: { lt: new Date(Date.now() - 2 * 86_400_000) } },
       data: { status: 'fixed', regressed: false, statusAt: new Date(), statusNote: 'Closed by itself: it came back once and then stayed quiet for two days.' },
     });
+    // a few slow answers of any weight (the analysis may rate them high) that did not come back for five days were a one-off, such as a restart: they would
+    // otherwise keep the "serious issues" check and the daily mail alarmed for ever; if it happens again it comes back again
+    await this.prisma.systemIssue.updateMany({
+      where: { status: 'new', source: 'slow', occurrences: { lte: 5 }, lastSeenAt: { lt: new Date(Date.now() - 5 * 86_400_000) } },
+      data: { status: 'fixed', regressed: false, statusAt: new Date(), statusNote: 'Closed by itself: a few slow answers that did not come back for five days.' },
+    });
+    // a burst that used every database connection slot (a few failed calls in a few minutes) that did not come back for a day was a one-off
+    await this.prisma.systemIssue.updateMany({
+      where: { status: 'new', source: 'server', occurrences: { lte: 10 }, sampleStack: { contains: 'Too many database connections' }, lastSeenAt: { lt: new Date(Date.now() - 86_400_000) } },
+      data: { status: 'fixed', regressed: false, statusAt: new Date(), statusNote: 'Closed by itself: a short burst that used every database connection and did not come back for a day.' },
+    });
     const events = await this.prisma.systemIssueEvent.deleteMany({ where: { occurredAt: { lt: new Date(Date.now() - EVENT_DAYS * 86_400_000) } } });
     const trimmed = await this.prisma.$executeRaw`DELETE FROM system_issue_events WHERE id IN (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY issue_id ORDER BY occurred_at DESC) AS rn FROM system_issue_events) x WHERE x.rn > ${EVENTS_KEPT_PER_ISSUE})`;
     const issues = await this.prisma.systemIssue.deleteMany({ where: { status: { in: ['fixed', 'ignored'] }, lastSeenAt: { lt: new Date(Date.now() - 120 * 86_400_000) } } });

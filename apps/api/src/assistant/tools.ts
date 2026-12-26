@@ -893,7 +893,7 @@ export function buildTools(prisma: PrismaService, tasks: TasksService, timesheet
       const perFullDay = worth.effort_days_exact > 0 ? (W / Math.max(worth.effort_days_exact, 0.25)) * share : 0;
       const notes: string[] = ['Days on hold, in review, on leave or still in To do earn nothing.', 'Finishing early pays nothing extra: only the hours really worked are paid.'];
       if (byDays && worth.effort_days_exact <= 0.25) notes.push('A task counts for at least a quarter of a working day, however small its estimate.');
-      if (byDays) notes.push('Marks follow the hours really worked: every started hour counts as a whole hour, and the day a task is finished counts as a whole 8 hours less the hours it waited that day.');
+      if (byDays) notes.push('Marks follow the hours really worked: every started hour counts as a whole hour, and the day a task is finished counts only the hours it was really worked that day, rounded up (5.4 hours is 6), not a whole day. Tasks counted in hours use exactly what was clocked.');
       if (prio && !byManager) notes.push('A priority only adds marks when a manager or higher gave the task to someone else; a task you create or take yourself gets none.');
       if (unit === 'hours') notes.push(`If the clocked time goes more than ${s.over_budget_tolerance_pct}% over the estimate, only ${s.over_budget_credit_pct}% of the marks are earned.`);
       notes.push(`A task reopened because the work was not right earns ${s.rework_credit_pct}% of its marks. Asking for 3 or more days and needing less than 40% of them takes ${s.underuse_deduction_pct}% off the finishing marks.`);

@@ -1,6 +1,14 @@
 import { prefetchTask } from '../../features/tasks/hooks';
 import { endOf } from '../../lib/utils/overdue';
 import { useMemo, useRef, useState } from "react";
+import { createPortal } from 'react-dom';
+import { ChevronRight, Search } from 'lucide-react';
+import { useFlow } from '../../components/ui/useFlow';
+import { Popup } from '../../components/ui/Popup';
+import { useIsMobile } from '../../lib/useIsMobile';
+import { stageLabel, stageOf } from '../../lib/utils/stage';
+import { STAGE_ICON, WorkCard } from '../../features/tasks/WorkCard';
+import { Steps } from '../../features/tasks/Steps';
 import { taskPath, taskState } from '../../lib/utils/taskPath';
 import { FilterBar, SearchBox } from '../../components/ui/FilterBar';
 import { UserRound } from 'lucide-react';
@@ -145,6 +153,40 @@ function Column({
   );
 }
 
+const LANE_ORDER = ['todo', 'in_progress', 'on_hold', 'in_review', 'done'];
+const STAGE_WORD = (status: any) => stageOf(status);
+
+/** A column of the board on a computer: the design's lane, three cards at a time. */
+function Lane({ status, tasks, canDragTask, canOpenTask, onMove, resetKey }: { status: any; tasks: BoardTask[]; canDragTask: (t: BoardTask) => boolean; canOpenTask: (t: BoardTask) => boolean; onMove: (t: BoardTask) => void; resetKey: string }) {
+  const { setNodeRef, isOver } = useDroppable({ id: status.id });
+  const { shown, box, bar } = useFlow(tasks, 3, resetKey);
+  const stage = STAGE_WORD(status);
+  const Icon = STAGE_ICON[stage];
+  return (
+    <div ref={setNodeRef} className={`lane s-${stage} ${isOver ? 'over' : ''}`}>
+      <h2><span className="row"><Icon className="i" />{status.label}</span><span className="badge">{tasks.length}</span></h2>
+      <div ref={box} className="lanecards">{shown.map((t) => <LaneCard key={t.id} task={t} canDrag={canDragTask(t)} canOpen={canOpenTask(t)} onMove={onMove} />)}</div>
+      {bar}
+      {tasks.length === 0 && <p className="muted small" style={{ padding: 6 }}>Nothing here</p>}
+    </div>
+  );
+}
+
+/** `overlay` is the copy that follows the pointer while dragging. */
+function LaneCard({ task, canDrag, canOpen, onMove, overlay }: { task: BoardTask; canDrag: boolean; canOpen: boolean; onMove: (t: BoardTask) => void; overlay?: boolean }) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: overlay ? `overlay-${task.id}` : task.id, disabled: overlay || !canDrag });
+  const { currentUser, isManagerOrAdmin } = useRoleScope();
+  const mine = isDoing(task, currentUser?.id);
+  return (
+    <WorkCard t={task} board canOpen={canOpen} root={{ ...attributes, ...listeners, ref: setNodeRef, style: { opacity: isDragging ? 0.4 : undefined, touchAction: canDrag ? 'none' : undefined } } as any}>
+      {canDrag && <>
+        <Steps t={task} mine={mine} manager={isManagerOrAdmin} only={1} />
+        <button type="button" className="btn small" onPointerDown={(e) => e.stopPropagation()} onClick={() => onMove(task)}><ChevronRight className="i" />Move to…</button>
+      </>}
+    </WorkCard>
+  );
+}
+
 /**
  * Kanban board: one column per workflow status, drag a card to change its status. Moves go
  * through the same transition endpoint as the task page, so every workflow rule (allowed
@@ -152,7 +194,7 @@ function Column({
  * a rejected move simply snaps the card back and explains why.
  */
 /** The board. Inside All Tasks it is shown as `embedded`: the page header, New Task button and form belong to All Tasks then. */
-export function KanbanBoardPage({ embedded = false, newTaskOpen = false, onNewTaskDone }: { embedded?: boolean; newTaskOpen?: boolean; onNewTaskDone?: () => void } = {}) {
+export function KanbanBoardPage({ embedded = false, filterSlot, monthSlot, sharedMonth }: { embedded?: boolean; /** on a computer the filters sit beside the view tabs */ filterSlot?: HTMLElement | null; /** and the month slider sits in the page banner */ monthSlot?: HTMLElement | null; /** All Tasks' own month, so List and Board never disagree */ sharedMonth?: ReturnType<typeof useMonthView> } = {}) {
   const qc = useQueryClient();
   const { data: departments } = useDepartments();
   const { currentUser, isManagerOrAdmin, isViewer, canViewAllTasks, hasOrgWideAccess, canSwitchDepartment, effectiveDeptId } = useRoleScope();
@@ -167,6 +209,8 @@ export function KanbanBoardPage({ embedded = false, newTaskOpen = false, onNewTa
   const [holdReasonId, setHoldReasonId] = useState("");
   const [holdNote, setHoldNote] = useState("");
   const [moving, setMoving] = useState(false);
+  const [moveFor, setMoveFor] = useState<BoardTask | null>(null);
+  const isMobile = useIsMobile();
 
   // the board needs a concrete workflow: multi-department people start on their primary department
   const departmentId = effectiveDeptId(selectedDept || undefined) ?? (hasOrgWideAccess ? undefined : currentUser?.primary_department_id);
@@ -178,7 +222,8 @@ export function KanbanBoardPage({ embedded = false, newTaskOpen = false, onNewTa
   const { data: holdReasons } = useOnHoldReasons();
 
   // the same month as the list, with every task of it; a search or a date filter looks across all months
-  const monthView = useMonthView('tasks.month');
+  const ownMonth = useMonthView('tasks.month');
+  const monthView = sharedMonth ?? ownMonth;
   const allMonths = !!search.trim() || isDateFilterActive(dateFilter);
   const { data, isLoading, isError } = useTasks({
     month: allMonths ? undefined : monthView.month,
@@ -192,10 +237,14 @@ export function KanbanBoardPage({ embedded = false, newTaskOpen = false, onNewTa
   });
   const tasks = ((data?.items ?? []) as unknown as BoardTask[]).filter((t) => !workflow || t.workflow_id === workflow.id);
 
-  const sortedStatuses = useMemo(
-    () => [...(statuses ?? [])].sort((a: any, b: any) => a.display_order - b.display_order) as any[],
-    [statuses],
-  );
+  const sortedStatuses = useMemo(() => {
+    const own = [...(statuses ?? [])].sort((a: any, b: any) => a.display_order - b.display_order) as any[];
+    if (isMobile) return own;
+    // the desktop board goes by stage (On hold third) and writes the usual names in plain words; a name the admin chose stays
+    const at = (st: any) => (LANE_ORDER.indexOf(stageOf(st)) + 1 || LANE_ORDER.length + 1);
+    const bare = (label: string) => label.toLowerCase().replace(/[^a-z]/g, '');
+    return own.map((st) => (bare(st.label) === bare(stageLabel[stageOf(st)]) ? { ...st, label: stageLabel[stageOf(st)] } : st)).sort((a, b) => at(a) - at(b));
+  }, [statuses, isMobile]);
 
   const sensors = useSensors(
     // A small drag distance keeps plain clicks (open task) distinct from drags.
@@ -257,6 +306,10 @@ export function KanbanBoardPage({ embedded = false, newTaskOpen = false, onNewTa
     const task = tasks.find((t) => t.id === e.active.id);
     const toStatusId = e.over?.id as string | undefined;
     if (!task || !toStatusId || task.status_id === toStatusId) return;
+    moveOrAsk(task, toStatusId);
+  }
+
+  function moveOrAsk(task: BoardTask, toStatusId: string) {
     const target = sortedStatuses.find((s) => s.id === toStatusId);
     if (target?.requires_hold_reason) {
       setPendingHold({ taskId: task.id, statusId: toStatusId });
@@ -278,35 +331,8 @@ export function KanbanBoardPage({ embedded = false, newTaskOpen = false, onNewTa
     void moveTask(task.id, toStatusId);
   }
 
-  return (
-    <div className="space-y-4 animate-fade-in">
-      {endDateDialog}
-      {!embedded && <PageHeader
-        title="Kanban Board"
-        icon={<Kanban className="w-5 h-5" />}
-        subtitle={<>{isViewer ? "Where every task stands" : "Drag a card to change its status"}{workflow ? ` · ${workflow.name}` : ""}</>}
-        actions={
-          <>
-            {canCreate && (
-              <button onClick={() => setShowNewTask((v) => !v)} className="btn-primary">
-                <Plus className="w-4 h-4" /> New Task
-              </button>
-            )}
-            <Link to="/tasks" className="btn-neu">
-              <ListTodo className="w-4 h-4" style={{ color: "var(--brand)" }} /> List View
-            </Link>
-          </>
-        }
-      />}
-
-      <FilterBar>
-        <SearchBox value={search} onChange={setSearch} placeholder="Search tasks…" />
-        {allMonths ? <span className="chip chip-blue">All months</span> : <MonthStepper value={monthView.range} onChange={monthView.setRange} allowFuture />}
-        <span className="flex-1" />
-        {!isViewer && <button type="button" aria-pressed={onlyMine} onClick={() => setOnlyMine(!onlyMine)} className={`${onlyMine ? "btn-primary" : "btn-neu"} !py-2 !px-4 gap-2`}>
-          <UserRound className="h-4 w-4" /> My tasks
-        </button>}
-        <FilterMenu activeCount={(selectedDept ? 1 : 0) + (onlyMine ? 1 : 0) + (isDateFilterActive(dateFilter) ? 1 : 0) + (search ? 1 : 0)} onReset={() => { setSelectedDept(""); setOnlyMine(false); setDateFilter(EMPTY_DATE_FILTER()); setSearch(""); }} align="right">
+  const filterMenu = (
+    <FilterMenu activeCount={(selectedDept ? 1 : 0) + (onlyMine ? 1 : 0) + (isDateFilterActive(dateFilter) ? 1 : 0) + (search ? 1 : 0)} onReset={() => { setSelectedDept(""); setOnlyMine(false); setDateFilter(EMPTY_DATE_FILTER()); setSearch(""); }} align="right">
           {canSwitchDepartment && (<FilterField label="Department">
         {canSwitchDepartment ? (
           <NeuSelect
@@ -330,12 +356,50 @@ export function KanbanBoardPage({ embedded = false, newTaskOpen = false, onNewTa
             <DateRangeFilter value={dateFilter} onChange={setDateFilter} fields={["due", "start", "created", "completed"]} />
           </FilterField>
         </FilterMenu>
-      </FilterBar>
+  );
 
-      {(embedded ? newTaskOpen : showNewTask) && (
-        <div className="animate-pop-in">
-          <NewTaskForm onDone={() => { setShowNewTask(false); onNewTaskDone?.(); }} />
-        </div>
+  return (
+    <div className="space-y-4 animate-fade-in">
+      {endDateDialog}
+      {!embedded && <PageHeader
+        title="Kanban Board"
+        icon={<Kanban className="w-5 h-5" />}
+        subtitle={<>{isViewer ? "Where every task stands" : "Drag a card to change its status"}{workflow ? ` · ${workflow.name}` : ""}</>}
+        actions={
+          <>
+            {canCreate && (
+              <button onClick={() => setShowNewTask((v) => !v)} className="btn-primary">
+                <Plus className="w-4 h-4" /> New Task
+              </button>
+            )}
+            <Link to="/tasks" className="btn-neu">
+              <ListTodo className="w-4 h-4" style={{ color: "var(--brand)" }} /> List View
+            </Link>
+          </>
+        }
+      />}
+
+      {isMobile || !filterSlot ? (
+      <FilterBar>
+        <SearchBox value={search} onChange={setSearch} placeholder="Search tasks…" />
+        {allMonths ? <span className="chip chip-blue">All months</span> : <MonthStepper value={monthView.range} onChange={monthView.setRange} allowFuture />}
+        <span className="flex-1" />
+        {!isViewer && <button type="button" aria-pressed={onlyMine} onClick={() => setOnlyMine(!onlyMine)} className={`${onlyMine ? "btn-primary" : "btn-neu"} !py-2 !px-4 gap-2`}>
+          <UserRound className="h-4 w-4" /> My tasks
+        </button>}
+        {filterMenu}
+      </FilterBar>
+      ) : createPortal(<>
+        <label className="find"><Search className="i w-4 h-4" /><input type="search" placeholder="Search tasks" aria-label="Search tasks" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+        {!isViewer && <button type="button" className={`btn ${onlyMine ? 'primary' : ''}`} aria-pressed={onlyMine} onClick={() => setOnlyMine(!onlyMine)}>My tasks</button>}
+        {filterMenu}
+      </>, filterSlot)}
+      {filterSlot && monthSlot && createPortal(allMonths ? <span className="allmonths">All months</span> : <MonthStepper value={monthView.range} onChange={monthView.setRange} allowFuture />, monthSlot)}
+
+      {!embedded && showNewTask && (
+        <Popup title="New task" xl sticky onClose={() => setShowNewTask(false)}>
+          <NewTaskForm onDone={() => setShowNewTask(false)} />
+        </Popup>
       )}
 
       {isError && (
@@ -346,6 +410,7 @@ export function KanbanBoardPage({ embedded = false, newTaskOpen = false, onNewTa
         <ContentLoader />
       ) : (
         <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActiveTask(null)}>
+          {isMobile ? <>
           <div className="m-chips m-lanes md:hidden">
             {sortedStatuses.map((s, i) => (
               <button key={s.id} type="button" className="m-chip" aria-pressed={lane === i} onClick={() => showLane(i)}>
@@ -366,14 +431,37 @@ export function KanbanBoardPage({ embedded = false, newTaskOpen = false, onNewTa
               />
             ))}
           </div>
+          </> : (
+            <div className={`board ${moving ? 'opacity-70' : ''}`}>
+              {sortedStatuses.filter((s) => STAGE_WORD(s) !== 'cancelled' || tasks.some((t) => t.status_id === s.id)).map((s) => <Lane key={s.id} status={s} tasks={tasks.filter((t) => t.status_id === s.id)} canDragTask={canDragTask} canOpenTask={canOpenTask} onMove={setMoveFor} resetKey={[search, onlyMine, selectedDept, monthView.month].join()} />)}
+            </div>
+          )}
           <DragOverlay dropAnimation={null}>
             {activeTask ? (
-              <div className="w-72 rounded-2xl p-3.5 cursor-grabbing" style={{ background: 'var(--pop-bg)', border: "1px solid var(--brand)", boxShadow: "var(--shadow-pop)" }}>
-                <p className="text-sm font-semibold text-[color:var(--ink)]">{activeTask.title}</p>
+              <div className={`lane s-${STAGE_WORD(activeTask.status)} lifted rotate-[1.5deg] scale-[1.04] cursor-grabbing`} style={{ padding: 0, background: 'none', border: 0, boxShadow: 'none' }}>
+                {isMobile
+                  ? <p className="card text-sm font-semibold">{activeTask.title}</p>
+                  : <LaneCard overlay task={activeTask} canDrag canOpen={false} onMove={setMoveFor} />}
               </div>
             ) : null}
           </DragOverlay>
         </DndContext>
+      )}
+
+      {moveFor && (
+        <Popup title="Move to" subtitle={moveFor.title} onClose={() => setMoveFor(null)}>
+          <div className="movelist">
+            {sortedStatuses.filter((s) => s.id !== moveFor.status_id).map((s) => {
+              const stage = stageOf(s);
+              const Icon = STAGE_ICON[stage];
+              return (
+                <button type="button" key={s.id} className={`moveopt s-${stage}`} onClick={() => { const t = moveFor; setMoveFor(null); moveOrAsk(t, s.id); }}>
+                  <span className="sbadge"><Icon className="i" /></span><span><b>{s.label}</b></span>
+                </button>
+              );
+            })}
+          </div>
+        </Popup>
       )}
 
       {pendingHold && (

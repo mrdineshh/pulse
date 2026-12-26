@@ -30,7 +30,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       // .parse(body) directly (e.g. ScorecardsController, OrganizationController) rather than
       // going through Nest's class-validator ValidationPipe — an uncaught ZodError previously
       // fell through to the generic Error branch below and came back as a raw 500 with the
-      // zod issue array dumped into `message` (docs/10-OPEN-DECISIONS.md §J4/§M1). Formatting
+      // zod issue array dumped into `message`. Formatting
       // it here fixes every one of those call sites at once, not just the ones that prompted
       // this fix, without requiring each controller to wrap its own .parse() in a try/catch.
       status = HttpStatus.BAD_REQUEST;
@@ -96,7 +96,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       const real = exception instanceof Error ? exception : new Error(typeof exception === 'string' ? exception : message);
       issueSink.report({
         source: 'server',
-        message: isDatabaseUnreachable(exception) ? `Database unreachable: ${real.message}` : real.message || message,
+        message: isTooManyConnections(exception) ? 'Database unreachable: every connection slot is in use' : isDatabaseUnreachable(exception) ? `Database unreachable: ${real.message}` : real.message || message,
         stack: real.stack ?? null,
         route: `${req?.method ?? 'GET'} ${req?.route?.path ?? (req?.originalUrl ?? '').split('?')[0]}`,
         userId: req?.user?.sub ?? null,
@@ -130,8 +130,13 @@ function defaultCodeForStatus(status: number): string {
 }
 
 /** Prisma errors that mean "cannot get a connection to the database right now" (not a problem with the request itself). */
+function isTooManyConnections(e: unknown): boolean {
+  return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2037';
+}
+
 function isDatabaseUnreachable(e: unknown): boolean {
-  const codes = ['P1001', 'P1002', 'P1008', 'P1017', 'P2024'];
+  // P2037: every connection slot of the database is taken (a burst); like a restart it passes in seconds, so the app is told to retry
+  const codes = ['P1001', 'P1002', 'P1008', 'P1017', 'P2024', 'P2037'];
   if (e instanceof Prisma.PrismaClientInitializationError) return true;
   if (e instanceof Prisma.PrismaClientKnownRequestError) return codes.includes(e.code);
   return false;

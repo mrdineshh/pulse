@@ -12,12 +12,15 @@ import { nativePlugin } from './platform';
  *  2. That page is this same web app: the normal Google sign-in. Instead of signing in there, it locks (encrypts) the Google result with the
  *     public half and opens `cloud.econz.pulse://auth?...`, which brings the phone app to the front.
  *  3. The app unlocks the result with the private half and signs in with the existing POST /auth/google, as a browser would.
+ * One tap: when that browser is already signed in to Pulse, step 2 offers "Continue as <name>" and hands over a fresh Pulse session
+ * (marked with SESSION_PREFIX) instead of a Google result, which the app takes in through POST /auth/refresh.
  * Only the app that started the sign-in can read the result, even if another app on the phone also listens for the same link. No server
  * change is involved.
  */
 
 export const HANDOVER_URL = 'cloud.econz.pulse://auth';
 export const HANDOVER_EVENT = 'pulse:native-signin';
+export const SESSION_PREFIX = 'pulse-session:';
 
 const PENDING_KEY = 'pulse.native.signin.pending';
 const RESULT_KEY = 'pulse.native.signin.result';
@@ -72,6 +75,12 @@ export async function receiveHandover(link: string): Promise<boolean> {
   void browser?.close?.().catch(() => undefined);
   try {
     const params = new URL(link).searchParams;
+    // "Open the app, signed in", tapped in a browser that is signed in. A signed-in app keeps its own account.
+    const session = params.get('session');
+    if (session) {
+      if (localStorage.getItem('taskapp.refreshToken')) return false;
+      return keep(SESSION_PREFIX + session);
+    }
     const pending = JSON.parse(localStorage.getItem(PENDING_KEY) ?? 'null') as { state: string; privateJwk: JsonWebKey; at: number } | null;
     const sealed = params.get('p');
     if (!pending || !sealed || params.get('state') !== pending.state || Date.now() - pending.at > MAX_AGE_MS) return false;
@@ -81,12 +90,25 @@ export async function receiveHandover(link: string): Promise<boolean> {
     const raw = await crypto.subtle.decrypt({ name: 'RSA-OAEP' }, privateKey, fromB64u(w));
     const aes = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64u(iv) }, aes, fromB64u(c));
-    localStorage.setItem(RESULT_KEY, JSON.stringify({ token: new TextDecoder().decode(plain), at: Date.now() }));
-    window.dispatchEvent(new Event(HANDOVER_EVENT));
-    return true;
+    return keep(new TextDecoder().decode(plain));
   } catch {
     return false;
   }
+}
+
+/** Keeps the answer for the sign-in page and tells it. */
+function keep(token: string): true {
+  localStorage.setItem(RESULT_KEY, JSON.stringify({ token, at: Date.now() }));
+  window.dispatchEvent(new Event(HANDOVER_EVENT));
+  return true;
+}
+
+/**
+ * The link for "Open the app, signed in" in an Android browser. Naming the package means Android gives it to the Pulse app only, so no
+ * other app can receive the session.
+ */
+export function signedInAppLink(refreshToken: string): string {
+  return `intent://auth?session=${encodeURIComponent(refreshToken)}#Intent;scheme=cloud.econz.pulse;package=cloud.econz.pulse;S.browser_fallback_url=${encodeURIComponent(`${window.location.origin}/downloads/Pulse.apk`)};end`;
 }
 
 /** The Google sign-in result received from the browser (once), or null. */

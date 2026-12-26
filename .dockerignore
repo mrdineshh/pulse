@@ -20,3 +20,6 @@ apps/api/.mock-storage
 **/.env
 **/.env.*
 !**/.env.example
+
+# reference UIs (the old UI and the mock-up), not part of any build; the live UI is apps/web
+design/

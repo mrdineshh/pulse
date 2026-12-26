@@ -1,7 +1,7 @@
 import { useViewOnly } from '../../lib/permissions/useViewOnly';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarOff, X } from 'lucide-react';
+import { CalendarOff, Plus, X } from 'lucide-react';
 import { apiClient } from '../../lib/api-client/client';
 import { toast } from '../../lib/toast/toast-store';
 import { NeuDatePicker } from '../../components/NeuDatePicker';
@@ -14,11 +14,11 @@ import { Portal } from '../../components/ui/Portal';
  * Not shown to Management or an admin who is nothing else (they are not scored).
  */
 /** Not shown to a Viewer, who only looks. */
-export function LeaveButton(props: { compact?: boolean } = {}) {
+export function LeaveButton(props: { compact?: boolean; label?: string } = {}) {
   return useViewOnly() ? null : <LeaveButtonBody {...props} />;
 }
 
-function LeaveButtonBody({ compact = false }: { compact?: boolean } = {}) {
+function LeaveButtonBody({ compact = false, label }: { compact?: boolean; label?: string } = {}) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const today = localYmd(new Date());
@@ -42,8 +42,10 @@ function LeaveButtonBody({ compact = false }: { compact?: boolean } = {}) {
   if (hidden) return null;
   return (
     <>
-      {compact
-        ? <button type="button" className="nav-icon-btn" title="I will be on leave" aria-label="I will be on leave" onClick={() => setOpen(true)}><CalendarOff className="w-4 h-4" /></button>
+      {label
+        ? <button type="button" className="btn small" onClick={() => setOpen(true)}><Plus className="i" />{label}</button>
+        : compact
+        ? <button type="button" className="icon-btn" title="I will be on leave" aria-label="I will be on leave" onClick={() => setOpen(true)}><CalendarOff className="w-4 h-4" /></button>
         : <button type="button" className="btn-neu !text-sm gap-2" onClick={() => setOpen(true)}><CalendarOff className="w-4 h-4" /> I will be on leave</button>}
       {open && (
         <Portal><div className="fixed inset-0 z-[9999] flex items-center justify-center p-4" style={{ background: 'rgba(15,23,42,0.45)' }} onMouseDown={(e) => { if (e.target === e.currentTarget) setOpen(false); }} role="dialog" aria-modal="true" aria-label="Tell your team about leave">

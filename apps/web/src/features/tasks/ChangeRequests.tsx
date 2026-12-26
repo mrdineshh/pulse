@@ -103,7 +103,7 @@ export function TaskChangeRequests({ taskId }: { taskId: string }) {
     <>
       <AttentionChip label="Waiting for your decision" tone="blue" icon={<MessageSquarePlus className="h-3.5 w-3.5" />} count={mine.length} onClick={() => setOpen(true)} />
       {open && (
-        <Popup title="Waiting for your decision" subtitle="Approve a change, or decline it and write the reason." icon={<MessageSquarePlus className="h-5 w-5" />} onClose={() => setOpen(false)} wide>
+        <Popup title="Waiting for your decision" subtitle="Approve a change, or decline it and write the reason." icon={<MessageSquarePlus className="h-5 w-5" />} onClose={() => setOpen(false)}>
           {mine.map((r) => <ChangeRequestRow key={r.id} r={r} showTask={false} onDone={() => { if (mine.length <= 1) setOpen(false); }} />)}
         </Popup>
       )}

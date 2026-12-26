@@ -27,17 +27,19 @@ export function PickMenu({ options, value, onPick, disabled, title, children, he
 }) {
   const btn = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number; up: boolean } | null>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; up: boolean; room: number } | null>(null);
   const [filter, setFilter] = useState('');
 
   useLayoutEffect(() => {
     if (!open || !btn.current) return;
     const r = btn.current.getBoundingClientRect();
     const menuH = Math.min(320, 44 + options.length * 36);
-    const up = r.bottom + menuH > window.innerHeight - 12 && r.top > menuH;
+    const below = window.innerHeight - r.bottom - 18;
+    const above = r.top - 18;
+    const up = below < menuH && above > below;
     const w = 240;
     const left = align === 'right' ? Math.max(8, r.right - w) : Math.min(r.left, window.innerWidth - w - 8);
-    setPos({ top: up ? r.top - 6 : r.bottom + 6, left, up });
+    setPos({ top: up ? r.top - 6 : r.bottom + 6, left, up, room: Math.max(140, up ? above : below) }); // the list scrolls inside the room it has
   }, [open, options.length, align]);
 
   useEffect(() => {
@@ -81,7 +83,7 @@ export function PickMenu({ options, value, onPick, disabled, title, children, he
                 <input autoFocus value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Search…" className="neu-input !min-h-0 !py-1.5 text-sm" aria-label="Search the list" />
               </div>
             )}
-            <ul className="max-h-72 overflow-y-auto p-1.5">
+            <ul className="overflow-y-auto overflow-x-hidden p-1.5" style={{ maxHeight: Math.min(420, pos.room - 60) }}>
               {shown.length === 0 && <li className="px-3 py-2 text-xs" style={{ color: 'var(--ink-3)' }}>Nothing found</li>}
               {shown.map((o) => (
                 <li key={o.value}>

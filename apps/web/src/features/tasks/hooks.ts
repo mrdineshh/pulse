@@ -49,7 +49,7 @@ export function useTaskStageCounts(params: Record<string, string | undefined>) {
   });
 }
 
-export function useTimesheetRows(params?: { department_id?: string; from?: string; to?: string; user_id?: string }) {
+export function useTimesheetRows(params?: { department_id?: string; from?: string; to?: string; user_id?: string; team?: '1' }) {
   return useQuery({
     queryKey: ['tasks', 'timesheet', params],
     queryFn: () => apiClient.tasks.timesheetRows(params),
@@ -182,7 +182,7 @@ export function useTransitionTask(id: string) {
   });
 }
 
-// --- Phase 2: effort estimation (docs/10-OPEN-DECISIONS.md §H2) ---
+// --- Phase 2: effort estimation ---
 export function useSubmitEstimate(id: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -397,7 +397,7 @@ export function useAddTimeLog(id: string) {
   });
 }
 
-/** 30-minute self-edit window + Admin override, enforced server-side (docs/10-OPEN-DECISIONS.md §H3). */
+/** 30-minute self-edit window + Admin override, enforced server-side. */
 export function useTimeRequests(id: string | undefined) {
   return useQuery({ queryKey: ['tasks', id, 'time-requests'], queryFn: () => apiClient.tasks.timeRequests(id!), enabled: !!id, refetchInterval: 30_000 });
 }

@@ -1,12 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Crown, UserPlus, X } from 'lucide-react';
-import { SearchBox } from '../../components/ui/FilterBar';
+import { Crown, Shield, UserPlus, X } from 'lucide-react';
+import { BannerActions, FilterBox, Find, Pick, SortPick, Tbl } from '../../components/ui/AdminKit';
 import { usePersistedState } from '../../lib/utils/usePersisted';
 import { roleLabel } from '@taskapp/shared-types';
-import { useTableSort, SortChips } from '../../components/SortableTable';
+import { useTableSort } from '../../components/SortableTable';
 import { Avatar } from '../../components/ui/Avatar';
 import { CountryStateSelect } from '../../components/CountryStateSelect';
-import { FilterMenu, FilterField } from '../../components/ui/FilterMenu';
 import { NeuSelect } from '../../components/NeuSelect';
 import { formatRegion } from '../../lib/utils/region';
 import { useSessionStore } from '../../lib/auth/session-store';
@@ -122,6 +121,7 @@ export function UsersAdminPage() {
   const [deptFilter, setDeptFilter] = usePersistedState('users.deptFilter', '');
   const [roleFilter, setRoleFilter] = usePersistedState('users.roleFilter', '');
   const [query, setQuery] = usePersistedState('users.query', '');
+  const [statusFilter, setStatusFilter] = usePersistedState('users.statusFilter', '');
   const [openId, setOpenId] = useState<string | null>(null);
   const [inviting, setInviting] = useState(false);
 
@@ -135,10 +135,12 @@ export function UsersAdminPage() {
   }, [departments]);
 
   const all = (users as any[]) ?? [];
+  const stateOf = (u: any) => (u.is_suspended ? 'Suspended' : u.is_active ? 'Active' : 'Deactivated');
   const q = query.trim().toLowerCase();
   const rows = all.filter(
     (u) =>
-      (showInactive || u.is_active !== false) &&
+      (showInactive || statusFilter || u.is_active !== false) &&
+      (!statusFilter || stateOf(u) === statusFilter) &&
       (!q || `${u.full_name} ${u.email}`.toLowerCase().includes(q)) &&
       (!deptFilter || u.primary_department_id === deptFilter || (u.departments ?? []).some((d: any) => (d.department_id ?? d.id) === deptFilter)) &&
       (!roleFilter || (u.roles ?? []).some((r: any) => r.name === roleFilter)),
@@ -152,101 +154,44 @@ export function UsersAdminPage() {
     departments: (u) => deptName(u.primary_department_id),
     roles: (u) => (u.roles ?? []).filter((r: any) => r.name !== 'Employee').map((r: any) => roleLabel(r.name)).join(', '),
     manager: (u) => managerName(u.manager_id),
-    status: (u) => (u.is_suspended ? 'Suspended' : u.is_active ? 'Active' : 'Deactivated'),
+    status: stateOf,
+    seen: (u) => u.last_login_at,
   });
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-1 items-center gap-3">
-          <SearchBox value={query} onChange={setQuery} placeholder="Search name or email…" />
-          {inactiveCount > 0 && (
-            <button type="button" aria-pressed={showInactive} onClick={() => setShowInactive(!showInactive)} className={`pill ${showInactive ? 'active' : ''}`} style={{ padding: '0.32rem 0.8rem', fontSize: '0.78rem' }}>
-              Show deactivated ({inactiveCount})
-            </button>
-          )}
-          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>{rows.length} user{rows.length === 1 ? '' : 's'}</span>
-          <FilterMenu activeCount={(showInactive ? 1 : 0) + (deptFilter ? 1 : 0) + (roleFilter ? 1 : 0) + (query ? 1 : 0)} onReset={() => { setShowInactive(false); setDeptFilter(''); setRoleFilter(''); setQuery(''); }} sort={sort} sortOptions={[{ key: 'name', label: 'User' }, { key: 'departments', label: 'Departments' }, { key: 'roles', label: 'Roles' }, { key: 'manager', label: 'Reports to' }, { key: 'status', label: 'Status' }]}>
-            <FilterField label="Department">
-              <NeuSelect value={deptFilter} onChange={setDeptFilter} options={[{ value: '', label: 'All departments' }, ...(departments ?? []).map((d: any) => ({ value: d.id, label: d.name }))]} style={{ width: '100%' }} />
-            </FilterField>
-            <FilterField label="Role">
-              <NeuSelect value={roleFilter} onChange={setRoleFilter} options={[{ value: '', label: 'Any role' }, ...roleNames.map((r) => ({ value: r, label: roleLabel(r) }))]} style={{ width: '100%' }} />
-            </FilterField>
-            {inactiveCount > 0 && (
-              <label className="inline-flex cursor-pointer select-none items-center gap-2 text-sm" style={{ color: 'var(--text-muted)' }}>
-                <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} className="accent-brand-500" />
-                Show {inactiveCount} deactivated
-              </label>
-            )}
-          </FilterMenu>
-        </div>
-        <button type="button" onClick={() => setInviting(true)} className="m-extfab btn-primary !py-1.5 !px-4 !text-xs gap-1.5">
-          <UserPlus className="h-3.5 w-3.5" /> Invite user
-        </button>
-      </div>
+  const rolesOf = (u: any) => roleLevels(u, deptName);
 
-      <div className="min-w-0 space-y-3">
-        <SortChips always sort={sort} className="px-1" />
-        {isLoading && <ContentLoader compact />}
-        {!isLoading && sorted.length === 0 && <p className="neu-card text-center text-sm" style={{ color: 'var(--ink-3)' }}>No users match.</p>}
-        {sorted.length > 0 && (
-          <div className="neu-card !p-0 overflow-x-auto">
-            <table className="m-fold neu-table admin-list w-full">
-              <thead>
-                <tr>
-                  <th>Person</th>
-                  <th>Departments</th>
-                  <th>Roles</th>
-                  <th>Reports to</th>
-                  <th>Status</th>
-                  <th aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {sorted.map((u) => {
-                  const deptIds: string[] = [...new Set([u.primary_department_id, ...(u.department_ids ?? [])])];
-                  const levels = roleLevels(u, deptName);
-                  const heads = headOf.get(u.id) ?? [];
-                  const state = !u.is_active ? { label: 'Deactivated', chip: '' } : u.is_suspended ? { label: 'Suspended', chip: 'chip-amber' } : { label: 'Active', chip: 'chip-green' };
-                  return (
-                    <tr key={u.id} style={{ opacity: u.is_active ? 1 : 0.65 }}>
-                      <td>
-                        <span className="flex items-center gap-3">
-                          <Avatar name={u.full_name} size={34} />
-                          <span className="min-w-0">
-                            <button type="button" onClick={() => setOpenId(u.id)} className="block text-left font-extrabold hover:underline" style={{ color: 'var(--ink)' }}>{u.full_name}</button>
-                            <span className="block text-xs" style={{ color: 'var(--ink-3)' }}>{u.email} · {formatRegion(u.work_country, u.work_state)}</span>
-                          </span>
-                        </span>
-                      </td>
-                      <td>
-                        <span className="flex flex-wrap gap-1">
-                          {deptIds.map((d) => (
-                            <span key={d} className="chip">{heads.includes(d) && <Crown className="h-3 w-3" style={{ color: 'var(--t-amber)' }} />}{deptName(d)}{d === u.primary_department_id && deptIds.length > 1 && <span className="opacity-70">· main</span>}</span>
-                          ))}
-                        </span>
-                      </td>
-                      <td>
-                        <span className="flex flex-wrap gap-1">
-                          {levels.map((l) => (
-                            <span key={l.key} className={`chip chip-wrap flex-wrap !gap-x-1 !gap-y-0 ${l.org ? 'chip-violet' : 'chip-blue'}`}><span className="whitespace-nowrap">{l.label}</span>{l.dept && <span className="whitespace-nowrap opacity-75">· {l.dept}</span>}</span>
-                          ))}
-                        </span>
-                      </td>
-                      <td className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>{managerName(u.manager_id) ?? 'Nobody'}{u.manager_id && u.manager_is_auto ? ' (auto)' : ''}</td>
-                      <td><span className={`chip ${state.chip}`}>{state.label}</span></td>
-                      <td className="text-right">
-                        <button type="button" onClick={() => setOpenId(u.id)} className="btn-neu !min-h-0 !py-1.5 !px-3 !text-xs whitespace-nowrap">Manage access</button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+  return (
+    <div className="stack">
+      <BannerActions>
+        <button type="button" onClick={() => setInviting(true)} className="btn"><UserPlus className="i w-4 h-4" />Invite a user</button>
+      </BannerActions>
+      <FilterBox>
+        <Find value={query} onChange={setQuery} placeholder="Search name or email" />
+        <Pick value={deptFilter} onChange={setDeptFilter} label="All departments" options={(departments ?? []).map((d: any) => [d.id, d.name])} />
+        <Pick value={roleFilter} onChange={setRoleFilter} label="Any role" options={roleNames.map((r) => [r, roleLabel(r)])} />
+        <Pick value={statusFilter} onChange={setStatusFilter} label="Any status" options={['Active', 'Suspended', 'Deactivated'].map((s) => [s, s])} />
+        {inactiveCount > 0 && <button type="button" className="btn small" aria-pressed={showInactive} onClick={() => setShowInactive(!showInactive)}>{showInactive ? 'Hide' : 'Show'} deactivated ({inactiveCount})</button>}
+        <SortPick sort={sort} options={[['name', 'Name'], ['departments', 'Department'], ['roles', 'Role'], ['status', 'Status'], ['seen', 'Last sign-in']]} />
+        {(query || deptFilter || roleFilter || statusFilter || showInactive) && <button type="button" className="btn small" onClick={() => { setStatusFilter(''); setShowInactive(false); setDeptFilter(''); setRoleFilter(''); setQuery(''); }}>Clear all</button>}
+      </FilterBox>
+      {isLoading ? <ContentLoader compact /> : (
+        <Tbl
+          rows={sorted}
+          rowKey={(u: any) => u.id}
+          sort={sort}
+          size={10}
+          none="No one matches these filters."
+          dim={(u: any) => !u.is_active}
+          cols={[
+            { label: 'Name', k: 'name', cell: (u: any) => <><span className="row" style={{ flexWrap: 'nowrap' }}><Avatar name={u.full_name} size={26} /><button type="button" onClick={() => setOpenId(u.id)} className="text-left font-bold">{u.full_name}</button></span><div className="small muted" title={formatRegion(u.work_country, u.work_state)}>{u.email}</div></> },
+            { label: 'Roles', k: 'roles', cell: (u: any) => <span className="row" style={{ gap: 4 }}>{[...new Set(rolesOf(u).map((l) => l.label))].map((l) => <span key={l} className="chip">{l === 'Head of Department' ? 'Head' : l}</span>)}</span> },
+            { label: 'Department', k: 'departments', cell: (u: any) => <>{deptName(u.primary_department_id)}{headOf.has(u.id) && <Crown className="ml-1 inline h-3 w-3" aria-label="Head of a department" />}</> },
+            { label: 'Status', k: 'status', cell: (u: any) => <span className={`chip ${stateOf(u) === 'Active' ? 'green' : 'warn'}`}>{stateOf(u)}</span> },
+            { label: 'Last sign-in', k: 'seen', cell: (u: any) => (u.last_login_at ? new Date(u.last_login_at).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '–') },
+            { label: '', cell: (u: any) => <button type="button" onClick={() => setOpenId(u.id)} className="btn small"><Shield className="i w-4 h-4" />Manage access</button> },
+          ]}
+        />
+      )}
 
       {inviting && <InviteModal onClose={() => setInviting(false)} onCreated={setOpenId} />}
       {openId && <UserAccessDrawer userId={openId} myId={myId} onClose={() => setOpenId(null)} />}

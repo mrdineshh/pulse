@@ -9,7 +9,7 @@ import { updateOrganizationSettingsSchema } from '@taskapp/shared-types';
  * section in 04-API-SPEC.md, but required by the /admin/settings screen in
  * 06-FRONTEND-WEB.md §3 — reusing `integration_settings.manage` would conflate two
  * different concerns, so this uses a dedicated `organization.manage` permission key
- * (an assumption, logged here per docs/10-OPEN-DECISIONS.md's guidance to proceed
+ * (an assumption, logged here, to proceed
  * on reasonable defaults rather than block).
  */
 @ApiTags('organization')
@@ -31,12 +31,12 @@ export class OrganizationController {
     const existing = await this.prisma.organizationSettings.findFirst();
     if (!existing) {
       return this.prisma.organizationSettings.create({
-        data: { name: input.name ?? 'Organization', timezone: input.timezone ?? 'UTC', logoUrl: input.logo_url, onHoldReminderDays: input.on_hold_reminder_days },
+        data: { name: input.name ?? 'Organization', timezone: 'Asia/Kolkata', logoUrl: input.logo_url, onHoldReminderDays: input.on_hold_reminder_days },
       });
     }
     return this.prisma.organizationSettings.update({
       where: { id: existing.id },
-      data: { name: input.name, timezone: input.timezone, logoUrl: input.logo_url, onHoldReminderDays: input.on_hold_reminder_days },
+      data: { name: input.name, logoUrl: input.logo_url, onHoldReminderDays: input.on_hold_reminder_days },
     });
   }
 }

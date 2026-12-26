@@ -12,3 +12,11 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+// the odometer's digit and wheel (styles/pulse.css)
+declare namespace JSX {
+  interface IntrinsicElements {
+    'o-d': React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement>, HTMLElement>;
+    'o-w': React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement>, HTMLElement> & { 'data-d'?: string };
+  }
+}

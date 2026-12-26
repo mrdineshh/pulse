@@ -8,7 +8,7 @@ const firebaseConfig = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
-/** False until real VITE_FIREBASE_* values are baked in at build time (docs/10-OPEN-DECISIONS.md §M4). */
+/** False until real VITE_FIREBASE_* values are baked in at build time. */
 export const firebaseEnabled = Boolean(
   firebaseConfig.apiKey && firebaseConfig.authDomain && firebaseConfig.projectId && firebaseConfig.appId,
 );

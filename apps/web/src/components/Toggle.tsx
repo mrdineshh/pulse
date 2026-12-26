@@ -5,7 +5,7 @@ interface Props {
   label?: string;
 }
 
-/** Shared on/off switch (docs/10-OPEN-DECISIONS.md §M9) — replaces ad-hoc "Activate"/"Deactivate"
+/** Shared on/off switch — replaces ad-hoc "Activate"/"Deactivate"
  * links and raw checkboxes for boolean admin toggles across the app.
  *
  * Track and knob are sized in the same unit (pixels): the app's smaller text size shrinks rem sizes, and with the knob moving in pixels

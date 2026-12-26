@@ -1,3 +1,5 @@
+import { dayMonthYear } from '../../lib/locale';
+import { fmtMinutes } from '../../lib/utils/duration';
 import { atMost } from '../../lib/utils/atMost';
 import { NeuDatePicker } from '../../components/NeuDatePicker';
 import { useRef, useState } from 'react';
@@ -15,8 +17,8 @@ const STATUS: Record<OvertimeRequest['status'], { label: string; color: string }
   rejected: { label: 'Declined', color: 'var(--t-coral)' },
 };
 
-const hoursText = (m: number) => `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`;
-const dmy = (d: string) => d.split('-').reverse().join('-');
+const hoursText = fmtMinutes;
+const dmy = (d: string) => dayMonthYear(new Date(d), true);
 
 /**
  * "I worked overtime": weekends, holidays and the hours before or after the working day are not counted unless the manager approves them.

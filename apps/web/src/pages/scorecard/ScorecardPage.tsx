@@ -17,9 +17,12 @@ import { Avatar } from "../../components/ui/Avatar";
 import { useUserPaths, useUserRef } from "../../features/tasks/useRefs";
 import { scorecardPath } from "../../lib/utils/refs";
 import { istRangeIso, localYmd } from "../../lib/utils/dates";
+import { PageHeader } from '../../components/ui/PageHeader';
 import { ContentLoader } from '../../components/ui/ContentLoader';
 import { CountUp } from '../../components/ui/CountUp';
 import { FirstName } from '../../components/ui/FirstName';
+import { ScoreDesk } from './ScoreDesk';
+import { useIsMobile } from '../../lib/useIsMobile';
 
 
 function defaultDateRange(): DateRangeResult {
@@ -33,7 +36,10 @@ function defaultDateRange(): DateRangeResult {
 function usableRange(r: DateRangeResult): DateRangeResult {
   // the same text istRangeIso builds a date from
   const bad = (ymd: string) => Number.isNaN(new Date(`${ymd}T00:00:00+05:30`).getTime());
-  return bad(r.start) || bad(r.end) ? defaultDateRange() : r;
+  if (!r.preset) return bad(r.start) || bad(r.end) ? defaultDateRange() : r;
+  // a saved preset means "this month" as of today, not the dates it was saved with
+  const { start, end } = resolvePreset(r.preset);
+  return { preset: r.preset, start: localYmd(start), end: localYmd(end) };
 }
 
 export function ScorecardSection({ userId, userName, onBack, showBreakdown = false, range, onRangeChange, hideHeading = false }: { userId?: string; userName?: string; onBack?: () => void; showBreakdown?: boolean; range?: DateRangeResult; hideHeading?: boolean; onRangeChange?: (r: DateRangeResult) => void }) {
@@ -84,6 +90,10 @@ export function ScorecardSection({ userId, userName, onBack, showBreakdown = fal
 }
 
 export function ScorecardPage() {
+  return useIsMobile() ? <PhoneScorecard /> : <ScoreDesk />;
+}
+
+function PhoneScorecard() {
   const paths = useUserPaths();
   const currentUser = useSessionStore((s) => s.currentUser);
   const { data: departments } = useDepartments();
@@ -123,19 +133,18 @@ export function ScorecardPage() {
 
   return (
     <div className="w-full space-y-5 animate-fade-in">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="max-md:sr-only">
-          <h2 className="text-3xl font-extrabold leading-tight tracking-tight" style={{ color: 'var(--ink)' }}>{unscored ? 'Scorecards' : 'My scorecard'}</h2>
-          <p className="text-sm" style={{ color: 'var(--text-muted)' }}>{unscored ? 'Employee scores by department. Open a name to see how the score was worked out.' : 'Your score out of 100 and your department.'}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5 max-md:w-full max-md:flex-nowrap">
+      <PageHeader
+        icon={<Trophy className="w-5 h-5" />}
+        title={unscored ? 'Scorecards' : 'My scorecard'}
+        subtitle={unscored ? 'Employee scores by department. Open a name to see how the score was worked out.' : 'Your score out of 100 and your department.'}
+        actions={<>
           <MonthStepper value={leaderboardRange} onChange={setLeaderboardRange} />
           <div className="w-56 max-md:w-auto max-md:min-w-0 max-md:flex-1"><DateRangePicker value={leaderboardRange} onChange={setLeaderboardRange} /></div>
-        </div>
-      </div>
+        </>}
+      />
 
       {/* own score beside the leaderboard; people who are not scored get the leaderboard across */}
-      <div className={unscored ? '' : 'grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]'}>
+      <div className={unscored ? '' : 'sc-top grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]'}>
       {!viewOnly && <ScorecardSection range={leaderboardRange} onRangeChange={setLeaderboardRange} hideHeading />}
 
       {/* the department, as a podium and a ranked list */}
@@ -217,6 +226,7 @@ export function ScorecardPage() {
         <div className="mt-3"><BadgeGuide /></div>
       </section>
       </div>
+      {!viewOnly && mine.data && <ScoreBreakdown data={mine.data} summary={false} />}
       {thanking !== null && (
         <AppreciateDialog
           presetId={thanking || undefined}
@@ -237,9 +247,11 @@ export function ScorecardUserPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { data: people } = useUsers(undefined, true);
+  const isMobile = useIsMobile();
   const name = (location.state as { name?: string } | null)?.name ?? (people as any[] | undefined)?.find((p) => p.id === userId)?.full_name ?? 'Scorecard';
   if (resolving) return <ContentLoader />;
   if (userId && userId !== me && !canViewOthers) return <Navigate to="/scorecard" replace />;
+  if (!isMobile) return <ScoreDesk userId={userId} userName={name} />;
   return (
     <div className="space-y-6 animate-fade-in">
       <ScorecardSection userId={userId} userName={name} onBack={() => navigate('/scorecard')} showBreakdown />

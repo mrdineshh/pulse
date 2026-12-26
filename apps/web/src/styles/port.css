@@ -1,0 +1,109 @@
+/* Loaded last: where the old sheets (index, premium) would still dress the design's own class names. */
+/* moved-in design: words on the blue banner are white; one Ask Pulse button on desktop */
+.head.card h1 { color: #fff; }
+.pop.finder .hit { width: 100%; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.pop.finder .hit:hover, .pop.finder .hit:focus-visible { background: var(--brand-soft); }
+#root:has(#app) .ai-fab { display: none !important; }
+/* the old sheets style .pill and .chip as buttons and boxes: the design's status words and dates are plain words */
+.pill.pill.pill[class*=' s-'], .pill.pill.pill.medal { min-height: 0; height: auto; padding: 0; border: 0 !important; border-radius: 99px !important; background: none !important; box-shadow: none !important; color: var(--c, var(--stone)) !important; font-size: 12px; font-weight: 800; }
+.chip:not(button) { box-shadow: none !important; min-height: 0; }
+.cols-head button { text-transform: inherit; letter-spacing: inherit; }
+/* React writes the pile's place as "--d: 0", with a space */
+.pile i:not([style*="--d: 0"]) { color: transparent; }
+.pile i[style*="--d: 0"] { color: var(--ink); animation: ontop .36s cubic-bezier(.2,.9,.3,1.3); }
+/* a stacked button shows its icon only */
+:is(.rowacts, .focus .acts) > .btn + .btn { column-gap: 10px; }
+.chip.chip.chip:not(button) { padding: 0; border: 0 !important; background: none !important; }
+/* the old theme's .tile is a small icon square and its .bubbles a fixed corner stack: not inside the design's rows */
+.tiles > .tile { width: auto; height: auto; justify-content: flex-start; }
+.tiles:not(.bright) > .tile { border: 0; border-radius: 0; }
+main .bubbles { position: static; }
+.lane .lanecards { display: grid; gap: 8px; }
+.lane.over { outline: 2px dashed var(--c); outline-offset: -2px; }
+button.name { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--ink); text-align: left; cursor: pointer; }
+/* a long hold reason wraps inside its card */
+.wcard .chips .chip.warn { white-space: normal; min-width: 0; justify-content: flex-start; text-align: left; }
+/* and the design's .tile (a figure in a row) must not stretch the old small icon squares on other screens */
+:not(.tiles) > .tile:not(.tiles > .tile) { flex: 0 0 auto; padding: 0; gap: 0; line-height: 1; box-shadow: none; }
+
+/* Timesheet: the old floating stack of pop-notes and the old date picker share these class names */
+main .bubbles { inset: auto; flex-direction: row; width: auto; z-index: auto; pointer-events: auto; gap: 6px; }
+.cal:has(> .dow) { width: auto; padding: 0; }
+.team .head-line button { text-transform: uppercase; letter-spacing: .07em; }
+/* the date pop-up is also ".cal": keep it a plain box, not the month grid */
+.pk-pop.cal { display: block; }
+.stack > .filterbox .dates { flex-wrap: wrap; }
+.dayrow .note .ts-sessions { margin-top: 6px; }
+/* the on/off switch: the old checkbox look was winning over it */
+.check input[type="checkbox"]:not(.sr-only):not([class*="peer"]), .permrow input[type="checkbox"]:not(.sr-only):not([class*="peer"]) { width: 34px; height: 20px; border: 0 !important; border-radius: 99px; background: #cfd6e4 !important; box-shadow: none; }
+.check input[type="checkbox"]:not(.sr-only):not([class*="peer"]):checked, .permrow input[type="checkbox"]:not(.sr-only):not([class*="peer"]):checked { background: var(--brand) !important; }
+.check input[type="checkbox"]:not(.sr-only):not([class*="peer"])::after, .permrow input[type="checkbox"]:not(.sr-only):not([class*="peer"])::after { content: none; }
+/* a banner inside a stack already gets the stack's gap */
+.stack > .head.banner { margin-bottom: 4px; }
+
+/* legacy heading colour, and the design's small-label rule catching the rolling number inside the big one */
+.adminhero h1 { color: #fff; }
+.herofigs b span { font: inherit; color: #fff; }
+
+/* messages: long ones wrap, errors are red, each has its own close */
+#toasts .toast { display: flex; align-items: center; gap: 9px; max-width: min(520px, 92vw); white-space: normal; border-radius: 22px; }
+#toasts .toast small { display: block; font-weight: 500; opacity: .8; }
+#toasts .toast.is-error { background: #a32428; }
+#toasts .toast.is-leaving { opacity: 0; translate: 0 12px; }
+#toasts .toast button { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: inherit; opacity: .7; }
+#toasts .toast button:hover { opacity: 1; background: rgb(255 255 255 / .16); }
+/* the bell's rows have no tick box */
+.drop.bell .nrow > summary { padding-left: 12px !important; }
+.drop.bell > .btn { justify-content: center; margin-top: 10px; }
+/* the pile: same width, newest in front */
+#toasts .toast { width: min(420px, 92vw); position: relative; z-index: 1; }
+#toasts .toast:nth-last-child(1) { z-index: 4; } #toasts .toast:nth-last-child(2) { z-index: 3; } #toasts .toast:nth-last-child(3) { z-index: 2; }
+#toasts .toast > span { flex: 1; min-width: 0; }
+/* work notes: the old corner messages also used .bubble */
+.note .bubble { display: block; min-width: 0; padding: 7px 11px; border: 0; border-radius: 4px 14px 14px 14px; background: var(--surface-2); box-shadow: none; overflow-wrap: anywhere; animation: none; }
+/* the assistant's answers carry lists and tables */
+.talk .them { justify-self: start; max-width: 85%; min-width: 0; padding: 8px 12px; border-radius: 14px; background: var(--brand-soft); overflow-wrap: anywhere; animation: up .25s var(--ease); }
+.talk .them.failed { background: #fdecec; color: #a63d43; }
+.aiask textarea, .aiask textarea:focus { border: 0 !important; box-shadow: none !important; background: none !important; max-height: 110px; min-height: 0 !important; height: auto; }
+
+/* the hold fill on a solid red button: a darker sweep, a pink one cannot be seen on red */
+button.holds[style]::after { background: rgb(0 0 0 / .32); }
+
+/* a phone page is one column no wider than the screen: a long title is cut short, it does not stretch the page */
+@media (max-width: 767px) { main .stack { grid-template-columns: minmax(0, 1fr); } }
+/* phone scorecard banner: the month reads in white and the period list takes the next line */
+@media (max-width: 767px) {
+  .banner [aria-label="Choose month"] > span { color: #fff !important; }
+  .banner div:has(> [aria-label="Choose month"]) { flex-wrap: wrap; max-width: 100%; }
+  .banner div:has(> [aria-label="Choose month"]) > .w-56 { flex: 1 1 100%; width: 100%; min-width: 0; }
+}
+
+/* the plus button steps aside while a sheet (the assistant, the bell) is up, or it covers Send */
+body:has(#layer .sheet) .m-fab-wrap { display: none; }
+
+/* ---- admin pages in the mock's dress: cards edged in the group's colour, flat table rows ---- */
+button.pill::before { content: none; }
+.adminwrap .admin-page .neu-card { border-top: 3px solid color-mix(in srgb, var(--g) 70%, #fff) !important; }
+.adminwrap .admin-page table { border-collapse: collapse !important; border-spacing: 0 !important; background: var(--surface) !important; border-radius: 14px; overflow: hidden; box-shadow: var(--shadow-soft); }
+.adminwrap .admin-page table thead th { background: color-mix(in srgb, var(--g) 9%, #fff) !important; color: color-mix(in srgb, var(--g) 80%, #000) !important; }
+.adminwrap .admin-page table tbody tr > td { border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; }
+.adminwrap .admin-page table tbody tr:hover > td { background: color-mix(in srgb, var(--g) 5%, #fff) !important; }
+.adminwrap .admin-page table tbody tr:hover > td:first-child { box-shadow: inset 3px 0 var(--g); }
+.pill-tabs > button.pill { padding: 6px 14px !important; }
+
+/* narrow table columns: headings wrap, boxes stay inside their column */
+.tbl .th button { white-space: normal; text-align: left; }
+.tbl .tr > div > select.field { width: 100%; min-width: 0; }
+
+/* pop-up forms: plain labels, as in the mock-up */
+[role="dialog"] .section-label { text-transform: none; letter-spacing: 0; font-size: 12.5px; color: var(--ink); }
+
+/* task head: no rule between the stages and the hint, as in the mock-up */
+@media (min-width: 768px) { .t-head .t-actions { margin-top: 0; padding-top: 0; border-top: 0; } }
+
+/* the carousel arrows are centred with translate: the global press must not move them from under the pointer */
+.deckgo:not(:disabled):active { translate: 0 -50%; }
+
+/* phone: a notice subject wraps (the tick box moved it past the nth-child rule that did this) */
+@media (max-width: 767px) { .nrow .subject { white-space: normal; } }
+@media (max-width: 767px) { .drop.bell .nrow > summary { padding-left: 36px !important; } }

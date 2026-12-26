@@ -25,8 +25,8 @@ export class CallsController {
 
   /** Calls per person and per day for a period: shown in the timesheet and the timeline. */
   @Get('summary')
-  summary(@CurrentUser() user: AccessTokenPayload, @Query('department_id') department_id?: string, @Query('owner_id') owner_id?: string, @Query('from') from?: string, @Query('to') to?: string) {
-    return this.calls.summary(user, { department_id, owner_id, from, to });
+  summary(@CurrentUser() user: AccessTokenPayload, @Query('department_id') department_id?: string, @Query('owner_id') owner_id?: string, @Query('from') from?: string, @Query('to') to?: string, @Query('team') team?: string) {
+    return this.calls.summary(user, { department_id, owner_id, from, to, team: team === '1' });
   }
 
   // Declared before ':id' so "change-requests" is not read as an id.

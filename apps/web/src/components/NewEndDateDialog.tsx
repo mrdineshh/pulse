@@ -1,3 +1,4 @@
+import { dayMonthYear } from '../lib/locale';
 import { useCallback, useState, type ReactNode } from 'react';
 import { CalendarClock } from 'lucide-react';
 import { NeuDatePicker } from './NeuDatePicker';
@@ -41,7 +42,7 @@ function NewEndDateDialog({ opts, onSubmit, onCancel }: { opts: EndDatePromptOpt
         <div>
           <label className="section-label">New end date *</label>
           <NeuDatePicker value={date} onChange={setDate} min={todayKey()} max={opts.maxDate ?? undefined} compact style={{ width: '100%' }} />
-          {opts.maxDate && <p className="mt-1 text-[11px]" style={{ color: 'var(--text-faint)' }}>It cannot be later than the main task's end date ({opts.maxDate.split('-').reverse().join('-')}).</p>}
+          {opts.maxDate && <p className="mt-1 text-[11px]" style={{ color: 'var(--text-faint)' }}>It cannot be later than the main task's end date ({dayMonthYear(new Date(opts.maxDate), true)}).</p>}
         </div>
         <div>
           <label className="section-label">Why *</label>

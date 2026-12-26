@@ -23,7 +23,7 @@ export class CreateHolidayDto {
   name!: string;
 }
 
-// CSV upload (docs/10-OPEN-DECISIONS.md §M9) — parsed client-side into rows, posted as JSON
+// CSV upload — parsed client-side into rows, posted as JSON
 // rather than a multipart file upload, so this DTO validates the same way as any other body.
 export class BulkCreateHolidaysDto {
   @IsArray()

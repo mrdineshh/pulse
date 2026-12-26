@@ -58,7 +58,7 @@ export function IssuePopup({ id, onClose }: { id: string; onClose: () => void })
 
   const i = data?.issue;
   return (
-    <Popup wide title={i?.title ?? 'Issue'} subtitle={i ? `${SOURCE_LABEL[i.source] ?? i.source}${i.route ? ` - ${shortRoute(i.route)}` : ''}` : undefined} onClose={onClose} icon={<Wand2 className="h-4 w-4" />}>
+    <Popup title={i?.title ?? 'Issue'} subtitle={i ? `${SOURCE_LABEL[i.source] ?? i.source}${i.route ? ` - ${shortRoute(i.route)}` : ''}` : undefined} onClose={onClose} icon={<Wand2 className="h-4 w-4" />}>
       {isLoading && <ContentLoader compact />}
       {error && <p className="text-sm" style={{ color: 'var(--coral)' }}>Could not load this issue: {error instanceof Error ? error.message : 'unknown error'}.</p>}
       {data && i && (
@@ -87,7 +87,7 @@ export function IssuePopup({ id, onClose }: { id: string; onClose: () => void })
               <p className="m-0" style={{ color: 'var(--ink-2)' }}>{i.ai_error ? `The AI could not explain this one (${i.ai_error}).` : 'Not explained yet.'}</p>
             )}
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button type="button" className="btn-neu !min-h-0 !py-1.5 !px-3 !text-xs gap-1.5" disabled={analyse.isPending || data.analysis_budget.left <= 0} onClick={() => analyse.mutate()}>
+              <button type="button" className="btn small" disabled={analyse.isPending || data.analysis_budget.left <= 0} onClick={() => analyse.mutate()}>
                 <Sparkles className="h-3.5 w-3.5" /> {analyse.isPending ? 'Explaining...' : i.ai_summary ? 'Explain again' : 'Explain this now'}
               </button>
               <span className="text-[11px]" style={{ color: 'var(--ink-3)' }}>{data.analysis_budget.used} of {data.analysis_budget.limit} explanations used today{i.ai_analyzed_at ? ` - last explained ${timeAgo(i.ai_analyzed_at)}` : ''}</span>
@@ -156,7 +156,7 @@ export function IssuePopup({ id, onClose }: { id: string; onClose: () => void })
             <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="Add a note with the next status change (optional)" className="mt-2.5 w-full rounded-full px-4 py-2 text-xs" style={{ background: 'var(--surface)', border: '1px solid var(--line-strong)', color: 'var(--ink)' }} aria-label="Note" />
             {i.status_note && <p className="mb-0 mt-2 text-[11px]" style={{ color: 'var(--ink-3)' }}>Last note: {i.status_note}</p>}
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button type="button" className="btn-primary !min-h-0 !py-2 !px-4 !text-xs gap-1.5" onClick={copy}>
+              <button type="button" className="btn primary small" onClick={copy}>
                 {copied ? <Check className="h-3.5 w-3.5" /> : <ClipboardCopy className="h-3.5 w-3.5" />} {copied ? 'Copied' : 'Copy fix instructions'}
               </button>
               <span className="text-[11px]" style={{ color: 'var(--ink-3)' }}>The error, evidence and analysis in one message.</span>

@@ -120,6 +120,14 @@ export class ChecksService {
         const cfg = await this.prisma.scorecardConfig.findFirst({ select: { id: true } });
         return { status: 'pass', detail: cfg ? 'Custom scoring rules found.' : 'Using the standard scoring rules.' };
       }),
+      this.timed('activity_size', 'Activity history', 'The page-visit history (kept forever) is not growing faster than the database can comfortably hold.', async () => {
+        const r = await this.prisma.$queryRaw<{ n: bigint; bytes: bigint; first: Date | null }[]>`SELECT count(*) AS n, pg_total_relation_size('user_activity') AS bytes, min(created_at) AS first FROM user_activity`;
+        const n = Number(r[0]?.n ?? 0), mb = Math.round(Number(r[0]?.bytes ?? 0) / 1_048_576);
+        const days = r[0]?.first ? Math.max(1, Math.round((Date.now() - r[0].first.getTime()) / 86_400_000)) : 1;
+        const perMonthMb = Math.round((mb / days) * 30);
+        const detail = `${n.toLocaleString('en-IN')} rows, ${mb} MB, about ${perMonthMb} MB more each month. Kept until an admin asks to clear it.`;
+        return mb > 1024 ? { status: 'warn', detail: `${detail} It is over 1 GB: ask for the old rows to be cleared.` } : { status: 'pass', detail };
+      }),
       this.timed('task_owners', 'Every task has an owner', 'No open task is left without a person doing it.', async () => {
         const n = await this.prisma.task.count({ where: { deletedAt: null, assigneeId: null, isGroup: false, status: { category: { in: ['todo', 'in_progress'] } } } });
         return n === 0 ? { status: 'pass', detail: 'Every open task has an owner.' } : { status: 'warn', detail: `${n} open task${n === 1 ? ' has' : 's have'} no owner: give ${n === 1 ? 'it' : 'each'} to a person (All Tasks, click the owner).` };

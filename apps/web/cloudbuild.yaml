@@ -35,6 +35,7 @@ steps:
       - --region=us-central1
       - --project=testing-sujeeth
       - --update-env-vars=API_ORIGIN=${_API_URL}
+      - --update-secrets=PROXY_SECRET=taskapp-proxy-secret:latest
       - --quiet
 images:
   - '${_IMAGE}'

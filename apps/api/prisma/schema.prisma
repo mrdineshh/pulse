@@ -28,7 +28,7 @@ model OrganizationSettings {
 }
 
 /// Singleton, same pattern as OrganizationSettings above — admin-tunable sub-metric weights
-/// for the employee scorecard/leaderboard (docs/10-OPEN-DECISIONS.md §J). Weights are stored
+/// for the employee scorecard/leaderboard. Weights are stored
 /// as JSON rather than six separate columns so the sub-metric set itself can grow later
 /// without another migration; today's six keys are validated at the application layer
 /// (packages/shared-types/src/scorecard.ts's scorecardWeightsSchema), not the DB.
@@ -63,7 +63,7 @@ model Department {
   slug        String   @unique
   description String?
   isActive    Boolean  @default(true) @map("is_active")
-  /// Exactly one Head per department (docs/10-OPEN-DECISIONS.md §G1) — enforced by this being
+  /// Exactly one Head per department — enforced by this being
   /// a single scalar FK (not a join table) plus @unique, so a user can head at most one
   /// department. Nullable: a department can exist with no Head assigned yet.
   headUserId  String?  @map("head_user_id")
@@ -107,14 +107,12 @@ model User {
   /// Expo push token (v1.1, docs/05-FEATURES.md §2.6) — single token per user; a user signed
   /// in on multiple devices only receives push on whichever registered most recently. A
   /// per-device join table is the natural upgrade if that turns out to matter.
-  pushToken           String?          @map("push_token")
   /// Set when the first-sign-in set-up is finished. People who already used Pulse were marked done when this was added.
   onboardedAt         DateTime?        @map("onboarded_at")
   /// "full" for someone brand new, "existing" for people who already used Pulse (they skip the department question).
   onboardingKind      String           @default("full") @map("onboarding_kind")
   /// Tokens issued before this moment are rejected: signs the person out everywhere.
-  sessionsValidAfter  DateTime?        @map("sessions_valid_after")
-  /// Work location (docs/10-OPEN-DECISIONS.md §G2) — drives which HolidayCalendar governs this
+  /// Work location — drives which HolidayCalendar governs this
   /// user's business-day/SLA math. Required at creation, not optional metadata: overdue
   /// calculations have no sane fallback without it.
   workCountry         String           @map("work_country")
@@ -161,10 +159,8 @@ model User {
   callsCreated            CustomerCall[]           @relation("CallsCreated")
   callChangesRequested    CallChangeRequest[]      @relation("CallChangesRequested")
   callChangesReviewed     CallChangeRequest[]      @relation("CallChangesReviewed")
-  backdateRequested       BackdateRequest[]        @relation("BackdateRequested")
   collaborations          TaskCollaborator[]       @relation("CollaboratorUser")
   collaboratorInvites     TaskCollaborator[]       @relation("CollaboratorInviter")
-  backdateReviewed        BackdateRequest[]        @relation("BackdateReviewed")
   actionRequestsReviewed  TaskActionRequest[]      @relation("ActionRequestsReviewed")
   timeRequestsCreated     TaskTimeRequest[]        @relation("TimeRequestsCreated")
   timeRequestsReviewed    TaskTimeRequest[]        @relation("TimeRequestsReviewed")
@@ -172,6 +168,8 @@ model User {
   bugReports              BugReport[]
 
   @@unique([authProvider, authProviderId])
+  @@index([managerId])
+  @@index([primaryDepartmentId])
   @@map("users")
 }
 
@@ -187,7 +185,7 @@ model UserDepartment {
 }
 
 // ---------------------------------------------------------------------------
-// Holiday calendars (docs/10-OPEN-DECISIONS.md §G2) — admin-configurable per
+// Holiday calendars — admin-configurable per
 // Country+State, used to compute business-day due dates/overdue status for
 // every user whose workCountry/workState matches.
 // ---------------------------------------------------------------------------
@@ -310,8 +308,8 @@ model WorkflowStatus {
   category                    WorkflowStatusCategory
   displayOrder                Int                    @default(0) @map("display_order")
   color                       String?
-  /// Admin-configurable per status, not hardcoded to one status key (docs/10-OPEN-DECISIONS.md
-  /// §H1) — since workflows themselves are admin-configurable per department, hardcoding
+  /// Admin-configurable per status, not hardcoded to one status key
+  /// Since workflows themselves are admin-configurable per department, hardcoding
   /// "on_hold" as a magic status key would break for any custom workflow. Any status an Admin
   /// flags this way requires picking an OnHoldReason to transition into it.
   requiresHoldReason          Boolean                @default(false) @map("requires_hold_reason")
@@ -376,7 +374,7 @@ model PriorityDefinition {
 }
 
 // ---------------------------------------------------------------------------
-// On-hold reasons (docs/10-OPEN-DECISIONS.md §H1) — admin-configurable, org-wide (not
+// On-hold reasons — admin-configurable, org-wide (not
 // department-scoped like priorities can be — never discussed needing per-department variants).
 // ---------------------------------------------------------------------------
 
@@ -486,7 +484,6 @@ model Task {
   /// Working minutes the SLA clock has been paused by earlier holds.
   slaHoldMinutes        Int                @default(0) @map("sla_hold_minutes")
   /// Entered after its own end date (dates already in the past): someone above the assignee has to approve it before it can be Completed.
-  requiresApprovalToFinish Boolean          @default(false) @map("requires_approval_to_finish")
   /// Created after its start date had already passed (within the two-week window): a past entry, recorded without a request.
   enteredForPastDates      Boolean          @default(false) @map("entered_for_past_dates")
   /// A past entry whose dates were all over when it was created is never overdue, unless a manager marks it overdue.
@@ -523,14 +520,10 @@ model Task {
   overdueMarkedAt          DateTime?        @map("overdue_marked_at")
   /// When work first started (first move out of To Do) — stops the SLA response clock.
   slaResponseAt         DateTime?          @map("sla_response_at")
-  isRecurring           Boolean            @default(false) @map("is_recurring") // v1.1
-  recurrenceRule        String?            @map("recurrence_rule") // v1.1, iCal RRULE
-  recurrenceIndex       Int                @default(1) @map("recurrence_index")
-  recurrenceParentId    String?            @map("recurrence_parent_id")
   slaPolicyId           String?            @map("sla_policy_id") // v1.1
   slaPolicy             SLAPolicy?         @relation(fields: [slaPolicyId], references: [id])
   /// Set when transitioning into a WorkflowStatus with requiresHoldReason=true; cleared moving
-  /// to any status that doesn't require one (docs/10-OPEN-DECISIONS.md §H1).
+  /// to any status that doesn't require one.
   onHoldReasonId        String?            @map("on_hold_reason_id")
   onHoldReason          OnHoldReason?      @relation(fields: [onHoldReasonId], references: [id])
   /// Effort estimate (§H2) — set by the assignee, not the creator, and mandatory before a task
@@ -564,8 +557,6 @@ model Task {
   actionRequests    TaskActionRequest[]
   timeRequests      TaskTimeRequest[]
   reviews           TaskReview[]
-  dependenciesFrom  TaskDependency[]       @relation("DependencyFromTask") // this task depends on others
-  dependenciesTo    TaskDependency[]       @relation("DependencyToTask") // other tasks depend on this one
 
   @@index([departmentId])
   @@index([assigneeId])
@@ -576,6 +567,7 @@ model Task {
   @@index([deletedAt])
   @@index([createdById])
   @@index([timerStartedAt])
+  @@index([priorityId])
   @@map("tasks")
   overtimeRequests OvertimeRequest[]
 }
@@ -596,7 +588,7 @@ model TimeLog {
   /// can be backdated (e.g. logging yesterday's hours today).
   loggedAt  DateTime @default(now()) @map("logged_at")
   /// When this entry was actually created — drives the 30-minute self-edit window
-  /// (docs/10-OPEN-DECISIONS.md §H3), distinct from loggedAt above.
+  ///, distinct from loggedAt above.
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -604,28 +596,6 @@ model TimeLog {
   @@index([taskId, loggedAt])
   @@index([userId])
   @@map("time_logs")
-}
-
-// ---------------------------------------------------------------------------
-// v1.1 — Task dependencies (docs/02-DATA-MODEL.md §3, 05-FEATURES.md §2.4)
-// ---------------------------------------------------------------------------
-
-enum TaskDependencyType {
-  blocks
-  relates_to
-}
-
-model TaskDependency {
-  id              String             @id @default(uuid())
-  taskId          String             @map("task_id")
-  task            Task               @relation("DependencyFromTask", fields: [taskId], references: [id], onDelete: Cascade)
-  dependsOnTaskId String             @map("depends_on_task_id")
-  dependsOnTask   Task               @relation("DependencyToTask", fields: [dependsOnTaskId], references: [id], onDelete: Cascade)
-  type            TaskDependencyType
-  createdAt       DateTime           @default(now()) @map("created_at")
-
-  @@unique([taskId, dependsOnTaskId])
-  @@map("task_dependencies")
 }
 
 // ---------------------------------------------------------------------------
@@ -844,6 +814,7 @@ model TaskComment {
   deletedAt DateTime? @map("deleted_at")
 
   @@index([taskId])
+  @@index([authorId])
   @@map("task_comments")
 }
 
@@ -877,6 +848,7 @@ model ActivityLogEntry {
   @@index([taskId])
   @@index([taskId, createdAt])
   @@index([action])
+  @@index([actorId])
   @@map("activity_log_entries")
 }
 
@@ -1143,38 +1115,6 @@ model CallChangeRequest {
   @@index([callId])
   @@index([status])
   @@map("call_change_requests")
-}
-
-// ---------------------------------------------------------------------------
-// Back-dating: anyone can create a task or log a call up to two weeks in the past. Further back than that,
-// they send a request instead; a manager of the department (or an Admin) approves it, which creates the
-// task / call on the requester's behalf.
-// ---------------------------------------------------------------------------
-
-model BackdateRequest {
-  id              String    @id @default(uuid())
-  /// 'task' | 'call'
-  kind            String
-  requesterId     String    @map("requester_id")
-  requester       User      @relation("BackdateRequested", fields: [requesterId], references: [id])
-  departmentId    String    @map("department_id")
-  /// The task or call exactly as the requester filled it in (snake_case, same shape as the create forms).
-  payload         Json
-  /// The earliest date in the request, for sorting and display.
-  oldestDate      DateTime  @map("oldest_date") @db.Date
-  reason          String?
-  /// 'pending' | 'approved' | 'rejected'
-  status          String    @default("pending")
-  reviewerId      String?   @map("reviewer_id")
-  reviewer        User?     @relation("BackdateReviewed", fields: [reviewerId], references: [id])
-  reviewerNote    String?   @map("reviewer_note")
-  createdEntityId String?   @map("created_entity_id")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  decidedAt       DateTime? @map("decided_at")
-
-  @@index([status])
-  @@index([requesterId])
-  @@map("backdate_requests")
 }
 
 // ---------------------------------------------------------------------------

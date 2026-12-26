@@ -505,7 +505,7 @@ html.dark { color-scheme: dark; }
 
 /* ───────────────────────────────────── 12. scrolling: one way everywhere ───────────────────────────────────── */
 /* the page area is the one scroller; it never hands its scroll to the window behind it, and its bar looks the same on every page */
-.app-panel main, main.flex-1 { overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; scroll-padding-top: 0.5rem; }
+.app-panel main, main.flex-1 { overscroll-behavior: contain; scroll-padding-top: 0.5rem; }
 /* nothing beside the page content is pinned or scrolls by itself: both columns of a page move together (owner, 30 Nov) */
 
 /* ═══ Chips: round like the buttons and search boxes, a soft tint with a thin edge of the same colour like the icon tiles ══════ */
@@ -529,7 +529,7 @@ span[class*="rounded-full"][class*="px-"] {
 :not(.pill-tabs):not(.seg) > .pill.active, .filter-chips .pill.active { background: var(--brand) !important; border-color: var(--brand) !important; color: #fff !important; }
 
 /* ═══ Close buttons: always the same small circle, never squeezed or stretched by the heading beside them ═════════════════════ */
-button[aria-label^="Close"], button[aria-label^="Dismiss"] {
+button[aria-label^="Close"]:not(.m-fab-scrim), button[aria-label^="Dismiss"] {
   flex: 0 0 auto !important; align-self: flex-start; display: inline-flex !important; align-items: center; justify-content: center;
   width: 2.4rem !important; height: 2.4rem !important; min-width: 2.4rem !important; min-height: 0 !important; padding: 0 !important; border-radius: 999px !important;
 }
@@ -753,5 +753,5 @@ span[class*="rounded-full"][class*="px-"][class*="border-purple-"] { background:
 
 /* Desktop: a side menu stays in view while the page scrolls (main is the scroll box). Doubled class so .neu-card cannot undo it. */
 @media (min-width: 1280px) {
-  .side-stick.side-stick { position: sticky; top: 0; max-height: calc(100dvh - 5.5rem); overflow-y: auto; scrollbar-width: thin; }
+  .side-stick.side-stick { position: sticky; top: 0; max-height: calc(100dvh - 5.5rem); overflow-y: auto; }
 }

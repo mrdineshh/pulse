@@ -1,7 +1,7 @@
 import { atMost } from '../../lib/utils/atMost';
 import { CALL_MAX_MINUTES } from '@taskapp/shared-types';
 import { useMemo, useState } from 'react';
-import { Phone, X } from 'lucide-react';
+import { Phone } from 'lucide-react';
 import type { CustomerCall } from '@taskapp/shared-types';
 import { NeuDatePicker } from '../../components/NeuDatePicker';
 import { NeuSelect } from '../../components/NeuSelect';
@@ -10,7 +10,7 @@ import { usePermission } from '../../lib/permissions/usePermission';
 import { useDepartments, useUsers } from '../tasks/hooks';
 import { useCreateCall, useRequestCallChange, useUpdateCall } from './hooks';
 import { earliestPastDate } from '../tasks/backdate';
-import { Portal } from '../../components/ui/Portal';
+import { Popup } from '../../components/ui/Popup';
 
 /**
  * create  – log a new call
@@ -85,19 +85,7 @@ export function CallFormModal({ mode, call, onClose }: { mode: CallFormMode; cal
 
   const copy = COPY[mode];
   return (
-    <Portal><div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in" style={{ background: 'rgba(15,23,42,0.45)', backdropFilter: 'blur(6px)' }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-lg rounded-2xl p-6 animate-pop-in max-h-[92vh] overflow-y-auto" style={{ background: 'var(--pop-bg)', border: '1px solid var(--line)', boxShadow: 'var(--shadow-pop)' }}>
-        <div className="flex items-start justify-between gap-3 mb-5">
-          <div className="flex items-center gap-3">
-            <span className="icon-box"><Phone className="w-5 h-5" /></span>
-            <div>
-              <h3 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>{copy.title}</h3>
-              <p className="text-xs max-w-sm" style={{ color: 'var(--text-muted)' }}>{copy.hint}</p>
-            </div>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="nav-icon-btn !w-8 !h-8 shrink-0"><X className="w-4 h-4" /></button>
-        </div>
-
+    <Popup title={copy.title} subtitle={copy.hint} icon={<Phone className="w-5 h-5" />} onClose={onClose} sticky>
         <form onSubmit={submit} className="space-y-4">
           <div>
             <label className="section-label">Customer / subject <span className="text-red-500">*</span></label>
@@ -169,7 +157,6 @@ export function CallFormModal({ mode, call, onClose }: { mode: CallFormMode; cal
             <button type="submit" disabled={busy} className="btn-primary disabled:opacity-50">{busy ? 'Saving…' : copy.submit}</button>
           </div>
         </form>
-      </div>
-    </div></Portal>
+    </Popup>
   );
 }

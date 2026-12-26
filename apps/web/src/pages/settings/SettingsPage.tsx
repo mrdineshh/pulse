@@ -1,32 +1,25 @@
 import { appConfirm } from '../../components/ConfirmHost';
 import { useCanAnswerRequests } from '../../lib/permissions/useCanAnswerRequests';
-import { RequestsToAnswer } from '../../features/tasks/RequestsToAnswer';
-import { DeclinedRequests } from '../../features/tasks/DeclinedRequests';
 import { useEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { Avatar } from '../../components/ui/Avatar';
+import { LeaveButton } from '../../features/tasks/LeaveButton';
+import { useViewOnly } from '../../lib/permissions/useViewOnly';
+import { fmtYmd } from '../../lib/utils/dates';
 import { openFeatureGuide } from '../../components/FeatureGuideHost';
 import { roleLabel } from '@taskapp/shared-types';
-import {
-  Building2,
-  Camera,
-  Loader2,
-  Shield,
-  AlertTriangle,
-  User,
-  BellRing,
-  Send,
-  Trash2,
-  Download,
-} from 'lucide-react';
+import { BellRing, Camera, Check, Download, Inbox, Loader2, LogOut, Sparkles, X } from 'lucide-react';
 import { MANDATORY_ALERT_TYPES, NOTIFICATION_CATEGORIES } from '@taskapp/shared-types';
 import { useSessionStore } from '../../lib/auth/session-store';
+import { signOut } from '../../lib/auth/signOut';
+import { RoleSwitcher } from '../../app/RoleSwitcher';
 import { useNotificationPreferences, useUpdateNotificationPreference, useUpdateProfile } from '../../features/settings/hooks';
 import {
   useDepartments,
 } from '../../features/tasks/hooks';
 import { NeuSelect } from '../../components/NeuSelect';
 import { apiClient } from '../../lib/api-client/client';
-import { resolveActiveRoleName } from '../../lib/auth/roles';
 import {
   isDesktopNotificationEnabled,
   setDesktopNotificationEnabled,
@@ -38,6 +31,7 @@ import { formatRegion } from '../../lib/utils/region';
 import { useDarkTone } from '../../lib/theme/useDarkTone';
 import { DARK_THEME_ENABLED } from '../../lib/theme/useTheme';
 import { isNativeApp } from '../../lib/native/platform';
+import { signedInAppLink } from '../../lib/native/browserSignIn';
 
 export function SettingsPage() {
   const nativeApp = isNativeApp();
@@ -51,6 +45,24 @@ export function SettingsPage() {
   const updatePreference = useUpdateNotificationPreference();
   const { data: departments, isLoading: departmentsLoading } = useDepartments();
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // an Android browser (not the app itself) can sign the installed app in with this session
+  const androidBrowser = !nativeApp && /Android/i.test(navigator.userAgent);
+  const [appLink, setAppLink] = useState<string | null>(null);
+  const [appError, setAppError] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
+  async function openSignedInApp() {
+    setOpening(true); setAppError(null);
+    try {
+      // a fresh session for the app; this browser keeps its own
+      const fresh = await apiClient.auth.refresh(useSessionStore.getState().refreshToken ?? '');
+      const link = signedInAppLink(fresh.refresh_token);
+      setAppLink(link);
+      window.location.href = link;
+    } catch (err) {
+      setAppError(err instanceof Error ? err.message : 'Could not open the app. Sign out here, sign in again and retry.');
+    } finally { setOpening(false); }
+  }
 
   const [fullName, setFullName] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
@@ -66,8 +78,6 @@ export function SettingsPage() {
   const canPickOwnDepartment = Boolean(currentUser?.roles?.length) && currentUser!.roles.every((r: any) => (typeof r === 'string' ? r : r?.name) === 'Employee');
 
 
-  const activeRoleName = resolveActiveRoleName(currentUser);
-
   const [desktopEnabled, setDesktopEnabled] = useState<boolean>(() => isDesktopNotificationEnabled());
   const [desktopPerm, setDesktopPerm] = useState<NotificationPermission>(() => getDesktopNotificationPermission());
   const [testingNotif, setTestingNotif] = useState(false);
@@ -79,6 +89,23 @@ export function SettingsPage() {
     setAvatarUrl(currentUser.avatar_url ?? '');
     setSelectedDeptId((currentUser as any)?.primary_department_id ?? '');
   }, [currentUser]);
+
+  async function testAlert() {
+    setTestingNotif(true); setTestResult(null);
+    try {
+      if (nativeApp) {
+        const r = await apiClient.notifications.webPushTest();
+        setTestResult(r.phone > 0 ? { success: true, text: 'Test alert sent to your phone.' } : { success: false, text: 'No alert reached this phone. Allow notifications for Pulse in your phone settings.' });
+        return;
+      }
+      if (!desktopEnabled) { setTestResult({ success: false, text: 'Switch desktop alerts on first.' }); return; }
+      const ok = await triggerTestNotification();
+      const perm = getDesktopNotificationPermission();
+      setDesktopPerm(perm);
+      setTestResult(ok ? { success: true, text: 'Test notification sent! Check your desktop.' } : { success: false, text: perm === 'denied' ? 'Blocked by browser — allow in address bar.' : 'Could not dispatch. Check system settings.' });
+    } catch (err) { setTestResult({ success: false, text: err instanceof Error ? err.message : 'Error' }); }
+    finally { setTestingNotif(false); setTimeout(() => setTestResult(null), 6000); }
+  }
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -195,361 +222,154 @@ export function SettingsPage() {
     }
   }
 
-  const [picked, setTab] = useState<'profile' | 'alerts' | 'requests'>(() => (typeof window !== 'undefined' && window.location.hash === '#requests' ? 'requests' : 'profile'));
-  // (a link to the requests lands on the profile for somebody who has no requests page)
-  const tab = picked === 'requests' && !canAnswer ? 'profile' : picked;
-  // opened as /settings#requests (from the To answer badge or the assistant), also while this page is already open
-  const { hash: locationHash } = useLocation();
-  useEffect(() => { if (locationHash === '#requests') setTab('requests'); }, [locationHash]);
+  const [tab, setTab] = useState<'profile' | 'alerts'>('profile');
+  // older links (the assistant, saved bookmarks) point at /settings#requests: the list now has its own page
+  const { hash } = useLocation();
   const prefMap = new Map((preferences ?? []).map((p) => [`${p.type}:${p.channel}`, p.enabled]));
-
-  const TABS = [
-    { key: 'profile', label: 'Profile', hint: 'Name, picture, department', icon: User, tone: 'blue' },
-    { key: 'alerts', label: 'Notifications', hint: 'Desktop alerts and email', icon: BellRing, tone: 'violet' },
-    { key: 'requests', label: 'Requests', hint: 'Waiting for your answer', icon: Shield, tone: 'amber' },
-  ] as const;
+  const roles = Array.from(new Set((currentUser?.roles ?? []).map((r: any) => (typeof r === 'string' ? r : r?.name)).filter(Boolean))) as string[];
+  const deptName = departments?.find((d) => d.id === (currentUser as any)?.primary_department_id)?.name ?? 'No department';
+  const region = (currentUser as any)?.work_country ? formatRegion((currentUser as any).work_country, (currentUser as any).work_state) : '';
+  const viewOnly = useViewOnly();
+  const mayTakeLeave = !viewOnly && roles.some((r) => r === 'Employee' || r === 'Manager' || r === 'Head');
+  const { data: leave = [] } = useQuery({ queryKey: ['leave', 'mine'], queryFn: () => apiClient.leave.mine() });
+  if (hash === '#requests' && canAnswer) return <Navigate to="/requests" replace />;
 
   return (
-    <div className="space-y-5 animate-fade-in">
-      {/* The person, as a banner */}
-      <section className="m-profile hero-card !py-5">
-        <div className="relative z-10 flex flex-wrap items-center gap-5">
-          <div className="relative">
-            {avatarUrl ? (
-              <img src={avatarUrl} alt="Avatar" className="h-20 w-20 rounded-3xl object-cover ring-4 ring-white/40" />
-            ) : (
-              <span className="flex h-20 w-20 items-center justify-center rounded-3xl text-3xl font-extrabold" style={{ background: 'rgba(255,255,255,0.25)', color: '#fff' }}>
-                {fullName.split(/\s+/).map((p) => p[0]).join('').toUpperCase().slice(0, 2)}
-              </span>
-            )}
-            <button type="button" onClick={() => fileRef.current?.click()} disabled={uploadingAvatar} className="absolute -bottom-1.5 -right-1.5 flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-50" style={{ background: '#fff', color: 'var(--ink-blue)' }} title="Upload a picture">
-              {uploadingAvatar ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
-            </button>
-            <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleAvatarFile} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-2xl font-extrabold leading-tight">{currentUser?.full_name}</p>
-            <p className="text-sm opacity-85 mt-0.5">
-              {departments?.find((d) => d.id === (currentUser as any)?.primary_department_id)?.name ?? 'Your department'}
-              {(currentUser as any)?.work_country ? ` · ${formatRegion((currentUser as any).work_country, (currentUser as any).work_state)}` : ''}
-            </p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {Array.from(new Set((currentUser?.roles ?? []).map((r: any) => (typeof r === 'string' ? r : r?.name)).filter(Boolean))).map((n: any, i: number) => (
-                <span key={n} className={`chip ${['chip-blue', 'chip-violet', 'chip-teal', 'chip-amber'][i % 4]}`}>{roleLabel(n)}</span>
-              ))}
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className="inline-flex items-center gap-1.5 rounded-full px-4 min-h-[2.3rem] text-sm font-bold" style={{ background: '#fff', color: 'var(--ink-blue)' }} onClick={() => openFeatureGuide()}>All features</button>
-          </div>
+    <div>
+      <section className="profile card">
+        <span className="shot-av">
+          <Avatar name={currentUser?.full_name ?? ''} userId={currentUser?.id} size={74} />
+          <button type="button" onClick={() => fileRef.current?.click()} disabled={uploadingAvatar} aria-label="Change picture" title="Change picture">{uploadingAvatar ? <Loader2 className="i animate-spin" /> : <Camera className="i" />}</button>
+          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleAvatarFile} />
+        </span>
+        <div className="who-is">
+          <h1>{currentUser?.full_name}</h1>
+          <p>{deptName}</p>
+          <div className="row">{roles.map((r) => <span key={r} className="chip">{roleLabel(r)}</span>)}</div>
+          {savedMessage && <p className="small" role="status">{savedMessage}</p>}
+        </div>
+        <div className="row">
+          {canAnswer && <Link to="/requests" className="btn"><Inbox className="i" />Requests</Link>}
+          <button type="button" className="btn" onClick={() => openFeatureGuide()}><Sparkles className="i" />All features</button>
+          <button type="button" className="btn" onClick={() => fileRef.current?.click()} disabled={uploadingAvatar}><Camera className="i" />{avatarUrl ? 'Change picture' : 'Add picture'}</button>
+          {avatarUrl && <button type="button" className="btn" onClick={removeAvatar}><X className="i" />Remove picture</button>}
+          <button type="button" className="btn" onClick={() => void signOut()}><LogOut className="i" />Sign out</button>
         </div>
       </section>
 
-      <div className="grid gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] items-start">
-        {/* Section menu */}
-        <nav className="m-tabs neu-card side-stick !p-2" aria-label="Settings sections">
-          {TABS.filter((t) => t.key !== 'requests' || canAnswer).map((t) => {
-            const Icon = t.icon;
-            const on = tab === t.key;
-            return (
-              <button key={t.key} type="button" onClick={() => setTab(t.key)} aria-current={on ? 'page' : undefined} className="list-row w-full text-left" style={on ? { background: 'var(--brand-soft)', boxShadow: 'inset 0 0 0 1px var(--brand-line)' } : undefined}>
-                <span className={`tile tile-${t.tone} !w-9 !h-9`}><Icon className="w-4 h-4" /></span>
-                <span className="min-w-0">
-                  <span className="block text-sm font-bold" style={{ color: on ? 'var(--brand-ink)' : 'var(--ink)' }}>{t.label}</span>
-                  <span className="block text-[11px]" style={{ color: 'var(--ink-3)' }}>{t.hint}</span>
-                </span>
-              </button>
-            );
-          })}
-        </nav>
+      <div className="stack">
+        <div className="seg" role="group" aria-label="Settings sections" style={{ justifySelf: 'start', alignSelf: 'flex-start' }}>
+          {([['profile', 'Profile'], ['alerts', 'Notifications']] as const).map(([k, label]) => <button key={k} type="button" aria-pressed={tab === k} onClick={() => setTab(k)}>{label}</button>)}
+        </div>
 
-        <div className="space-y-4 min-w-0">
-          {tab === 'profile' && (
-            <div className="grid items-start gap-4 xl:grid-cols-2">
-              <section className="neu-card">
-                <div className="card-head"><h2>Your profile</h2>{savedMessage && <span className="chip chip-green">{savedMessage}</span>}</div>
-        <form onSubmit={handleSaveProfile} className="space-y-4">
-          {/* picture: shown in the banner above */}
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => fileRef.current?.click()} disabled={uploadingAvatar} className="btn-neu !min-h-[2.1rem] !text-xs gap-1.5 disabled:opacity-50">
-              {uploadingAvatar ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />} {avatarUrl ? 'Change picture' : 'Add picture'}
-            </button>
-            {avatarUrl && <button type="button" onClick={removeAvatar} className="btn-danger !min-h-[2.1rem] !text-xs gap-1.5"><Trash2 className="w-3.5 h-3.5" /> Remove picture</button>}
-          </div>
-          {false && (
-          <div className="flex items-center gap-4">
-            <div className="relative">
-              {avatarUrl ? (
-                <img src={avatarUrl} alt="Avatar" className="h-16 w-16 rounded-full object-cover" style={{ boxShadow: "4px 4px 8px var(--neu-dark), -4px -4px 8px var(--neu-light)" }} />
-              ) : (
-                <span
-                  className="flex h-16 w-16 items-center justify-center rounded-full text-2xl font-bold text-white"
-                  style={{ background: "linear-gradient(135deg, #3d5bff, #3d5bff)" }}
-                >
-                  {fullName.split(/\s+/).map((p) => p[0]).join('').toUpperCase().slice(0, 2)}
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                disabled={uploadingAvatar}
-                className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full text-white disabled:opacity-50 transition-colors"
-                style={{ background: "linear-gradient(135deg,#3d5bff,#3d5bff)", boxShadow: "0 2px 8px rgba(37,99,235,0.4)" }}
-                title="Upload avatar"
-              >
-                {uploadingAvatar ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
-              </button>
-              <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleAvatarFile} />
-            </div>
-            <div className="space-y-1">
-              <p className="font-bold text-sm" style={{ color: "var(--text-primary)" }}>{currentUser?.full_name}</p>
-              {avatarUrl && <button type="button" onClick={removeAvatar} className="text-xs font-semibold underline" style={{ color: 'var(--text-muted)' }}>Remove picture</button>}
-              <p className="text-xs" style={{ color: "var(--text-muted)" }}>{currentUser?.email}</p>
-              {activeRoleName && (
-                <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-[var(--surface)] text-[color:var(--ink)] border-2 border-blue-600 ">
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
-                  {roleLabel(activeRoleName)}
-                </span>
-              )}
-            </div>
-          </div>
+        {tab === 'profile' ? (
+          <div className="quad">
+            <section className="card reveal">
+              <header><h2 className="row">Your profile</h2></header>
+              <form className="stack" onSubmit={handleSaveProfile}>
+                <label className="stack" style={{ gap: 6 }}><b className="small">Full name</b><input className="field" value={fullName} onChange={(e) => setFullName(e.target.value)} /></label>
+                <label className="stack" style={{ gap: 6 }}><b className="small">E-mail</b><input className="field" value={currentUser?.email ?? ''} disabled /></label>
+                <div className="row"><button type="submit" className="btn primary" disabled={updateProfile.isPending}><Check className="i" />{updateProfile.isPending ? 'Saving…' : 'Save profile'}</button></div>
+              </form>
+            </section>
 
-          )}
-          {/* Full name */}
-          <div>
-            <label className="section-label">Full name</label>
-            <input value={fullName} onChange={(e) => setFullName(e.target.value)} className="neu-input max-w-sm" />
-          </div>
+            <section className="card reveal">
+              <header><h2 className="row">Department and team</h2></header>
+              <form className="stack" onSubmit={handleSaveDepartment}>
+                <label className="stack" style={{ gap: 6 }}>
+                  <b className="small">Primary department</b>
+                  {canPickOwnDepartment
+                    ? <NeuSelect value={selectedDeptId} onChange={setSelectedDeptId} options={[{ value: '', label: 'Select your department…' }, ...(departments ?? []).map((d) => ({ value: d.id, label: d.name }))]} disabled={deptSaving || departmentsLoading} style={{ width: '100%' }} />
+                    : <input className="field" value={deptName} disabled title="Set by your Admin" />}
+                </label>
+                {region && <p className="small muted">Work location: {region} (set by your Admin)</p>}
+                <RoleSwitcher />
+                {canPickOwnDepartment && <div className="row"><button type="submit" className="btn primary" disabled={deptSaving || !selectedDeptId}><Check className="i" />{deptSaving ? 'Saving…' : 'Update department'}</button></div>}
+                {deptMessage && <p className="small" role="status">{deptMessage}</p>}
+              </form>
+            </section>
 
-          {(currentUser as any)?.work_country && (
-            <div>
-              <label className="section-label">Work location</label>
-              <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-                {formatRegion((currentUser as any).work_country, (currentUser as any).work_state)}
-                <span className="ml-2 text-xs" style={{ color: "var(--text-faint)" }}>(set by your Admin)</span>
-              </p>
-            </div>
-          )}
-
-          <div className="flex items-center gap-3">
-            <button type="submit" disabled={updateProfile.isPending} className="btn-primary">
-              {updateProfile.isPending ? 'Saving…' : 'Save profile'}
-            </button>
-            {savedMessage && <span className="text-xs font-medium" style={{ color: "var(--t-green)" }}>{savedMessage}</span>}
-          </div>
-        </form>
-              </section>
-              <div className="space-y-4 min-w-0">
-      {DARK_THEME_ENABLED && <DarkToneCard />}
-      {canPickOwnDepartment ? (
-      <section className="neu-card !shadow-none">
-        <h2 className="mb-1 text-base font-bold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
-          <Building2 className="w-4 h-4" /> Department & Team
-        </h2>
-        <p className="text-xs mb-4" style={{ color: "var(--text-muted)" }}>
-          Your primary department determines which tasks and teammates are visible to you.
-        </p>
-        <form onSubmit={handleSaveDepartment} className="space-y-4">
-          <div>
-            <label className="section-label">Primary Department</label>
-            <NeuSelect
-              value={selectedDeptId}
-              onChange={setSelectedDeptId}
-              options={[
-                { value: '', label: 'Select your department…' },
-                ...(departments ?? []).map((d) => ({ value: d.id, label: d.name })),
-              ]}
-              disabled={deptSaving || departmentsLoading}
-              placeholder="Select your department…"
-              style={{ maxWidth: '24rem' }}
-            />
-          </div>
-          <div className="flex items-center gap-3">
-            <button type="submit" disabled={deptSaving || !selectedDeptId} className="btn-primary gap-2">
-              {deptSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              {deptSaving ? 'Saving…' : 'Update department'}
-            </button>
-            {deptMessage && (
-              <span className="text-xs font-medium" style={{ color: deptMessage.includes('success') ? '#10b981' : '#ef4444' }}>{deptMessage}</span>
-            )}
-          </div>
-        </form>
-      </section>
-      ) : (
-      <section className="neu-card !shadow-none">
-        <h2 className="mb-1 text-base font-bold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
-          <Building2 className="w-4 h-4" /> Department & Team
-        </h2>
-        <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-          {departments?.find((d) => d.id === (currentUser as any)?.primary_department_id)?.name ?? 'Your department'}
-          <span className="ml-2 text-xs" style={{ color: "var(--text-faint)" }}>(set by your Admin)</span>
-        </p>
-      </section>
-      )}
-
+            <section className="card reveal">
+              <header><h2 className="row">This device</h2></header>
               {!nativeApp && (
-                <section className="max-md:!hidden neu-card flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0 flex-1 basis-56">
-                    <h2 className="text-sm font-extrabold" style={{ color: 'var(--ink)' }}>Pulse phone app</h2>
-                    <p className="text-xs" style={{ color: 'var(--ink-2)' }}>
-                      For Android phones. Download it here, then copy the file to the phone to install it.
-                    </p>
-                  </div>
-                  <a href="/downloads/Pulse.apk" download="Pulse.apk" className="btn-primary gap-2"><Download className="w-4 h-4" /> Download Android app</a>
-                </section>
+                <div className="row between setline">
+                  <div><b>Pulse phone app</b><div className="small muted">{androidBrowser ? 'Install it, then open it signed in.' : 'For Android phones.'}</div></div>
+                  <span className="row">
+                    <a href="/downloads/Pulse.apk" download="Pulse.apk" className="btn primary"><Download className="i" />Download Android app</a>
+                    {androidBrowser && <button type="button" className="btn" onClick={() => void openSignedInApp()} disabled={opening}>{opening ? 'Opening…' : 'Open the app, signed in'}</button>}
+                  </span>
+                </div>
               )}
-
-              <section className="neu-card flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-extrabold" style={{ color: 'var(--ink)' }}>Signed in on this device</h2>
-                  <p className="text-xs" style={{ color: 'var(--ink-2)' }}>Sign out to end the session.</p>
-                </div>
-                <button
-                  type="button"
-                  className="btn-danger"
-                  onClick={async () => {
-                    await apiClient.auth.logout().catch(() => {});
-                    useSessionStore.getState().clear();
-                    window.location.href = '/login';
-                  }}
-                >
-                  Sign out
-                </button>
-              </section>
-            </div>
-            </div>
-          )}
-
-          {tab === 'alerts' && (
-            <>
-      <section className="neu-card">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h2 className="text-base font-bold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
-              <BellRing className="w-4 h-4" /> {nativeApp ? 'Phone alerts' : 'Desktop Notifications'}
-              {nativeApp ? null : desktopPerm === 'granted' && desktopEnabled
-                ? <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-[var(--surface)] text-[color:var(--ink)] border-2 border-emerald-600 "><span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />Active</span>
-                : desktopPerm === 'denied'
-                ? <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-[var(--surface)] text-[color:var(--ink)] border-2 border-red-600 "><span className="w-1.5 h-1.5 rounded-full bg-red-600" />Blocked</span>
-                : !desktopEnabled
-                ? <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-[var(--surface)] text-[color:var(--ink)] border-2 border-slate-400 "><span className="w-1.5 h-1.5 rounded-full bg-slate-400" />Disabled</span>
-                : <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-[var(--surface)] text-[color:var(--ink)] border-2 border-amber-500 "><span className="w-1.5 h-1.5 rounded-full bg-amber-500" />Permission Required</span>}
-            </h2>
-            <p className="text-xs" style={{ color: "var(--text-muted)" }}>{nativeApp ? 'Alerts reach this phone even when Pulse is closed. Switch them off in your phone settings.' : 'Alerts while Pulse is open in a tab.'}</p>
-          </div>
-
-          {!nativeApp && <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={async () => {
-                const val = !desktopEnabled;
-                setDesktopEnabled(val);
-                setDesktopNotificationEnabled(val);
-                if (val && desktopPerm === 'default') {
-                  const p = await requestDesktopNotificationPermission();
-                  setDesktopPerm(p);
-                }
-              }}
-              className={`neu-toggle ${desktopEnabled ? 'on' : ''}`}
-              role="switch"
-              aria-checked={desktopEnabled}
-            />
-          </div>}
-        </div>
-
-        {desktopPerm === 'denied' && !nativeApp && (
-          <div className="mt-3 rounded-xl p-3 text-xs flex items-start gap-2" style={{ background: "color-mix(in srgb, rgb(245,158,11) 17%, var(--surface))", border: "1px solid rgba(245,158,11,0.2)", color: "var(--t-amber)" }}>
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold">Browser notifications are blocked in your browser settings</p>
-              <p className="mt-0.5 text-amber-700 dark:text-amber-400">
-                Set <strong>Notifications</strong> to <strong>Allow</strong> from the lock icon, then refresh.
-              </p>
-            </div>
-          </div>
-        )}
-
-        <div className="mt-4 pt-4 flex flex-wrap items-center justify-between gap-3" style={{ borderTop: "1px solid rgba(0,0,0,0.05)" }}>
-          <button
-            type="button"
-            disabled={testingNotif}
-            onClick={async () => {
-              setTestingNotif(true); setTestResult(null);
-              try {
-                if (nativeApp) {
-                  const r = await apiClient.notifications.webPushTest();
-                  setTestResult(r.phone > 0 ? { success: true, text: 'Test alert sent to your phone.' } : { success: false, text: 'No alert reached this phone. Allow notifications for Pulse in your phone settings.' });
-                  return;
-                }
-                if (!desktopEnabled) { setTestResult({ success: false, text: 'Switch desktop alerts on first.' }); return; }
-                const ok = await triggerTestNotification();
-                const currPerm = getDesktopNotificationPermission();
-                setDesktopPerm(currPerm);
-                setTestResult(ok ? { success: true, text: 'Test notification sent! Check your desktop.' } : { success: false, text: currPerm === 'denied' ? 'Blocked by browser — allow in address bar.' : 'Could not dispatch. Check system settings.' });
-              } catch (err: any) { setTestResult({ success: false, text: err?.message || 'Error' }); }
-              finally { setTestingNotif(false); setTimeout(() => setTestResult(null), 6000); }
-            }}
-            className="btn-neu text-xs gap-1.5"
-          >
-            {testingNotif ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-            {testingNotif ? 'Sending…' : 'Send Test Notification'}
-          </button>
-          {testResult && <span className="text-xs font-medium" style={{ color: testResult.success ? '#10b981' : '#ef4444' }}>{testResult.text}</span>}
-        </div>
-      </section>
-
-      <section className="space-y-3">
-        <div>
-          <h2 className="text-lg">Notification preferences</h2>
-          <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-            The bell is always on. Choose where else each kind reaches you.
-          </p>
-        </div>
-        <div className="space-y-2.5">
-          {NOTIFICATION_CATEGORIES.map((cat) => {
-            const stateOf = (channel: 'push' | 'email') => {
-              const values = cat.types.filter((t) => !(MANDATORY_ALERT_TYPES as string[]).includes(t)).map((t) => prefMap.get(`${t}:${channel}`) ?? true);
-              return values.every(Boolean) ? 'on' : values.some(Boolean) ? 'some' : 'off';
-            };
-            const toggle = (channel: 'push' | 'email') => {
-              const turnOn = stateOf(channel) !== 'on';
-              updatePreference.mutate(cat.types.filter((t) => !(MANDATORY_ALERT_TYPES as string[]).includes(t)).map((type) => ({ type, channel, enabled: turnOn })));
-            };
-            return (
-              <div key={cat.key} className="neu-card !p-4 flex flex-wrap items-center justify-between gap-4">
-                <div className="min-w-0 flex-1" style={{ minWidth: "14rem" }}>
-                  <p className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>{cat.label}</p>
-                  <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>{cat.hint}</p>
-                </div>
-                <div className="flex items-center gap-6 shrink-0">
-                  {([['push', 'Desktop alert'], ['email', 'Email']] as const).map(([channel, label]) => {
-                    const state = stateOf(channel);
-                    return (
-                      <label key={channel} className="flex flex-col items-center gap-1 cursor-pointer select-none">
-                        <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--text-faint)" }}>{label}</span>
-                        <button type="button" role="switch" aria-checked={state === 'on'} aria-label={`${label}: ${cat.label}`} onClick={() => toggle(channel)} className={`neu-toggle ${state === 'on' ? 'on' : ''}`} style={state === 'some' ? { opacity: 0.6 } : undefined} />
-                        {state === 'some' && <span className="text-[10px]" style={{ color: "var(--text-faint)" }}>some on</span>}
-                      </label>
-                    );
-                  })}
-                </div>
+              {appError && <p className="small" role="alert">{appError}</p>}
+              {appLink && <p className="small muted">Nothing opened? Install the app first, then <a href={appLink} className="underline">tap here</a>.</p>}
+              <div className="row between setline">
+                <div><b>Signed in on this device</b><div className="small muted">Sign out to end the session.</div></div>
+                <button type="button" className="btn small" onClick={() => void signOut()}><LogOut className="i" />Sign out</button>
               </div>
-            );
-          })}
-        </div>
-      </section>
+            </section>
 
-            </>
-          )}
-
-          {tab === 'requests' && canAnswer && (
-            <>
-              <RequestsToAnswer showEmpty />
-              <DeclinedRequests />
-            </>
-          )}
-
-        </div>
+            {(mayTakeLeave || leave.length > 0) && (
+              <section className="card reveal">
+                <header><h2 className="row">Days away</h2>{mayTakeLeave && <LeaveButton label="Add days" />}</header>
+                {leave.length ? (
+                  <div className="tbl" style={{ ['--n' as string]: 1 }}>
+                    <div className="tr th"><span>From</span><span>To</span></div>
+                    {leave.slice(0, 5).map((l) => (
+                      <div className="tr" key={l.id}><div data-label="From">{fmtYmd(l.from_date.slice(0, 10))}</div><div data-label="To">{fmtYmd(l.to_date.slice(0, 10))}</div></div>
+                    ))}
+                  </div>
+                ) : <p className="small muted">No days away recorded.</p>}
+              </section>
+            )}
+            {DARK_THEME_ENABLED && <DarkToneCard />}
+          </div>
+        ) : (
+          <section className="card reveal">
+            <header><h2 className="row">What reaches you</h2></header>
+            {nativeApp ? (
+              <div className="row between setline"><div><b>Phone alerts</b><div className="small muted">Alerts reach this phone even when Pulse is closed. Switch them off in your phone settings.</div></div></div>
+            ) : (
+              <div className="row between setline">
+                <div>
+                  <b>Desktop notifications</b>
+                  <div className="small muted">{desktopPerm === 'denied' ? 'Blocked by your browser. Allow Notifications from the lock icon, then refresh.' : 'Alerts while Pulse is open in a tab. The bell is always on.'}</div>
+                </div>
+                <button type="button" className="btn small toggle" aria-pressed={desktopEnabled} onClick={async () => {
+                  const val = !desktopEnabled;
+                  setDesktopEnabled(val);
+                  setDesktopNotificationEnabled(val);
+                  if (val && desktopPerm === 'default') setDesktopPerm(await requestDesktopNotificationPermission());
+                }}><BellRing className="i" />{desktopEnabled ? 'On' : 'Turn on'}</button>
+              </div>
+            )}
+            <div className="row between setline">
+              <div><b>Check that it works</b><div className="small muted" role="status">{testResult?.text ?? 'Sends one alert to you.'}</div></div>
+              <button type="button" className="btn small" disabled={testingNotif} onClick={testAlert}><BellRing className="i" />{testingNotif ? 'Sending…' : 'Send test notification'}</button>
+            </div>
+            <div className="list">
+              {NOTIFICATION_CATEGORIES.map((cat) => {
+                const types = cat.types.filter((t) => !(MANDATORY_ALERT_TYPES as string[]).includes(t));
+                const stateOf = (channel: 'push' | 'email') => {
+                  const values = types.map((t) => prefMap.get(`${t}:${channel}`) ?? true);
+                  return values.every(Boolean) ? 'on' : values.some(Boolean) ? 'some' : 'off';
+                };
+                return (
+                  <div className="item told" key={cat.key}>
+                    <div><b>{cat.label}</b><div className="small muted">{cat.hint}</div></div>
+                    {([['push', 'Desktop'], ['email', 'Email']] as const).map(([channel, label]) => (
+                      <label className="check" key={channel}>
+                        <input type="checkbox" aria-label={`${label}: ${cat.label}`} checked={stateOf(channel) === 'on'}
+                          ref={(el) => { if (el) el.indeterminate = stateOf(channel) === 'some'; }}
+                          onChange={() => { const enabled = stateOf(channel) !== 'on'; updatePreference.mutate(types.map((type) => ({ type, channel, enabled }))); }} />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
       </div>
     </div>
   );
@@ -560,7 +380,7 @@ export function SettingsPage() {
 function DarkToneCard() {
   const { tone, choose } = useDarkTone();
   return (
-    <section className="neu-card !shadow-none">
+    <section className="card">
       <h2 className="mb-1 text-base font-bold" style={{ color: 'var(--text-primary)' }}>Dark theme style</h2>
       <p className="mb-3 text-sm" style={{ color: 'var(--ink-3)' }}>Used when the dark theme is on.</p>
       <div className="seg">

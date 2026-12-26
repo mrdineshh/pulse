@@ -50,7 +50,7 @@ const stop = (id: string) => {
 };
 
 /**
- * App-wide message queue (docs/10-OPEN-DECISIONS.md §M9) — a plain Zustand store rather than a
+ * App-wide message queue — a plain Zustand store rather than a
  * new dependency, matching the existing session-store pattern. `toast.success(...)` is the
  * shared entry point every create/update/delete form calls on success/failure; notifications and
  * notices about the app itself come in through `toast.show(...)`.

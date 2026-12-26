@@ -133,7 +133,7 @@ export class MeController {
   }
 
   /**
-   * Role-toggle (docs/10-OPEN-DECISIONS.md §G3): switches which held role the UI is framed
+   * Role-toggle: switches which held role the UI is framed
    * around. Switching to any role other than Admin narrows access to exactly that role (see RbacService.getActingPermissions);
    * every other role keeps the user's full permission set. Rejects switching to a role the
    * user doesn't actually hold, since activeRoleId is otherwise an unchecked foreign key.

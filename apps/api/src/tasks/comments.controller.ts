@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { AccessTokenPayload } from '../auth/auth.service';
+import { assertMayOpen } from '../common/task-open.util';
 import { assertDepartmentScope } from '../common/scope.util';
 import { CreateCommentDto } from './dto/task.dto';
 
@@ -15,9 +16,10 @@ export class CommentsController {
   @Patch(':id')
   @RequirePermission('task.comment')
   async edit(@CurrentUser() user: AccessTokenPayload, @Param('id') id: string, @Body() dto: CreateCommentDto) {
-    const comment = await this.prisma.taskComment.findUnique({ where: { id }, include: { task: { select: { departmentId: true, assigneeId: true, deletedAt: true } } } });
+    const comment = await this.prisma.taskComment.findUnique({ where: { id }, include: { task: { select: { id: true, departmentId: true, assigneeId: true, deletedAt: true } } } });
     if (!comment || comment.deletedAt || comment.task.deletedAt) throw new NotFoundException('Comment not found');
     assertDepartmentScope(user, comment.task.departmentId, comment.task.assigneeId);
+    await assertMayOpen(this.prisma, user, comment.task);
     if (comment.authorId !== user.sub) throw new ForbiddenException('Can only edit your own comment');
     return this.prisma.taskComment.update({
       where: { id },
@@ -29,9 +31,10 @@ export class CommentsController {
   @Delete(':id')
   @RequirePermission('task.comment')
   async remove(@CurrentUser() user: AccessTokenPayload, @Param('id') id: string) {
-    const comment = await this.prisma.taskComment.findUnique({ where: { id }, include: { task: { select: { departmentId: true, assigneeId: true, deletedAt: true } } } });
+    const comment = await this.prisma.taskComment.findUnique({ where: { id }, include: { task: { select: { id: true, departmentId: true, assigneeId: true, deletedAt: true } } } });
     if (!comment || comment.deletedAt || comment.task.deletedAt) throw new NotFoundException('Comment not found');
     assertDepartmentScope(user, comment.task.departmentId, comment.task.assigneeId);
+    await assertMayOpen(this.prisma, user, comment.task);
     const isOwn = comment.authorId === user.sub;
     const canModerate = user.permissions.includes('task.moderate');
     if (!isOwn && !canModerate) {

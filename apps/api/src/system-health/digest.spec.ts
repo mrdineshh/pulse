@@ -1,4 +1,4 @@
-import { buildDigest, type DigestFacts } from './digest.service';
+import { buildDigest, reportKeys, type DigestFacts } from './digest.service';
 import { IssuesService } from './issues.service';
 
 const check = (label: string, status: 'pass' | 'warn' | 'fail') => ({ key: label, label, proves: '', status, ms: 1, detail: `${label} detail` });
@@ -54,6 +54,32 @@ describe('the daily System health mail', () => {
   });
 });
 
+describe('the same problem is mailed once', () => {
+  const open = { ...issue('Database refused connections', 'critical'), id: 'a1' };
+  const facts = (over: Partial<DigestFacts> = {}) => base({ serious: [open], checks: [check('Database', 'pass'), check('Jobs', 'fail')], ...over });
+
+  it('says nothing about a problem or failing check an earlier mail already reported', () => {
+    const known = new Set(reportKeys(facts()));
+    const d = buildDigest(facts({ known }));
+    expect(d.quiet).toBe(true);
+    expect(d.sections).toHaveLength(0);
+  });
+
+  it('a new problem brings a mail that lists only the new one', () => {
+    const known = new Set(reportKeys(facts()));
+    const fresh = { ...issue('Another failure', 'critical'), id: 'b2' };
+    const d = buildDigest(facts({ serious: [open, fresh], known }));
+    expect(d.quiet).toBe(false);
+    expect(d.sections.map((s) => s.lines.length)).toEqual([1]);
+    expect(d.sections[0].lines[0]).toMatch(/Another failure/);
+  });
+
+  it('a problem that went away and came back is news again', () => {
+    const gone = new Set(reportKeys(facts({ serious: [], checks: [check('Jobs', 'pass')] })));
+    expect(buildDigest(facts({ known: gone })).quiet).toBe(false);
+  });
+});
+
 describe('housekeeping closes a "came back" slow report that stayed quiet', () => {
   it('only touches medium-or-lower slow or connection reports that came back and were not seen for two days', async () => {
     const updateMany = jest.fn().mockResolvedValue({ count: 1 });
@@ -74,5 +100,12 @@ describe('housekeeping closes a "came back" slow report that stayed quiet', () =
     expect(before - settle.where.lastSeenAt.lt.getTime()).toBeGreaterThanOrEqual(2 * 86_400_000 - 1000);
     expect(settle.data).toMatchObject({ status: 'fixed', regressed: false });
     expect(out.one_off_closed).toBe(2);
+    // a few slow answers that stayed quiet for five days close whatever weight they were given
+    const quiet = updateMany.mock.calls.map((c) => c[0]).find((a) => a.where.source === 'slow');
+    expect(quiet.where).toMatchObject({ status: 'new', occurrences: { lte: 5 } });
+    expect(before - quiet.where.lastSeenAt.lt.getTime()).toBeGreaterThanOrEqual(5 * 86_400_000 - 1000);
+    // a short burst of 'too many database connections' errors that stayed quiet for a day closes too
+    const burst = updateMany.mock.calls.map((c) => c[0]).find((a) => a.where.sampleStack);
+    expect(burst.where).toMatchObject({ status: 'new', source: 'server' });
   });
 });

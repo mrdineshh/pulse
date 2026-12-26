@@ -6,7 +6,7 @@ import { useSubmitEstimate } from './hooks';
 import { NeuSelect } from '../../components/NeuSelect';
 
 /**
- * Effort estimation (docs/10-OPEN-DECISIONS.md §H2) — set by the assignee, mandatory before a
+ * Effort estimation — set by the assignee, mandatory before a
  * task can move into the "In Progress" status, self-service editable for 30 minutes after
  * submission and Admin-overridable after that.
  */

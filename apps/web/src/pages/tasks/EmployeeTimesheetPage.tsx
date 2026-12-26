@@ -1,15 +1,16 @@
-import { StatTile } from '../../components/ui/StatTile';
+import { TimesheetMonth } from '../../features/tasks/TimesheetMonth';
+import { MonthStepper } from '../scorecard/MonthStepper';
 import { Avatar } from '../../components/ui/Avatar';
 import { Fragment, useMemo, useCallback, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { finishedInPeriod } from '../../lib/utils/finishedInPeriod';
 import { apiClient } from '../../lib/api-client/client';
 import { isTaskOverdue } from '../../lib/utils/overdue';
-import { FilterBar, SearchBox, QuickChips } from '../../components/ui/FilterBar';
+import { FilterBar, SearchBox } from '../../components/ui/FilterBar';
 import { usePersistedParams, usePersistedState } from '../../lib/utils/usePersisted';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Users, Clock, CheckCircle2, AlertCircle, ChevronUp, ChevronDown, ChevronsUpDown, UserCircle2, ChevronRight, PhoneCall, ListChecks, ArrowUpRight, Lock } from 'lucide-react';
-import { useDepartments, useTimesheetRows } from '../../features/tasks/hooks';
+import { Users, Clock, ChevronUp, ChevronDown, ChevronsUpDown, UserCircle2, ChevronRight, PhoneCall, ListChecks, ArrowUpRight, Lock, Search } from 'lucide-react';
+import { useDepartments, useTimesheetRows, useUsers } from '../../features/tasks/hooks';
 import { useCallsSummary } from '../../features/calls/hooks';
 import { EmptyState } from '../../components/EmptyState';
 import { FilterMenu, FilterField } from '../../components/ui/FilterMenu';
@@ -17,9 +18,10 @@ import { NeuSelect } from '../../components/NeuSelect';
 import { useRoleScope, useAccessGrant } from '../../lib/permissions/useRoleScope';
 import { useSessionStore } from '../../lib/auth/session-store';
 import { resolveActiveRoleName } from '../../lib/auth/roles';
+import { useFlow } from '../../components/ui/useFlow';
+import { useIsMobile } from '../../lib/useIsMobile';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { DATE_PRESETS, DATE_PRESET_LABEL, presetRange, type DatePreset } from '../../lib/utils/datePresets';
-import { SortBar } from '../../components/ui/SortBar';
 import { useUserPaths } from '../../features/tasks/useRefs';
 import { ContentLoader } from '../../components/ui/ContentLoader';
 import { FirstName } from '../../components/ui/FirstName';
@@ -27,7 +29,7 @@ import type { TimesheetTeamPerson } from '@taskapp/api-client';
 
 /* ─── Types ─────────────────────────────────────────────────────────────── */
 
-type SortKey = 'name' | 'department' | 'total_tasks' | 'active_tasks' | 'done_tasks' | 'overdue_tasks' | 'calls' | 'hours';
+type SortKey = 'name' | 'department' | 'total_tasks' | 'active_tasks' | 'done_tasks' | 'task_minutes' | 'call_minutes' | 'hours';
 type SortDir = 'asc' | 'desc';
 
 interface EmployeeRow {
@@ -65,13 +67,13 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 /* ─── Sub-components ─────────────────────────────────────────────────────── */
 
-function SortTh({ label, sortKey, current, dir, onSort, className = '' }: { label: string; sortKey: SortKey; current: SortKey; dir: SortDir; onSort: (k: SortKey) => void; className?: string }) {
+function SortTh({ label, sortKey, current, dir, onSort, className = '' }: { label: string; sortKey: SortKey; current: SortKey | ''; dir: SortDir; onSort: (k: SortKey) => void; className?: string }) {
   const active = current === sortKey;
   return (
     <th onClick={() => onSort(sortKey)} className={`cursor-pointer select-none whitespace-nowrap transition-colors ${className}`} style={{ color: active ? 'var(--ink)' : undefined }}>
       <span className="inline-flex items-center gap-1">
         {label}
-        {active ? (dir === 'asc' ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />) : <ChevronsUpDown className="w-3 h-3 opacity-40" />}
+        {active ? (dir === 'asc' ? <ChevronUp className="w-3 h-3 shrink-0" /> : <ChevronDown className="w-3 h-3 shrink-0" />) : <ChevronsUpDown className="w-3 h-3 shrink-0 opacity-40" />}
       </span>
     </th>
   );
@@ -216,13 +218,20 @@ function EmployeeTimesheetBody() {
   const datePreset: DatePreset = (DATE_PRESETS as string[]).includes(urlPeriod ?? '') ? (urlPeriod as DatePreset) : 'month';
   // the chosen period is kept in the address, so the person's page opens on the same period
   const setDatePreset = (p: DatePreset) => setSearchParams((cur) => { const n = new URLSearchParams(cur); n.set('period', p); return n; }, { replace: true });
-  const [sortKey, setSortKey] = usePersistedState<SortKey>('timesheet.sortKey', 'hours');
+  const [sortKey, setSortKey] = usePersistedState<SortKey | ''>('timesheet.sortKey', '');
   const [sortDir, setSortDir] = usePersistedState<SortDir>('timesheet.sortDir', 'desc');
   const [search, setSearch] = usePersistedState('timesheet.search', '');
   const [openIds, setOpenIds] = useState<Set<string>>(new Set());
   const toggleOpen = (id: string) => setOpenIds((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
-  const tsRange = presetRange(datePreset);
+  // the arrows in the banner pick the month; "This Month" plus an earlier month chosen there
+  const [monthStart, setMonthStart] = useState(() => presetRange('month')!.from);
+  const monthRange = useMemo(() => {
+    const [y, m] = monthStart.split('-').map(Number);
+    return { from: monthStart, to: `${monthStart.slice(0, 8)}${new Date(y, m, 0).getDate()}` };
+  }, [monthStart]);
+  const earlier = datePreset === 'month' && monthStart !== presetRange('month')!.from;
+  const tsRange = earlier ? monthRange : presetRange(datePreset);
   const { data: timesheetData, isLoading } = useTimesheetRows({ department_id: departmentId || undefined, from: tsRange?.from, to: tsRange?.to });
 
   // customer calls for the same period and people
@@ -305,7 +314,7 @@ function EmployeeTimesheetBody() {
   );
 
   const sortedRows = useMemo(() => {
-    const perDay = (id: string) => teamOf.get(id)?.per_day_minutes ?? 0;
+    const minutes = (r: EmployeeRow) => ({ task: teamOf.get(r.assignee_id)?.task_minutes ?? 0, total: teamOf.get(r.assignee_id)?.total_minutes ?? 0 });
     return [...filteredRows].sort((a, b) => {
       let av: string | number;
       let bv: string | number;
@@ -314,64 +323,45 @@ function EmployeeTimesheetBody() {
       else if (sortKey === 'total_tasks') { av = a.total_tasks; bv = b.total_tasks; }
       else if (sortKey === 'active_tasks') { av = a.active_tasks; bv = b.active_tasks; }
       else if (sortKey === 'done_tasks') { av = a.done_tasks; bv = b.done_tasks; }
-      else if (sortKey === 'overdue_tasks') { av = a.overdue_tasks; bv = b.overdue_tasks; }
-      else if (sortKey === 'calls') { av = a.calls; bv = b.calls; }
-      else { av = perDay(a.assignee_id); bv = perDay(b.assignee_id); }
+      else if (sortKey === 'task_minutes') { av = minutes(a).task; bv = minutes(b).task; }
+      else if (sortKey === 'call_minutes') { av = a.call_minutes; bv = b.call_minutes; }
+      else { av = minutes(a).total; bv = minutes(b).total; }
       const cmp = typeof av === 'number' && typeof bv === 'number' ? av - bv : String(av).localeCompare(String(bv));
-      return sortDir === 'asc' ? cmp : -cmp;
+      return sortKey && sortDir === 'asc' ? cmp : -cmp;
     });
   }, [filteredRows, sortKey, sortDir, teamOf]);
 
-  // KPI stats
-  const kpi = useMemo(() => {
-    const ids = new Set(employeeRows.map((r) => r.assignee_id));
-    const totalMins = (team?.people ?? []).filter((p) => ids.has(p.user_id)).reduce((s, p) => s + p.total_minutes, 0);
-    return {
-      totalEmployees: employeeRows.length,
-      totalMins,
-      overdueCount: employeeRows.filter((r) => r.overdue_tasks > 0).length,
-      totalDone: employeeRows.reduce((s, r) => s + r.done_tasks, 0),
-      totalActive: employeeRows.reduce((s, r) => s + r.active_tasks, 0),
-    };
-  }, [employeeRows, team]);
+  // the people to pick from: everyone in scope, with or without work in this period (the server decides what may be opened)
+  const { data: users } = useUsers(departmentId || undefined, isManagerOrAdmin);
+  const bubblePeople = useMemo(() => {
+    const senior = (u: any) => u.roles?.some((r: any) => ['Head', 'Admin', 'Management'].includes(r.name));
+    const actorIsSenior = hasOrgWideAccess || ['Head', 'Admin', 'Management'].includes(resolveActiveRoleName(currentUser) ?? '');
+    const inScope = ((users ?? []) as any[]).filter((u) => isManagerOrAdmin && (!allowedDeptIds || [u.primary_department_id, ...(u.department_ids ?? [])].some((d) => allowedDeptIds.includes(d)) || grant.personIds.includes(u.id)) && (actorIsSenior || !senior(u)));
+    const byId = new Map<string, string>(inScope.map((u) => [u.id, u.full_name]));
+    for (const r of employeeRows) if (r.assignee_id !== '__unassigned__') byId.set(r.assignee_id, r.name);
+    return [...byId].map(([id, name]) => ({ id, name }));
+  }, [users, employeeRows, isManagerOrAdmin, hasOrgWideAccess, currentUser, allowedDeptIds, grant.personIds]);
 
-  const columns = isManagerOrAdmin ? 9 : 8;
-  const numTh = 'text-center !px-8 w-[1%]';
-  const numTd = 'text-center !px-8';
-  const openPerson = (id: string) => navigate(`${paths.timesheetOf(id)}?period=${datePreset === 'all' ? 'quarter' : datePreset}${departmentId ? `&dept=${departmentId}` : ''}`);
-  const averageOfDays = (() => {
-    const v = sortedRows.map((r) => teamOf.get(r.assignee_id)?.per_day_minutes ?? 0).filter((m) => m > 0);
-    return v.length ? v.reduce((x, y) => x + y, 0) / v.length : 0;
-  })();
+  const isMobile = useIsMobile();
+  const flow = useFlow(sortedRows, 8, [tsRange?.from, tsRange?.to, departmentId, search, sortKey, sortDir].join());
+  const { data: mySheet } = useQuery({ queryKey: ['timesheet-user', currentUser?.id, monthRange.from, monthRange.to], queryFn: () => apiClient.timesheet.forUser(currentUser!.id, monthRange.from, monthRange.to), enabled: !!currentUser, staleTime: 30_000 });
+  // a column heading goes up, then down, then back to the usual order (most hours first)
+  const cycle = (key: SortKey) => {
+    if (sortKey !== key) { setSortKey(key); setSortDir('asc'); }
+    else if (sortDir === 'asc') setSortDir('desc');
+    else setSortKey('');
+  };
+  const head = (key: SortKey, label: string) => (
+    <span key={key}><button type="button" data-th="team" aria-pressed={sortKey === key} title={`Sort by ${label}`} onClick={() => cycle(key)}>{label}<i>{sortKey !== key ? '↕' : sortDir === 'asc' ? '↑' : '↓'}</i></button></span>
+  );
+  const title = `Everyone ${datePreset === 'month' ? `in ${monthName(monthStart)} ${monthStart.slice(0, 4)}` : `· ${DATE_PRESET_LABEL[datePreset]}`}`;
 
-  return (
-    <div className="space-y-5">
-      <PageHeader icon={<Users className="w-5 h-5" />} title="Timesheet" />
-
-      {/* KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
-        <StatTile icon={<Users className="w-4 h-4" />} label="Team members" value={isLoading ? '…' : String(kpi.totalEmployees)} color="blue" />
-        <StatTile icon={<Clock className="w-4 h-4" />} label="Hours worked" value={team ? fmt(kpi.totalMins) : '…'} sub="tasks + calls" color="violet" />
-        <StatTile icon={<CheckCircle2 className="w-4 h-4" />} label="Tasks completed" value={isLoading ? '…' : String(kpi.totalDone)} sub={isLoading ? undefined : `${kpi.totalActive} still active`} color="emerald" />
-        <StatTile icon={<AlertCircle className="w-4 h-4" />} label="Members with overdue" value={isLoading ? '…' : String(kpi.overdueCount)} color={kpi.overdueCount > 0 ? 'red' : 'slate'} />
-      </div>
-
-      {/* Filters & Actions */}
-      <FilterBar>
-        {isManagerOrAdmin && <SearchBox value={search} onChange={setSearch} placeholder="Search people…" />}
-        <QuickChips
-          label="Period"
-          allowOff={false}
-          options={DATE_PRESETS.map((p) => ({ key: p, label: DATE_PRESET_LABEL[p] }))}
-          value={datePreset}
-          onChange={(k) => k && setDatePreset(k as DatePreset)}
-        />
-        <span className="flex-1" />
+  const filterMenu = (
         <FilterMenu
           activeCount={(datePreset !== 'month' ? 1 : 0) + (canSwitchDepartment && departmentId ? 1 : 0) + (isManagerOrAdmin && search ? 1 : 0)}
           onReset={() => { setDatePreset('month'); setSelectedDeptId(''); setSearch(''); }}
           sort={{ key: sortKey, dir: sortDir, toggle: (k: string) => handleSort(k as SortKey) }}
-          sortOptions={[{ key: 'name', label: 'Employee' }, ...(canSwitchDepartment ? [{ key: 'department', label: 'Department' }] : []), { key: 'total_tasks', label: 'Tasks' }, { key: 'active_tasks', label: 'Active' }, { key: 'done_tasks', label: 'Completed' }, { key: 'overdue_tasks', label: 'Overdue' }, { key: 'hours', label: 'Hours a day' }, { key: 'calls', label: 'Calls' }]}
+          sortOptions={[{ key: 'name', label: 'Employee' }, ...(canSwitchDepartment ? [{ key: 'department', label: 'Department' }] : []), { key: 'total_tasks', label: 'Tasks' }, { key: 'active_tasks', label: 'Active' }, { key: 'done_tasks', label: 'Completed' }, { key: 'task_minutes', label: 'Task hours' }, { key: 'call_minutes', label: 'Call hours' }, { key: 'hours', label: 'Total hours' }]}
           align="right"
         >
           <FilterField label="Period">
@@ -395,24 +385,80 @@ function EmployeeTimesheetBody() {
             </FilterField>
           ) : null}
         </FilterMenu>
-      </FilterBar>
+  );
 
-      <SortBar
-        className="phone-hide"
-        sortKey={sortKey}
-        sortDir={sortDir}
-        onSort={(k, first) => { if (k === sortKey) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc')); else { setSortKey(k); setSortDir(first ?? 'asc'); } }}
-        options={[
-          { key: 'name', label: 'Name' },
-          ...(canSwitchDepartment ? [{ key: 'department' as SortKey, label: 'Department' }] : []),
-          { key: 'total_tasks', label: 'Tasks', firstDir: 'desc' as SortDir },
-          { key: 'active_tasks', label: 'Active', firstDir: 'desc' as SortDir },
-          { key: 'done_tasks', label: 'Completed', firstDir: 'desc' as SortDir },
-          { key: 'overdue_tasks', label: 'Overdue', firstDir: 'desc' as SortDir },
-          { key: 'hours', label: 'Hours a day', firstDir: 'desc' as SortDir },
-          { key: 'calls', label: 'Calls', firstDir: 'desc' as SortDir },
-        ]}
+  const columns = isManagerOrAdmin ? 9 : 8;
+  const numTh = 'text-center !px-8 w-[1%]';
+  const numTd = 'text-center !px-8';
+  const personPath = (id: string) => `${paths.timesheetOf(id)}?${earlier ? `from=${monthRange.from}&to=${monthRange.to}` : `period=${datePreset === 'all' ? 'quarter' : datePreset}`}${departmentId ? `&dept=${departmentId}` : ''}`;
+  const openPerson = (id: string) => navigate(personPath(id));
+  const top = Math.max(1, ...sortedRows.map((r) => teamOf.get(r.assignee_id)?.total_minutes ?? 0));
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        icon={<Clock className="w-5 h-5" />}
+        title="Timesheet"
+        subtitle={mySheet?.working_hours ?? 'Who worked on what, day by day'}
+        actions={<MonthStepper value={{ preset: null, start: monthRange.from, end: monthRange.to }} onChange={(r) => { setMonthStart(r.start); setDatePreset('month'); }} />}
       />
+
+      {currentUser && <TimesheetMonth myId={currentUser.id} people={bubblePeople} from={monthRange.from} to={monthRange.to} detailTo={personPath} />}
+
+      {!isMobile ? (
+        <section className="card teamcard">
+          <header>
+            <h2 className="row"><span className="hicon hi-team"><Users className="i" /></span>{title}</h2>
+            <span className="row">
+              <span className="fan" tabIndex={0} aria-label={bubblePeople.map((p) => p.name).join(', ')}>
+                {bubblePeople.slice(0, 7).map((p) => <Avatar key={p.id} name={p.name} userId={p.id} size={24} className="av" />)}
+                {bubblePeople.length > 7 && <b className="av">+{bubblePeople.length - 7}</b>}
+              </span>
+              <span className="small muted">Click a row for that person's detailed timesheet</span>
+              {isManagerOrAdmin && <label className="find"><Search className="i" /><input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search people" aria-label="Search people" /></label>}
+              {filterMenu}
+            </span>
+          </header>
+          {isLoading ? (
+            <ContentLoader />
+          ) : sortedRows.length === 0 ? (
+            <p className="small muted">{search ? `Nobody matches "${search}".` : 'No task data for these filters. Try a longer period or another department.'}</p>
+          ) : (
+            <>
+              <div className="team" ref={flow.box}>
+                <div className="tl head-line cols-head">
+                  {head('name', 'Employee')}{head('department', 'Department')}{head('total_tasks', 'Tasks')}{head('active_tasks', 'Active')}{head('done_tasks', 'Completed')}{head('task_minutes', 'Task hours')}{head('call_minutes', 'Call hours')}{head('hours', 'Total hours')}
+                </div>
+                {flow.shown.map((emp) => {
+                  const person = teamOf.get(emp.assignee_id);
+                  const hours = (m: number | undefined) => (person ? fmt(m ?? 0) : teamLoading ? '…' : '0h');
+                  return (
+                    <div key={emp.assignee_id} className="tl person-row" role="link" tabIndex={0} aria-label={`Open ${emp.name}'s timesheet`} onClick={() => openPerson(emp.assignee_id)} onKeyDown={(e) => { if (e.key === 'Enter') openPerson(emp.assignee_id); }}>
+                      <span className="emp"><Avatar name={emp.name} userId={emp.assignee_id} size={36} className="av l" /><b className="name">{emp.name}</b></span>
+                      <span className="muted">{emp.department_name || '–'}</span>
+                      <span className="n">{emp.total_tasks}</span>
+                      <span className="n">{emp.active_tasks}</span>
+                      <span className="n">{emp.done_tasks}</span>
+                      <span className="n">{hours(person?.task_minutes)}</span>
+                      <span className="n">{fmt(emp.call_minutes)}</span>
+                      <span className="total"><b>{hours(person?.total_minutes)}</b><i style={{ width: `${((person?.total_minutes ?? 0) / top) * 100}%` }} /></span>
+                    </div>
+                  );
+                })}
+              </div>
+              {flow.bar}
+            </>
+          )}
+        </section>
+      ) : (
+        <>
+      <h2 className="text-base font-bold pt-1" style={{ color: 'var(--ink)' }}>Everyone {datePreset === 'month' ? `in ${monthName(monthStart)} ${monthStart.slice(0, 4)}` : `· ${DATE_PRESET_LABEL[datePreset]}`}</h2>
+
+      {/* Filters & Actions */}
+      <FilterBar>
+        {isManagerOrAdmin && <SearchBox value={search} onChange={setSearch} placeholder="Search people…" />}
+        <span className="flex-1" />
+        {filterMenu}
+      </FilterBar>
 
       {/* Table */}
       {isLoading ? (
@@ -437,16 +483,15 @@ function EmployeeTimesheetBody() {
                   <SortTh label="Tasks" sortKey="total_tasks" current={sortKey} dir={sortDir} onSort={handleSort} className={numTh} />
                   <SortTh label="Active" sortKey="active_tasks" current={sortKey} dir={sortDir} onSort={handleSort} className={numTh} />
                   <SortTh label="Completed" sortKey="done_tasks" current={sortKey} dir={sortDir} onSort={handleSort} className={numTh} />
-                  <SortTh label="Overdue" sortKey="overdue_tasks" current={sortKey} dir={sortDir} onSort={handleSort} className={numTh} />
-                  <SortTh label="Hours a day" sortKey="hours" current={sortKey} dir={sortDir} onSort={handleSort} className={numTh} />
-                  <SortTh label="Calls" sortKey="calls" current={sortKey} dir={sortDir} onSort={handleSort} className={`${numTh} !pr-6`} />
+                  <SortTh label="Task hours" sortKey="task_minutes" current={sortKey} dir={sortDir} onSort={handleSort} className={numTh} />
+                  <SortTh label="Call hours" sortKey="call_minutes" current={sortKey} dir={sortDir} onSort={handleSort} className={numTh} />
+                  <SortTh label="Total hours" sortKey="hours" current={sortKey} dir={sortDir} onSort={handleSort} className={`${numTh} !pr-6`} />
                 </tr>
               </thead>
               <tbody>
                 {sortedRows.map((emp) => {
                   const open = openIds.has(emp.assignee_id);
                   const person = teamOf.get(emp.assignee_id);
-                  const perDay = person?.per_day_minutes ?? 0;
                   return (
                     <Fragment key={emp.assignee_id}>
                       <tr onClick={() => toggleOpen(emp.assignee_id)} className="cursor-pointer" aria-expanded={open}>
@@ -471,26 +516,17 @@ function EmployeeTimesheetBody() {
                         <td className={numTd}><Figure value={emp.total_tasks} /></td>
                         <td className={numTd}><Figure value={emp.active_tasks} /></td>
                         <td className={numTd}><Figure value={emp.done_tasks} /></td>
-                        <td className={numTd}><Figure value={emp.overdue_tasks} bad={emp.overdue_tasks > 0} /></td>
+                        <td className={`${numTd} whitespace-nowrap`}><Figure value={person ? fmt(person.task_minutes) : teamLoading ? '…' : '0h'} /></td>
 
-                        {/* Hours a day, on average over the days worked */}
+                        {/* Customer calls: the time on them, and how many */}
                         <td className={`${numTd} whitespace-nowrap`}>
-                          {person ? (
-                            <>
-                              <Figure value={fmt(perDay)} />
-                              {perDay > 0 && <span className="block mt-1 text-[11px] font-semibold" style={{ color: 'var(--ink-2)' }}>over {plural(person.per_day_days, 'day', 'days')}</span>}
-                            </>
-                          ) : teamLoading ? (
-                            <span className="text-sm font-semibold" style={{ color: 'var(--ink-3)' }}>…</span>
-                          ) : (
-                            <Figure value="0h" />
-                          )}
+                          <Figure value={fmt(emp.call_minutes)} />
+                          {emp.calls > 0 && <span className="block mt-1 text-[11px] font-semibold" style={{ color: 'var(--ink-2)' }}>{plural(emp.calls, 'call', 'calls')}</span>}
                         </td>
 
-                        {/* Customer calls: how many, and the time on them */}
                         <td className={`${numTd} !pr-6 whitespace-nowrap`}>
-                          <Figure value={emp.calls} />
-                          {emp.calls > 0 && <span className="block mt-1 text-[11px] font-extrabold tabular-nums" style={{ color: 'var(--ink-2)' }}>{fmt(emp.call_minutes)}</span>}
+                          <Figure value={person ? fmt(person.total_minutes) : teamLoading ? '…' : '0h'} />
+                          <span className="ts-bar"><i style={{ width: `${((person?.total_minutes ?? 0) / top) * 100}%` }} /></span>
                         </td>
                       </tr>
                       {open && (
@@ -504,40 +540,20 @@ function EmployeeTimesheetBody() {
                   );
                 })}
               </tbody>
-              <tfoot>
-                <tr className="border-t-2 border-[color:var(--line)] bg-[var(--surface-2)]">
-                  <td colSpan={isManagerOrAdmin ? 3 : 2} className="!pl-5 pr-3 py-3 text-sm font-extrabold" style={{ color: 'var(--ink)' }}>
-                    {plural(sortedRows.length, 'employee', 'employees')}
-                  </td>
-                  <td className="text-center !px-8 py-3"><Figure value={sortedRows.reduce((s, r) => s + r.total_tasks, 0)} /></td>
-                  <td className="text-center !px-8 py-3"><Figure value={sortedRows.reduce((s, r) => s + r.active_tasks, 0)} /></td>
-                  <td className="text-center !px-8 py-3"><Figure value={sortedRows.reduce((s, r) => s + r.done_tasks, 0)} /></td>
-                  <td className="text-center !px-8 py-3"><Figure value={sortedRows.reduce((s, r) => s + r.overdue_tasks, 0)} bad={sortedRows.some((r) => r.overdue_tasks > 0)} /></td>
-                  <td className="text-center !px-8 py-3 whitespace-nowrap">
-                    {averageOfDays > 0 ? (
-                      <>
-                        <Figure value={fmt(averageOfDays)} />
-                        <span className="block mt-1 text-[11px] font-semibold" style={{ color: 'var(--ink-2)' }}>average</span>
-                      </>
-                    ) : (
-                      <Figure value="—" />
-                    )}
-                  </td>
-                  <td className="text-center !px-8 !pr-6 py-3 whitespace-nowrap">
-                    <Figure value={sortedRows.reduce((s, r) => s + r.calls, 0)} />
-                    <span className="block mt-1 text-[11px] font-extrabold tabular-nums" style={{ color: 'var(--ink-2)' }}>{fmt(sortedRows.reduce((s, r) => s + r.call_minutes, 0))}</span>
-                  </td>
-                </tr>
-              </tfoot>
             </table>
           </div>
         </div>
       )}
 
+        </>
+      )}
+
+      {isMobile && (
       <p className="text-xs font-semibold leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-        Tasks = Active + Completed in this period. Hours a day is the average over the days with work; today is left out until it is over. Open a row for hours on tasks and calls.
+        Tasks = Active + Completed in this period. Total hours is time on tasks plus time on calls. Open a row for hours on tasks and calls.
         {datePreset === 'all' ? ' All time shows the last 400 days.' : ''}
       </p>
+      )}
     </div>
   );
 }

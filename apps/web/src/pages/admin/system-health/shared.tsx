@@ -82,26 +82,11 @@ export const shortRoute = (r?: string | null) => (r ?? '').replace('/api/v1', ''
 /** A card with a title line, an optional one-line explanation and a right-hand slot. */
 export function Section({ title, hint, right, children }: { title: string; hint?: string; right?: ReactNode; children: ReactNode }) {
   return (
-    <section className="neu-card !p-0 overflow-hidden">
-      <header className="flex flex-wrap items-start justify-between gap-3 px-5 pt-4 pb-3">
-        <div className="min-w-0">
-          <h2 className="text-sm font-extrabold" style={{ color: 'var(--ink)' }}>{title}</h2>
-          {hint && <p className="mt-0.5 text-xs" style={{ color: 'var(--ink-3)' }}>{hint}</p>}
-        </div>
-        {right}
-      </header>
-      <div className="px-5 pb-5">{children}</div>
+    <section className="card">
+      <header><h2 className="row">{title}</h2>{right}</header>
+      {hint && <p className="small muted">{hint}</p>}
+      {children}
     </section>
-  );
-}
-
-export function Empty({ icon, title, text }: { icon: ReactNode; title: string; text?: string }) {
-  return (
-    <div className="flex flex-col items-center justify-center py-10 text-center">
-      <span className="tile tile-green !w-12 !h-12 !rounded-2xl mb-3">{icon}</span>
-      <p className="text-sm font-bold" style={{ color: 'var(--ink)' }}>{title}</p>
-      {text && <p className="mt-1 max-w-sm text-xs" style={{ color: 'var(--ink-3)' }}>{text}</p>}
-    </div>
   );
 }
 
@@ -132,3 +117,6 @@ export function TrendBars({ data, label, color = 'var(--brand)', height = 96 }: 
 }
 
 export const dayCaption = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+
+/** For sorting a table by how serious a line is. */
+export const SEVERITY_RANK: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1 };

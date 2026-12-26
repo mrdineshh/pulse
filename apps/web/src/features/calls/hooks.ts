@@ -10,7 +10,7 @@ export function useCalls(filters: CallFilters) {
 }
 
 /** Calls per person and per day for a period, for the timesheet and the timeline. */
-export function useCallsSummary(params: { department_id?: string; owner_id?: string; from?: string; to?: string }, enabled = true) {
+export function useCallsSummary(params: { department_id?: string; owner_id?: string; from?: string; to?: string; team?: '1' }, enabled = true) {
   return useQuery({ queryKey: ['calls', 'summary', params], queryFn: () => apiClient.calls.summary(params), enabled, refetchInterval: 60_000 });
 }
 

@@ -1,11 +1,11 @@
 # Multi-stage build for the NestJS API. MUST be built with the monorepo ROOT as context (not
 # apps/api) since npm workspaces need every workspace's package.json to resolve @taskapp/*
-# deps — see docs/08-INFRA-DEPLOYMENT.md §4/§8:
+# deps — see docs/11-OPERATIONS.md:
 #   docker build -f apps/api/Dockerfile -t <tag> .
 
-FROM node:20-slim AS deps
+FROM node:22-slim AS deps
 WORKDIR /repo
-# node:20-slim ships no OpenSSL at all, so Prisma's engine binaries can't detect which version
+# node:22-slim ships no OpenSSL at all, so Prisma's engine binaries can't detect which version
 # to link against ("Prisma failed to detect the libssl/openssl version ... Defaulting to
 # openssl-1.1.x") and the schema engine fails outright at runtime — hit live as `prisma migrate
 # deploy` erroring out before the app ever starts listening, which Cloud Run then reports as a
@@ -29,7 +29,7 @@ COPY . .
 RUN npx prisma generate --schema=apps/api/prisma/schema.prisma
 RUN npx turbo run build --filter=@taskapp/api
 
-FROM node:20-slim AS runtime
+FROM node:22-slim AS runtime
 WORKDIR /repo
 ENV NODE_ENV=production
 # Same reason as the deps stage above — this is a separate base image layer, so it needs its
@@ -39,6 +39,8 @@ RUN apt-get update -y && apt-get install -y --no-install-recommends openssl ca-c
 # correctness over image size for this first working deploy; a pruned multi-stage copy is a
 # reasonable later optimization once the app is actually running.
 COPY --from=build /repo/node_modules ./node_modules
+# packages npm could not share with the other workspaces (the Nest family) sit in the API's own node_modules
+COPY --from=build /repo/apps/api/node_modules ./apps/api/node_modules
 COPY --from=build /repo/package.json ./package.json
 COPY --from=build /repo/packages ./packages
 COPY --from=build /repo/apps/api/dist ./apps/api/dist

@@ -25,6 +25,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { AccessTokenPayload } from '../auth/auth.service';
+import { assertMayOpen } from '../common/task-open.util';
 import { assertDepartmentScope } from '../common/scope.util';
 import { StorageService } from '../storage/storage.service';
 import { isDoer } from '../common/team.util';
@@ -92,6 +93,7 @@ export class TaskAttachmentsController {
     });
     if (!task) throw new NotFoundException('Task not found');
     assertDepartmentScope(user, task.departmentId, task.assigneeId);
+    await assertMayOpen(this.prisma, user, task);
     return task;
   }
 
@@ -181,9 +183,10 @@ export class OvertimeProofController {
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: StorageService.MAX_SIZE_BYTES, files: 1 } }))
   async upload(@CurrentUser() user: AccessTokenPayload, @Param('id') id: string, @UploadedFile() file?: Express.Multer.File) {
     if (!file) throw new BadRequestException('No file received (send multipart field "file").');
-    const req = await this.prisma.overtimeRequest.findUnique({ where: { id }, include: { task: { select: { deletedAt: true, departmentId: true, assigneeId: true } } } });
+    const req = await this.prisma.overtimeRequest.findUnique({ where: { id }, include: { task: { select: { deletedAt: true, id: true, departmentId: true, assigneeId: true } } } });
     if (!req || req.task.deletedAt) throw new NotFoundException('Request not found');
     assertDepartmentScope(user, req.task.departmentId, req.task.assigneeId);
+    await assertMayOpen(this.prisma, user, req.task);
     if (req.userId !== user.sub) throw new ForbiddenException('Only the person who asked can add a file to this request.');
     if (req.status !== 'pending') throw new BadRequestException('This request has already been decided, so a file cannot be added.');
     const fileName = safeFileName(file.originalname);
@@ -206,10 +209,11 @@ export class AttachmentsController {
   private async loadAttachment(user: AccessTokenPayload, id: string) {
     const attachment = await this.prisma.taskAttachment.findUnique({
       where: { id },
-      include: { task: { select: { departmentId: true, assigneeId: true, deletedAt: true } } },
+      include: { task: { select: { id: true, departmentId: true, assigneeId: true, deletedAt: true } } },
     });
     if (!attachment || attachment.task.deletedAt) throw new NotFoundException('Attachment not found');
     assertDepartmentScope(user, attachment.task.departmentId, attachment.task.assigneeId);
+    await assertMayOpen(this.prisma, user, attachment.task);
     return attachment;
   }
 

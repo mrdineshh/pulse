@@ -1,58 +1,44 @@
-import { useEffect, useRef, useState } from 'react';
-
-const reduced = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-const easeOutExpo = (t: number) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * t));
-
-/** Splits "12", "90%", "1,234", "96.7 marks", "8 h" into what comes before, the number, and what follows. */
-function parts(v: string | number): { pre: string; num: number; decimals: number; comma: boolean; post: string } | null {
-  if (typeof v === 'number') return Number.isFinite(v) ? { pre: '', num: v, decimals: Number.isInteger(v) ? 0 : (String(v).split('.')[1] ?? '').length, comma: false, post: '' } : null;
-  const m = /^(\D*?)(-?\d[\d,]*(?:\.\d+)?)(.*)$/s.exec(v.trim());
-  if (!m) return null;
-  const raw = m[2];
-  const num = Number(raw.replace(/,/g, ''));
-  if (!Number.isFinite(num)) return null;
-  return { pre: m[1], num, decimals: (raw.split('.')[1] ?? '').length, comma: raw.includes(','), post: m[3] };
-}
-
-const fmt = (n: number, decimals: number, comma: boolean) => {
-  const s = n.toFixed(decimals);
-  return comma ? Number(s).toLocaleString('en-IN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) : s;
-};
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { calm } from '../../lib/motion/pulse';
+import { useStage } from './PageStage';
 
 /**
- * A number that counts up from 0 to its value when it first appears, and glides from the old value to the new one when it changes.
- * Text that is not a number ("—", "…", "Done") is shown as it is. Respects "reduce motion".
+ * A number that turns like an odometer: each digit is a wheel that rolls to its value when the number is first seen and when it changes,
+ * then plain text takes its place. Text without a digit from 1 to 9 ("—", "0", "Done") is shown as it is.
  */
-export function CountUp({ value, duration = 1000, delay = 120, className = '' }: { value: string | number; duration?: number; delay?: number; className?: string }) {
-  const target = parts(value);
-  const shown = useRef(0);
-  const [text, setText] = useState<string>(() => (target && !reduced() ? `${target.pre}${fmt(0, target.decimals, target.comma)}${target.post}` : String(value)));
-  const first = useRef(true);
+export function CountUp({ value, className = '' }: { value: string | number; duration?: number; delay?: number; className?: string }) {
+  const text = String(value);
+  const stage = useStage();
+  const ready = !stage || stage.ready;
+  const turns = text.length <= 24 && /[1-9]/.test(text) && !calm();
+  const [rolled, setRolled] = useState<string | null>(null);
+  const box = useRef<HTMLSpanElement>(null);
+  const rolling = turns && ready && rolled !== text;
 
-  useEffect(() => {
-    const t = parts(value);
-    if (!t) { setText(String(value)); return; }
-    if (reduced()) { shown.current = t.num; setText(`${t.pre}${fmt(t.num, t.decimals, t.comma)}${t.post}`); return; }
-    const from = shown.current;
-    const to = t.num;
-    const wait = first.current ? delay : 0;
-    first.current = false;
-    let raf = 0;
-    let start = 0;
-    const timer = window.setTimeout(() => {
-      const tick = (now: number) => {
-        if (!start) start = now;
-        const k = easeOutExpo(Math.min(1, (now - start) / duration));
-        const cur = from + (to - from) * k;
-        shown.current = cur;
-        setText(`${t.pre}${fmt(k >= 1 ? to : cur, t.decimals, t.comma)}${t.post}`);
-        if (k < 1) raf = requestAnimationFrame(tick);
-      };
-      raf = requestAnimationFrame(tick);
-    }, wait);
-    return () => { window.clearTimeout(timer); cancelAnimationFrame(raf); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [String(value)]);
+  // before the first paint of a finished page the wheels stand at 0, so the number is never seen full and then empty again
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || !rolling) return;
+    let runs: Animation[] = [];
+    const roll = () => {
+      runs = [...el.querySelectorAll<HTMLElement>('o-w')].map((w, i) => w.animate(
+        [{ transform: 'translateY(0)' }, { transform: `translateY(-${w.dataset.d}lh)` }],
+        { duration: 600 + i * 70, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' },
+      ));
+      Promise.all(runs.map((a) => a.finished)).then(() => setRolled(text)).catch(() => {});
+    };
+    // a number below the fold turns when it is first scrolled to
+    const seen = new IntersectionObserver(([x]) => { if (x.isIntersecting) { seen.disconnect(); roll(); } });
+    seen.observe(el);
+    return () => { seen.disconnect(); runs.forEach((a) => a.cancel()); };
+  }, [text, rolling]);
+  useEffect(() => { if (!turns) setRolled(text); }, [turns, text]);
 
-  return <span className={`count-up ${className}`}>{text}</span>;
+  return (
+    <span ref={box} className={`num ${className}`} aria-label={rolling ? text : undefined}>
+      {rolling ? [...text].map((ch, i) => (/\d/.test(ch)
+        ? <o-d key={`${text}${i}`} aria-hidden="true"><o-w data-d={ch}>{'0\n1\n2\n3\n4\n5\n6\n7\n8\n9'}</o-w></o-d>
+        : <span key={`${text}${i}`} aria-hidden="true">{ch}</span>)) : text}
+    </span>
+  );
 }

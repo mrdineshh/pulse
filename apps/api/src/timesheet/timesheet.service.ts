@@ -7,7 +7,7 @@ import { can, seesEveryone } from '../common/permissions.util';
 import { grantCoversPerson } from '../common/access-grants.util';
 import { HolidayCalendarsService } from '../holiday-calendars/holiday-calendars.service';
 import { ScorecardsService } from '../scorecards/scorecards.service';
-import { isBusinessDay } from '../common/business-days.util';
+import { isBusinessDay, isHalfDay } from '../common/business-days.util';
 import { getOrgTimezone, WORKING_HOURS_TEXT } from '../common/time.util';
 import { WORK_DAY_MINUTES, estimateTotalMinutes, hoursText } from '@taskapp/shared-types';
 import { workedMinutesByDay } from '../tasks/worked-time';
@@ -243,6 +243,7 @@ export class TimesheetService {
         estimateUnit: true,
         timerStartedAt: true,
         workMode: true,
+        dayPortion: true,
         status: { select: { label: true, category: true, requiresHoldReason: true, isReviewStatus: true } },
         parentTask: { select: { title: true, isGroup: true } },
         collaborators: { where: { status: { in: ['accepted', 'left'] } }, select: { userId: true, startedAt: true, finishedAt: true, joinedOn: true, leftOn: true, pastSpans: true, timerStartedAt: true, createdAt: true } },
@@ -311,7 +312,7 @@ export class TimesheetService {
         e.minutes += mins;
         e.fraction = Math.min(1, e.minutes / WORK_DAY_MINUTES);
         if (e.sessions.length === 0) e.source = 'planned';
-        e.note = `${hoursText(mins)} counted without the clock (work entered late, or the day it was finished)`;
+        e.note = `${hoursText(mins)} counted without the clock (approved overtime, work entered late, or the day it was finished)`;
       }
 
       // 2) the days it was being worked on (status history), for tasks owned or shared by this person
@@ -328,7 +329,7 @@ export class TimesheetService {
       const perDay = shared
         ? new Map<string, number>([...(shared.get(userId) ?? new Map<string, number>())].map(([k, h]) => [k, h * 60]))
         : workedMinutesByDay(
-        { createdAt: t.createdAt, startDate: t.startDate, dueDate: t.dueDate, completedAt: t.completedAt, category: t.status.category, requiresHoldReason: t.status.requiresHoldReason, isReviewStatus: t.status.isReviewStatus },
+        { createdAt: t.createdAt, startDate: t.startDate, dueDate: t.dueDate, heldDays: t.heldDays, completedAt: t.completedAt, category: t.status.category, requiresHoldReason: t.status.requiresHoldReason, isReviewStatus: t.status.isReviewStatus, halfDay: isHalfDay(t) },
         events,
         { holidays, tz, now: new Date() },
         { roundUp: t.estimateUnit !== 'hours' },
@@ -343,8 +344,9 @@ export class TimesheetService {
         if (t.estimateUnit === 'hours' && autoHours.get(t.id)?.get(userId)?.has(key)) continue;
         // a collaborator only works while it is their turn
         if (turn && !t.assigneeId) continue;
-        if (turn?.startedAt && key < dayKeyOf(turn.startedAt)) continue;
-        if (turn?.finishedAt && key > dayKeyOf(turn.finishedAt)) continue;
+        // (hours from the shared source already follow whose turn it was, back-dated days included)
+        if (!shared && turn?.startedAt && key < dayKeyOf(turn.startedAt)) continue;
+        if (!shared && turn?.finishedAt && key > dayKeyOf(turn.finishedAt)) continue;
         const e = dayTask(key, t);
         const fraction = Math.min(1, (e.fraction ?? 0) + mins / WORK_DAY_MINUTES);
         e.fraction = fraction;

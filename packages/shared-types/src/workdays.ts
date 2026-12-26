@@ -47,6 +47,17 @@ export function countPlannedDays(start: Date | string, end: Date | string, holid
   return Math.round((last - first) / DAY_MS) + 1;
 }
 
+/** The days (YYYY-MM-DD) counted by countPlannedDays: the working days, or every day when the range holds none. Empty when the range is empty or invalid. */
+export function plannedDayList(start: Date | string, end: Date | string, holidays: ReadonlySet<string> = orgHolidays): string[] {
+  const first = toUtcDay(start);
+  const last = toUtcDay(end);
+  if (Number.isNaN(first) || Number.isNaN(last) || last < first) return [];
+  const all: string[] = [];
+  for (let c = first; c <= last; c += DAY_MS) all.push(dayKey(c));
+  const working = all.filter((k) => isWorkingDay(k, holidays));
+  return working.length ? working : all;
+}
+
 /** Working days in [start, end] inclusive; 0 when the range is empty or invalid. */
 export function countWorkingDays(
   start: Date | string,

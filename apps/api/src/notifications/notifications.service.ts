@@ -411,7 +411,7 @@ export class NotificationsService {
     return { sent: people.length };
   }
 
-  // Notification bell (docs/10-OPEN-DECISIONS.md §M9) — a fixed 30-day window rather than
+  // Notification bell — a fixed 30-day window rather than
   // pagination, since the bell is meant to show "what's recent," not be a full archive browser.
   // Only the in-app rows are listed: the email/push rows of the same event exist for delivery
   // bookkeeping and would otherwise show up as duplicates of every notification.

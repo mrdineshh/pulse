@@ -4,12 +4,12 @@ export type DatePreset = 'week' | 'month' | 'lastMonth' | 'last30' | 'quarter' |
 export const DATE_PRESETS: DatePreset[] = ['week', 'month', 'lastMonth', 'last30', 'quarter', 'all'];
 
 export const DATE_PRESET_LABEL: Record<DatePreset, string> = {
-  week: 'This Week',
-  month: 'This Month',
-  lastMonth: 'Last Month',
-  last30: 'Last 30 Days',
-  quarter: 'Last 3 Months',
-  all: 'All Time',
+  week: 'This week',
+  month: 'This month',
+  lastMonth: 'Last month',
+  last30: 'Last 30 days',
+  quarter: 'Last 3 months',
+  all: 'All time',
 };
 
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

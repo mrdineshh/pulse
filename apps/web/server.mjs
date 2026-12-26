@@ -64,8 +64,13 @@ const isApiPath = (url) => url.startsWith('/api/');
 function toApi(req, res) {
   const headers = { ...req.headers, host: api.host };
   for (const h of HOP) delete headers[h];
-  // the API reads the person's address from here (trust proxy); keep what Google's front end put in, so it is the real one
-  if (!headers['x-forwarded-for'] && req.socket.remoteAddress) headers['x-forwarded-for'] = req.socket.remoteAddress;
+  // the API reads the person's address from here (trust proxy, first entry). A caller can write its own entries into this header, but
+  // Google's front end always adds the real address LAST, so keep only that one: otherwise a fake first entry dodges the login limit.
+  const seen = String(req.headers['x-forwarded-for'] ?? '').split(',').map((a) => a.trim()).filter(Boolean);
+  const caller = seen.length ? seen[seen.length - 1] : req.socket.remoteAddress;
+  if (caller) headers['x-forwarded-for'] = caller;
+  if (process.env.PROXY_SECRET) headers['x-pulse-proxy'] = process.env.PROXY_SECRET; // tells the API the address above can be believed
+  else delete headers['x-pulse-proxy'];
   headers['x-forwarded-host'] = req.headers.host ?? '';
   const send = apiTls ? httpsRequest : httpRequest;
   const out = send({ protocol: api.protocol, hostname: api.hostname, port: api.port || (apiTls ? 443 : 80), method: req.method, path: req.url, headers, agent: apiAgent, timeout: 300_000 }, (answer) => {

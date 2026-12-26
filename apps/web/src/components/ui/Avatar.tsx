@@ -2,13 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../lib/api-client/client';
 import { useSessionStore } from '../../lib/auth/session-store';
 
-const PALETTE = ['#3d5bff', '#7a4fe0', '#12808a', '#d03f5a', '#1f8a64', '#2a7fc9', '#c0498c', '#a8650a'];
+const HUES = [217, 200, 180, 24, 350, 150];
 
-function colorFor(name: string) {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-  return PALETTE[h % PALETTE.length];
-}
+/** Stable per name. */
+const colorFor = (name: string) => `hsl(${HUES[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % HUES.length]} 46% 36%)`;
 
 /** Names are compared without regard to case or extra spaces, so a picture is found however the page spells the name. */
 const normName = (n: string) => n.trim().replace(/\s+/g, ' ').toLowerCase();

@@ -26,7 +26,7 @@ export default defineConfig({
           // Tiptap editor — large, but only loaded when editing tasks.
           'vendor-tiptap': ['@tiptap/react', '@tiptap/starter-kit', '@tiptap/extension-mention', '@tiptap/extension-placeholder'],
           // DnD kit — used by Kanban.
-          'vendor-dnd': ['@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],
+          'vendor-dnd': ['@dnd-kit/core'],
           // Firebase auth + messaging.
           'vendor-firebase': ['firebase/app', 'firebase/auth'],
           // Charts / UI utilities.

@@ -79,20 +79,20 @@ export class BugReportsController {
   async list(@CurrentUser() _user: AccessTokenPayload) {
     const reports = await this.prisma.bugReport.findMany({
       orderBy: { createdAt: 'desc' },
-      include: {
-        reporter: {
-          select: { id: true, fullName: true, email: true, avatarUrl: true },
-        },
+      // the pictures are big, so they are left out here and load one at a time from GET :id/screenshot
+      select: {
+        id: true, description: true, pageUrl: true, createdAt: true, resolvedAt: true, reporterId: true,
+        reporter: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
       },
       take: 200,
     });
+    const withPicture = new Set((await this.prisma.bugReport.findMany({ where: { id: { in: reports.map((r) => r.id) }, screenshotBase64: { not: null } }, select: { id: true } })).map((r) => r.id));
     return reports.map((r) => ({
       id: r.id,
       description: r.description,
       page_url: r.pageUrl,
       pageUrl: r.pageUrl,
-      screenshot_base64: r.screenshotBase64,
-      screenshotBase64: r.screenshotBase64,
+      has_screenshot: withPicture.has(r.id),
       created_at: r.createdAt.toISOString(),
       createdAt: r.createdAt.toISOString(),
       resolved_at: r.resolvedAt ? r.resolvedAt.toISOString() : null,
@@ -115,6 +115,15 @@ export class BugReportsController {
             avatarUrl: null,
           },
     }));
+  }
+
+  /** One report's picture, loaded only when an admin opens that report. */
+  @Get(':id/screenshot')
+  @RequirePermission('bug_report.manage')
+  async screenshot(@Param('id') id: string) {
+    const r = await this.prisma.bugReport.findUnique({ where: { id }, select: { screenshotBase64: true } });
+    if (!r) throw new NotFoundException('Bug report not found');
+    return { screenshot_base64: r.screenshotBase64 };
   }
 
   /** Mark a report as fixed (or reopen it) so the open list only shows what still needs attention. */

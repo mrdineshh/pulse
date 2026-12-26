@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { trustedClientAddress } from './common/client-address';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
@@ -65,6 +66,7 @@ async function bootstrap() {
   // Cloud Run terminates TLS in front of the container: trust its X-Forwarded-For so req.ip is the
   // real client (rate limiting, logs) instead of the shared Google front-end address.
   app.set('trust proxy', true);
+  app.use(trustedClientAddress()); // drops made-up X-Forwarded-For entries, see common/client-address.ts
 
   // ── Graceful shutdown ─────────────────────────────────────────────────────
   // Allows Cloud Run SIGTERM to drain in-flight requests and stop background

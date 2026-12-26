@@ -55,15 +55,15 @@ describe('marks approval in the credit engine', () => {
   it('an hours task entered for dates already started counts its planned hours with no approval', () => {
     const late = finishedWithoutWork({ estimateUnit: 'hours', estimateValue: 6, statusEvents: [] });
     const c = computeCredits([late], ctx).credits.get('x')!;
-    // the day before it was typed in and the day it was finished: 6 planned hours each
+    // the day before it was typed in: 6 planned hours; the finishing day counts only what was clocked (nothing here)
     expect(c.load).toBeGreaterThan(0);
-    expect([...c.auto.get('A')!.values()]).toEqual([360, 360]);
+    expect([...c.auto.get('A')!.values()]).toEqual([360]);
   });
 
   it('planned hours of several late entries on one day share its 8 hours', () => {
     const late = (id: string) => finishedWithoutWork({ id, title: id, estimateUnit: 'hours', estimateValue: 6, statusEvents: [] });
     const { credits } = computeCredits([late('x'), late('y')], ctx);
-    for (const day of ['2026-11-02', '2026-11-03']) {
+    for (const day of ['2026-11-02']) {
       const shown = ['x', 'y'].reduce((sum, id) => sum + (credits.get(id)!.auto.get('A')?.get(day) ?? 0), 0);
       expect(shown).toBe(480);
     }

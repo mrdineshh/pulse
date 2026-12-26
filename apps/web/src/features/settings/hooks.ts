@@ -18,7 +18,7 @@ export function useUpdateProfile() {
   });
 }
 
-/** Role-toggle (docs/10-OPEN-DECISIONS.md §G3) — presentation lens only; permissions stay the
+/** Role-toggle — presentation lens only; permissions stay the
  * full union of every role the user holds, so this never needs a token refresh, just a
  * currentUser update plus a re-fetch of anything whose content depends on active role. */
 export function useSetActiveRole() {

@@ -1,3 +1,4 @@
+import { dayMonthYear } from '../../lib/locale';
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { MessageSquarePlus, Pencil } from 'lucide-react';
@@ -123,7 +124,7 @@ export function SubtaskChange({ subtask: s }: { subtask: any }) {
             {reqUnit === 'hours' && <div><label className="section-label">Hours per day</label><input type="number" min={0.25} max={8} step="any" value={reqHours} onChange={(e) => setReqHours(e.target.value)} className="neu-input w-full text-xs" placeholder="for example 5" /></div>}
             {s.parent_task_id && <div><label className="section-label">Give it to (optional)</label><NeuSelect value={reqOwner} onChange={setReqOwner} options={[...people.entries()].map(([id, name]) => ({ value: id, label: name }))} compact style={{ width: '100%' }} /></div>}
           </div>
-          {s.parent_task_id && (p?.effective_due_date ?? p?.due_date) && <p className="text-[11px]" style={{ color: 'var(--text-faint)' }}>The end date cannot be later than the main task's end date ({ymd(p.effective_due_date ?? p.due_date).split('-').reverse().join('-')}).</p>}
+          {s.parent_task_id && (p?.effective_due_date ?? p?.due_date) && <p className="text-[11px]" style={{ color: 'var(--text-faint)' }}>The end date cannot be later than the main task's end date ({dayMonthYear(new Date(ymd(p.effective_due_date ?? p.due_date)), true)}).</p>}
           {s.parent_task_id && <p className="text-[11px]" style={{ color: 'var(--text-faint)' }}>Your manager decides.</p>}
           <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={500} className="neu-input w-full text-xs" placeholder="Why do you need the change? (optional when you picked a date or an owner)" />
           <div className="flex justify-end gap-2">
